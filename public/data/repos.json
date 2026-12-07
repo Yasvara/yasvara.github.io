@@ -1,0 +1,54 @@
+{
+  "organizationUrl": "https://github.com/Yasvara",
+  "repositories": [
+    {
+      "name": "Yasvara/android_frameworks_libs_framefx",
+      "branch": "yasvara-17.0",
+      "role": "Vulkan/GLES hook: Lapis, Luwes, Kelir, Lepas",
+      "detail": "",
+      "url": "https://github.com/Yasvara/android_frameworks_libs_framefx"
+    },
+    {
+      "name": "Yasvara/android_packages_apps_Pentas",
+      "branch": "yasvara-17.0",
+      "role": "In-game sidebar & Pantau NEON HUD",
+      "detail": "",
+      "url": "https://github.com/Yasvara/android_packages_apps_Pentas"
+    },
+    {
+      "name": "Yasvara/android_packages_apps_Laras",
+      "branch": "yasvara-17.0",
+      "role": "Material 3 Expressive OKLab studio",
+      "detail": "",
+      "url": "https://github.com/Yasvara/android_packages_apps_Laras"
+    },
+    {
+      "name": "Yasvara/android_vendor_yasvara",
+      "branch": "yasvara-17.0",
+      "role": "Rust core, AutoFDO ETM & R8 build infra",
+      "detail": "",
+      "url": "https://github.com/Yasvara/android_vendor_yasvara"
+    },
+    {
+      "name": "Yasvara/android_hardware_xiaomi_thermal",
+      "branch": "yasvara-17.0",
+      "role": "MiThermalEngine Rust thermal & charging",
+      "detail": "",
+      "url": "https://github.com/Yasvara/android_hardware_xiaomi_thermal"
+    },
+    {
+      "name": "Yasvara/yv",
+      "branch": "main",
+      "role": "Rust ROM build, overlayfs & CoW flash CLI",
+      "detail": "",
+      "url": "https://github.com/Yasvara/yv"
+    },
+    {
+      "name": "Yasvara/kawal",
+      "branch": "main",
+      "role": "Rust kernel merge, KABI & rawdump audit CLI",
+      "detail": "",
+      "url": "https://github.com/Yasvara/kawal"
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "devices": [
+    {
+      "id": "poco-f7",
+      "name": "POCO F7",
+      "codename": "onyx",
+      "branch": "yasvara-17.0",
+      "androidVersion": "QSSI 17.0 (cp2a)",
+      "securityPatch": "LA.QSSI.17.0.r1",
+      "buildType": "user",
+      "buildDate": "2026-12-06",
+      "size": "A/B CoW · user",
+      "installPath": "yv CoW super flash / Clean Flash",
+      "sha256": "repo init -u https://github.com/Yasvara/android -b yasvara-17.0 --git-lfs",
+      "downloadUrl": "https://github.com/Yasvara/android/tree/yasvara-17.0",
+      "changelog": []
+    }
+  ]
+}

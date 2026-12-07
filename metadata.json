@@ -1,0 +1,5 @@
+{
+  "name": "Yasvara OS",
+  "description": "Official WebGL2 website for Yasvara OS — Android 16 custom ROM with Material 3 Expressive Laras control plane, signature-protected platform services, and flagship POCO F7 support.",
+  "requestFramePermissions": []
+}

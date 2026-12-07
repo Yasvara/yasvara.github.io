@@ -1,0 +1,454 @@
+import { createProgram } from './glUtils';
+import { RGBA } from './m3Color';
+
+const MAX_INSTANCES = 2048;
+const FLOATS_PER_INSTANCE = 28; // 7 x vec4
+
+export const enum SdfShapeType {
+  RoundedRect = 0,
+  ExpressiveMorph = 1,
+  LiquidMetaball = 2,
+  Icon = 3,
+}
+
+export const enum SdfIconId {
+  Emblem = 0,
+  SunMoon = 1,
+  Download = 2,
+  ExternalArrow = 3,
+  Copy = 4,
+  Check = 5,
+  Close = 6,
+  Telemetry = 7,
+  ChevronRight = 8,
+}
+
+export interface SdfInstanceOptions {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  radius?: number;
+  borderWidth?: number;
+  shapeType?: SdfShapeType;
+  morphFactor?: number;
+  fill: RGBA;
+  stroke?: RGBA;
+  rippleX?: number;
+  rippleY?: number;
+  rippleRadius?: number;
+  rippleAlpha?: number;
+  clipX?: number;
+  clipY?: number;
+  clipW?: number;
+  clipH?: number;
+  extra0?: number;
+  extra1?: number;
+  extra2?: number;
+  extra3?: number;
+}
+
+const TRANSPARENT: RGBA = [0, 0, 0, 0];
+
+const SDF_VS = `#version 300 es
+precision highp float;
+
+layout(location = 0) in vec4 aRect;
+layout(location = 1) in vec4 aParams;     // radius, borderWidth, shapeType, morphFactor
+layout(location = 2) in vec4 aFillColor;
+layout(location = 3) in vec4 aStrokeColor;
+layout(location = 4) in vec4 aRipple;     // originX, originY, radius, alpha
+layout(location = 5) in vec4 aClipRect;   // x, y, w, h (w <= 0 => unclipped)
+layout(location = 6) in vec4 aExtra;
+
+uniform vec2 uViewport;
+
+out vec2 vScreenPx;
+out vec2 vLocalPx;
+out vec2 vHalfSize;
+out vec4 vParams;
+out vec4 vFillColor;
+out vec4 vStrokeColor;
+out vec4 vRipple;
+out vec4 vClipRect;
+out vec4 vExtra;
+
+void main() {
+  vec2 corner = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1));
+  // Expand quad slightly for crisp AA and liquid metaball overhang
+  float pad = aParams.z > 1.5 && aParams.z < 2.5 ? 24.0 : 3.0;
+  vec2 rectPos = aRect.xy - vec2(pad);
+  vec2 rectSize = aRect.zw + vec2(pad * 2.0);
+  vec2 px = rectPos + corner * rectSize;
+
+  vScreenPx = px;
+  vHalfSize = aRect.zw * 0.5;
+  vLocalPx = px - (aRect.xy + vHalfSize);
+  vParams = aParams;
+  vFillColor = aFillColor;
+  vStrokeColor = aStrokeColor;
+  vRipple = aRipple;
+  vClipRect = aClipRect;
+  vExtra = aExtra;
+
+  vec2 ndc = vec2(
+    (px.x / uViewport.x) * 2.0 - 1.0,
+    1.0 - (px.y / uViewport.y) * 2.0
+  );
+  gl_Position = vec4(ndc, 0.0, 1.0);
+}
+`;
+
+const SDF_FS = `#version 300 es
+precision highp float;
+
+in vec2 vScreenPx;
+in vec2 vLocalPx;
+in vec2 vHalfSize;
+in vec4 vParams;
+in vec4 vFillColor;
+in vec4 vStrokeColor;
+in vec4 vRipple;
+in vec4 vClipRect;
+in vec4 vExtra;
+
+uniform float uTime;
+
+out vec4 fragColor;
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+float smin(float a, float b, float k) {
+  float h = max(k - abs(a - b), 0.0) / max(k, 0.0001);
+  return min(a, b) - h * h * k * 0.25;
+}
+
+float sdRoundedBox(vec2 p, vec2 b, float r) {
+  float cr = min(r, min(b.x, b.y));
+  vec2 q = abs(p) - b + vec2(cr);
+  return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - cr;
+}
+
+float sdSegment(vec2 p, vec2 a, vec2 b) {
+  vec2 pa = p - a;
+  vec2 ba = b - a;
+  float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-5), 0.0, 1.0);
+  return length(pa - ba * h);
+}
+
+float sdExpressiveShape(vec2 p, float r, float morph) {
+  // morph: 0=squircle, 1=4-petal clover, 2=8-lobe gem/scallop, 3=circle
+  vec2 q = p / max(r, 1.0);
+  float ang = atan(q.y, q.x);
+  float len = length(q);
+
+  // Squircle (superellipse n=3.4)
+  vec2 aq = abs(q);
+  float dSquircle = (pow(pow(aq.x, 3.4) + pow(aq.y, 3.4), 1.0 / 3.4) - 0.94) * r;
+  // 4-petal Clover
+  float cloverR = 0.84 + 0.16 * cos(4.0 * ang);
+  float dClover = (len - cloverR) * r;
+  // 8-lobe Scallop / Gem
+  float gemR = 0.89 + 0.095 * cos(8.0 * ang + 0.39);
+  float dGem = (len - gemR) * r;
+  // Circle
+  float dCircle = (len - 0.96) * r;
+
+  float m = clamp(morph, 0.0, 3.0);
+  if (m < 1.0) return mix(dSquircle, dClover, m);
+  if (m < 2.0) return mix(dClover, dGem, m - 1.0);
+  return mix(dGem, dCircle, m - 2.0);
+}
+
+float sdIcon(vec2 p, float s, float iconId, float param) {
+  vec2 q = p / max(s, 1.0); // normalized to [-1, 1]
+  float stroke = 0.145;
+
+  if (iconId < 0.5) {
+    // 0: Yasvara Emblem — interlocking M3 expressive gem + inner chevron
+    float a = atan(q.y, q.x);
+    float outer = length(q) - (0.82 + 0.12 * cos(4.0 * a + 0.7854));
+    float inner = length(q) - 0.36;
+    float ring = max(outer, -inner);
+    float bar = sdSegment(q, vec2(-0.28, -0.18), vec2(0.0, 0.24)) - 0.11;
+    float bar2 = sdSegment(q, vec2(0.28, -0.18), vec2(0.0, 0.24)) - 0.11;
+    return min(ring, min(bar, bar2)) * s;
+  } else if (iconId < 1.5) {
+    // 1: Morphing Sun (param=0) <-> Moon (param=1)
+    float m = clamp(param, 0.0, 1.0);
+    float coreR = mix(0.36, 0.62, m);
+    float sunCore = length(q) - coreR;
+    // Moon cutout moves in as m -> 1
+    vec2 cutCenter = mix(vec2(1.45, -1.1), vec2(0.34, -0.26), m);
+    float moon = max(sunCore, -(length(q - cutCenter) - 0.50));
+
+    // 8 crisp radial rays shrink out as m -> 1
+    float rayScale = 1.0 - m;
+    float d = moon;
+    if (rayScale > 0.02) {
+      float ang = atan(q.y, q.x);
+      float sector = mod(ang + 0.3927, 0.7854) - 0.3927;
+      vec2 rp = vec2(cos(sector), sin(sector)) * length(q);
+      float ray = sdSegment(rp, vec2(0.56, 0.0), vec2(0.56 + 0.26 * rayScale, 0.0)) - 0.075 * rayScale;
+      d = min(d, ray);
+    }
+    return d * s;
+  } else if (iconId < 2.5) {
+    // 2: Download arrow
+    float stem = sdSegment(q, vec2(0.0, -0.58), vec2(0.0, 0.28)) - stroke;
+    float lWing = sdSegment(q, vec2(-0.38, -0.06), vec2(0.0, 0.32)) - stroke;
+    float rWing = sdSegment(q, vec2(0.38, -0.06), vec2(0.0, 0.32)) - stroke;
+    float tray = sdSegment(q, vec2(-0.54, 0.64), vec2(0.54, 0.64)) - stroke;
+    return min(min(stem, tray), min(lWing, rWing)) * s;
+  } else if (iconId < 3.5) {
+    // 3: External Arrow Up-Right
+    float diag = sdSegment(q, vec2(-0.46, 0.46), vec2(0.46, -0.46)) - stroke;
+    float topBar = sdSegment(q, vec2(-0.14, -0.46), vec2(0.46, -0.46)) - stroke;
+    float rightBar = sdSegment(q, vec2(0.46, -0.46), vec2(0.46, 0.14)) - stroke;
+    return min(diag, min(topBar, rightBar)) * s;
+  } else if (iconId < 4.5) {
+    // 4: Copy (two overlapping rounded squares)
+    float backBox = abs(sdRoundedBox(q - vec2(-0.18, -0.18), vec2(0.36, 0.42), 0.12)) - 0.095;
+    float frontBox = abs(sdRoundedBox(q - vec2(0.18, 0.18), vec2(0.36, 0.42), 0.12)) - 0.095;
+    return min(backBox, frontBox) * s;
+  } else if (iconId < 5.5) {
+    // 5: Checkmark
+    float a = sdSegment(q, vec2(-0.52, 0.04), vec2(-0.12, 0.44)) - stroke;
+    float b = sdSegment(q, vec2(-0.12, 0.44), vec2(0.56, -0.36)) - stroke;
+    return min(a, b) * s;
+  } else if (iconId < 6.5) {
+    // 6: Close X
+    float a = sdSegment(q, vec2(-0.44, -0.44), vec2(0.44, 0.44)) - stroke;
+    float b = sdSegment(q, vec2(0.44, -0.44), vec2(-0.44, 0.44)) - stroke;
+    return min(a, b) * s;
+  } else if (iconId < 7.5) {
+    // 7: Telemetry / Pulse wave
+    float a = sdSegment(q, vec2(-0.72, 0.06), vec2(-0.34, 0.06)) - 0.11;
+    float b = sdSegment(q, vec2(-0.34, 0.06), vec2(-0.12, -0.46)) - 0.11;
+    float c = sdSegment(q, vec2(-0.12, -0.46), vec2(0.16, 0.48)) - 0.11;
+    float d2 = sdSegment(q, vec2(0.16, 0.48), vec2(0.38, 0.06)) - 0.11;
+    float e = sdSegment(q, vec2(0.38, 0.06), vec2(0.72, 0.06)) - 0.11;
+    return min(min(min(a, b), min(c, d2)), e) * s;
+  } else {
+    // 8: Chevron Right
+    float a = sdSegment(q, vec2(-0.22, -0.44), vec2(0.26, 0.0)) - stroke;
+    float b = sdSegment(q, vec2(0.26, 0.0), vec2(-0.22, 0.44)) - stroke;
+    return min(a, b) * s;
+  }
+}
+
+void main() {
+  if (vClipRect.z > 0.0) {
+    if (
+      vScreenPx.x < vClipRect.x ||
+      vScreenPx.x > vClipRect.x + vClipRect.z ||
+      vScreenPx.y < vClipRect.y ||
+      vScreenPx.y > vClipRect.y + vClipRect.w
+    ) {
+      discard;
+    }
+  }
+
+  float radius = vParams.x;
+  float borderW = vParams.y;
+  float shapeType = vParams.z;
+  float morph = vParams.w;
+
+  float d = 0.0;
+  if (shapeType < 0.5) {
+    // 0: Rounded Rect / Pill / Squircle
+    d = sdRoundedBox(vLocalPx, vHalfSize, radius);
+  } else if (shapeType < 1.5) {
+    // 1: M3 Expressive Morphing Shape
+    float r = min(vHalfSize.x, vHalfSize.y);
+    d = sdExpressiveShape(vLocalPx, r, morph);
+  } else if (shapeType < 2.5) {
+    // 2: Liquid Metaball Pill (smooth-min between primary pill & trailing spring pill)
+    float d1 = sdRoundedBox(vLocalPx, vHalfSize, radius);
+    vec2 trailOffset = vec2(vExtra.x, 0.0);
+    vec2 trailHalf = vec2(max(4.0, vExtra.y), vHalfSize.y * 0.92);
+    float d2 = sdRoundedBox(vLocalPx - trailOffset, trailHalf, radius);
+    d = smin(d1, d2, max(2.0, vExtra.z));
+  } else {
+    // 3: Analytic SDF Vector Icon
+    float s = min(vHalfSize.x, vHalfSize.y);
+    d = sdIcon(vLocalPx, s, vExtra.x, vExtra.y);
+  }
+
+  float aa = max(fwidth(d), 0.75);
+  float fillMask = 1.0 - smoothstep(-aa * 0.5, aa * 0.5, d);
+
+  if (fillMask <= 0.001 && borderW <= 0.0) {
+    discard;
+  }
+
+  vec4 color = vec4(vFillColor.rgb, vFillColor.a * fillMask);
+
+  // GPU Material 3 Sparkle / Ink Ripple analytically clipped to exact SDF
+  if (vRipple.w > 0.004 && fillMask > 0.01) {
+    float rDist = length(vScreenPx - vRipple.xy);
+    float rEdge = max(8.0, vRipple.z);
+    float ripMask = 1.0 - smoothstep(rEdge - 18.0, rEdge + 2.0, rDist);
+    float sparkle = hash21(floor(vScreenPx * 0.5) + vec2(floor(uTime * 18.0), 7.0));
+    float shimmer = 0.76 + 0.24 * smoothstep(0.55, 0.98, sparkle);
+    vec3 rippleTint = mix(vec3(1.0), vStrokeColor.a > 0.1 ? vStrokeColor.rgb : vec3(1.0), 0.25);
+    float alpha = ripMask * vRipple.w * shimmer;
+    color.rgb = mix(color.rgb, rippleTint, alpha);
+    color.a = max(color.a, alpha * fillMask);
+  }
+
+  // Crisp hairline stroke
+  if (borderW > 0.0 && vStrokeColor.a > 0.001) {
+    float outerM = 1.0 - smoothstep(-aa * 0.5, aa * 0.5, d);
+    float innerM = 1.0 - smoothstep(-aa * 0.5, aa * 0.5, d + borderW);
+    float strokeMask = clamp(outerM - innerM, 0.0, 1.0) * vStrokeColor.a;
+    color.rgb = mix(color.rgb, vStrokeColor.rgb, strokeMask);
+    color.a = max(color.a, strokeMask);
+  }
+
+  if (color.a <= 0.002) discard;
+  fragColor = color;
+}
+`;
+
+export class SdfBatchRenderer {
+  private readonly gl: WebGL2RenderingContext;
+  private readonly program: WebGLProgram;
+  private readonly vao: WebGLVertexArrayObject;
+  private readonly vbo: WebGLBuffer;
+  private readonly data: Float32Array;
+  private count = 0;
+
+  private readonly uViewportLoc: WebGLUniformLocation | null;
+  private readonly uTimeLoc: WebGLUniformLocation | null;
+
+  constructor(gl: WebGL2RenderingContext) {
+    this.gl = gl;
+    this.program = createProgram(gl, SDF_VS, SDF_FS, 'sdf-batch');
+    this.uViewportLoc = gl.getUniformLocation(this.program, 'uViewport');
+    this.uTimeLoc = gl.getUniformLocation(this.program, 'uTime');
+
+    this.data = new Float32Array(MAX_INSTANCES * FLOATS_PER_INSTANCE);
+
+    const vao = gl.createVertexArray();
+    const vbo = gl.createBuffer();
+    if (!vao || !vbo) throw new Error('Failed to create SdfBatch VAO/VBO');
+    this.vao = vao;
+    this.vbo = vbo;
+
+    gl.bindVertexArray(this.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, this.data.byteLength, gl.DYNAMIC_DRAW);
+
+    const stride = FLOATS_PER_INSTANCE * 4;
+    for (let loc = 0; loc < 7; loc++) {
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, stride, loc * 16);
+      gl.vertexAttribDivisor(loc, 1);
+    }
+
+    gl.bindVertexArray(null);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+  }
+
+  public begin(): void {
+    this.count = 0;
+  }
+
+  public push(opts: SdfInstanceOptions): void {
+    if (this.count >= MAX_INSTANCES) return;
+    const o = this.count * FLOATS_PER_INSTANCE;
+    const d = this.data;
+
+    d[o + 0] = opts.x;
+    d[o + 1] = opts.y;
+    d[o + 2] = opts.w;
+    d[o + 3] = opts.h;
+
+    d[o + 4] = opts.radius ?? 0;
+    d[o + 5] = opts.borderWidth ?? 0;
+    d[o + 6] = opts.shapeType ?? SdfShapeType.RoundedRect;
+    d[o + 7] = opts.morphFactor ?? 0;
+
+    d[o + 8] = opts.fill[0];
+    d[o + 9] = opts.fill[1];
+    d[o + 10] = opts.fill[2];
+    d[o + 11] = opts.fill[3];
+
+    const st = opts.stroke ?? TRANSPARENT;
+    d[o + 12] = st[0];
+    d[o + 13] = st[1];
+    d[o + 14] = st[2];
+    d[o + 15] = st[3];
+
+    d[o + 16] = opts.rippleX ?? 0;
+    d[o + 17] = opts.rippleY ?? 0;
+    d[o + 18] = opts.rippleRadius ?? 0;
+    d[o + 19] = opts.rippleAlpha ?? 0;
+
+    d[o + 20] = opts.clipX ?? 0;
+    d[o + 21] = opts.clipY ?? 0;
+    d[o + 22] = opts.clipW ?? 0;
+    d[o + 23] = opts.clipH ?? 0;
+
+    d[o + 24] = opts.extra0 ?? 0;
+    d[o + 25] = opts.extra1 ?? 0;
+    d[o + 26] = opts.extra2 ?? 0;
+    d[o + 27] = opts.extra3 ?? 0;
+
+    this.count++;
+  }
+
+  public pushIcon(
+    icon: SdfIconId,
+    cx: number,
+    cy: number,
+    size: number,
+    color: RGBA,
+    param = 0,
+    clip?: { x: number; y: number; w: number; h: number },
+  ): void {
+    const half = size * 0.5;
+    this.push({
+      x: cx - half,
+      y: cy - half,
+      w: size,
+      h: size,
+      shapeType: SdfShapeType.Icon,
+      fill: color,
+      extra0: icon,
+      extra1: param,
+      clipX: clip?.x,
+      clipY: clip?.y,
+      clipW: clip?.w,
+      clipH: clip?.h,
+    });
+  }
+
+  public flush(viewportW: number, viewportH: number, timeSec: number): number {
+    if (this.count === 0) return 0;
+    const gl = this.gl;
+    gl.useProgram(this.program);
+    gl.uniform2f(this.uViewportLoc, viewportW, viewportH);
+    gl.uniform1f(this.uTimeLoc, timeSec);
+
+    gl.bindVertexArray(this.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.data.subarray(0, this.count * FLOATS_PER_INSTANCE));
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.count);
+    gl.bindVertexArray(null);
+
+    this.count = 0;
+    return 1;
+  }
+
+  public dispose(): void {
+    this.gl.deleteVertexArray(this.vao);
+    this.gl.deleteBuffer(this.vbo);
+    this.gl.deleteProgram(this.program);
+  }
+}
