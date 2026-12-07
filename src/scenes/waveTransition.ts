@@ -25,17 +25,13 @@ out vec4 fragColor;
 void main() {
   vec2 px = vec2(vUv.x * uViewport.x, (1.0 - vUv.y) * uViewport.y);
   float dist = length(px - uOrigin);
-  float feather = 28.0;
-  float mask = 1.0 - smoothstep(uRadius - feather, uRadius + 4.0, dist);
+  float mask = 1.0 - smoothstep(uRadius - 2.0, uRadius + 2.0, dist);
 
   vec4 prevCol = texture(uPrevTex, vUv);
   vec4 currCol = texture(uCurrTex, vUv);
 
-  // Subtle Material You tonal ring right on the expanding wavefront
-  float ring = exp(-pow((dist - uRadius) / 14.0, 2.0)) * smoothstep(0.0, 20.0, uRadius);
+  // Clean flat Material 3 circular wipe (zero sci-fi glow ring)
   vec3 mixed = mix(prevCol.rgb, currCol.rgb, mask);
-  mixed = mix(mixed, uAccent.rgb, ring * 0.22);
-
   fragColor = vec4(mixed, 1.0);
 }
 `;

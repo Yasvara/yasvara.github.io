@@ -1,6 +1,7 @@
 import { ActBounds } from './scroll';
 import { BENTO_SUBSYSTEMS, NAV_ITEMS, SECURITY_ROWS } from '../data/content';
 import { SeedId, YASVARA_SEEDS } from './m3Color';
+import { getYasvaraWasmKernel } from './wasmKernel';
 
 export type Breakpoint = 'desktop' | 'tablet' | 'mobile';
 
@@ -731,11 +732,22 @@ export function hitTestLayout(
   }
 
   const docY = clientY + scrollY;
-  for (const t of targets) {
-    if (!t.fixed && pointInRect(clientX, docY, t.rect)) {
-      return t;
+  const kernel = getYasvaraWasmKernel();
+  const hm = kernel.hitMem;
+  let count = 0;
+  const docTargets: HitTarget[] = [];
+  for (let i = 0; i < targets.length; i++) {
+    const t = targets[i];
+    if (!t.fixed) {
+      const o = count * 4;
+      hm[o + 0] = t.rect.x;
+      hm[o + 1] = t.rect.y;
+      hm[o + 2] = t.rect.w;
+      hm[o + 3] = t.rect.h;
+      docTargets.push(t);
+      count++;
     }
   }
-
-  return null;
+  const hitIdx = kernel.hitTest(clientX, docY, count);
+  return hitIdx >= 0 ? docTargets[hitIdx] : null;
 }

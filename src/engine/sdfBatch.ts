@@ -1,8 +1,9 @@
 import { createProgram } from './glUtils';
 import { RGBA } from './m3Color';
+import { getYasvaraWasmKernel, SDF_FLOATS_PER_INSTANCE, SDF_MAX_INSTANCES } from './wasmKernel';
 
-const MAX_INSTANCES = 2048;
-const FLOATS_PER_INSTANCE = 28; // 7 x vec4
+const MAX_INSTANCES = SDF_MAX_INSTANCES;
+const FLOATS_PER_INSTANCE = SDF_FLOATS_PER_INSTANCE; // 7 x vec4
 
 export const enum SdfShapeType {
   RoundedRect = 0,
@@ -332,7 +333,8 @@ export class SdfBatchRenderer {
     this.uViewportLoc = gl.getUniformLocation(this.program, 'uViewport');
     this.uTimeLoc = gl.getUniformLocation(this.program, 'uTime');
 
-    this.data = new Float32Array(MAX_INSTANCES * FLOATS_PER_INSTANCE);
+    // Zero-copy Float32Array view directly inside hand-written WAT WebAssembly.Memory
+    this.data = getYasvaraWasmKernel().sdfBuffer;
 
     const vao = gl.createVertexArray();
     const vbo = gl.createBuffer();

@@ -1,3 +1,5 @@
+import { getYasvaraWasmKernel, SPRING_STRIDE_FLOATS } from './wasmKernel';
+
 export interface SpringConfig {
   readonly stiffness: number;
   readonly damping: number;
@@ -33,65 +35,79 @@ export function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
+/**
+ * Harmonic spring backed directly by a 32-byte slot inside the hand-written WAT
+ * WebAssembly.Memory spring bank and integrated via native WAT f32 instructions.
+ */
 export class Spring {
-  public value: number;
-  public velocity: number;
-  public target: number;
-  public config: SpringConfig;
+  private readonly slot: number;
+  private readonly baseOffset: number;
+  private _config: SpringConfig;
 
   constructor(initial: number, config: SpringConfig = SPRING_PRESETS.expressiveSpatial) {
-    this.value = initial;
-    this.target = initial;
-    this.velocity = 0;
-    this.config = config;
+    this._config = config;
+    const kernel = getYasvaraWasmKernel();
+    this.slot = kernel.allocSpringSlot(initial, config.stiffness, config.damping, config.mass);
+    this.baseOffset = this.slot * SPRING_STRIDE_FLOATS;
+  }
+
+  public get value(): number {
+    return getYasvaraWasmKernel().springMem[this.baseOffset + 0];
+  }
+
+  public set value(v: number) {
+    getYasvaraWasmKernel().springMem[this.baseOffset + 0] = v;
+  }
+
+  public get velocity(): number {
+    return getYasvaraWasmKernel().springMem[this.baseOffset + 1];
+  }
+
+  public set velocity(v: number) {
+    getYasvaraWasmKernel().springMem[this.baseOffset + 1] = v;
+  }
+
+  public get target(): number {
+    return getYasvaraWasmKernel().springMem[this.baseOffset + 2];
+  }
+
+  public set target(v: number) {
+    getYasvaraWasmKernel().springMem[this.baseOffset + 2] = v;
+  }
+
+  public get config(): SpringConfig {
+    return this._config;
+  }
+
+  public set config(cfg: SpringConfig) {
+    this._config = cfg;
+    const mem = getYasvaraWasmKernel().springMem;
+    mem[this.baseOffset + 3] = cfg.stiffness;
+    mem[this.baseOffset + 4] = cfg.damping;
+    mem[this.baseOffset + 5] = cfg.mass;
   }
 
   public setTarget(target: number): void {
-    this.target = target;
+    getYasvaraWasmKernel().springMem[this.baseOffset + 2] = target;
   }
 
   public snap(value: number): void {
-    this.value = value;
-    this.target = value;
-    this.velocity = 0;
+    const mem = getYasvaraWasmKernel().springMem;
+    mem[this.baseOffset + 0] = value;
+    mem[this.baseOffset + 1] = 0;
+    mem[this.baseOffset + 2] = value;
   }
 
   public step(rawDt: number, reducedMotion = false): boolean {
-    if (reducedMotion) {
-      const moved = Math.abs(this.value - this.target) > 1e-5 || Math.abs(this.velocity) > 1e-5;
-      this.value = this.target;
-      this.velocity = 0;
-      return moved;
-    }
-
-    const totalDt = clamp(rawDt, 0, 0.05);
-    if (totalDt <= 0) return false;
-
-    const { stiffness, damping, mass } = this.config;
-    const steps = totalDt > 0.012 ? Math.ceil(totalDt / 0.008) : 1;
-    const dt = totalDt / steps;
-
-    for (let i = 0; i < steps; i++) {
-      const displacement = this.value - this.target;
-      const force = -stiffness * displacement - damping * this.velocity;
-      const accel = force / mass;
-      this.velocity += accel * dt;
-      this.value += this.velocity * dt;
-    }
-
-    if (this.isSettled()) {
-      this.value = this.target;
-      this.velocity = 0;
-      return false;
-    }
-    return true;
+    return getYasvaraWasmKernel().stepSpring(this.slot, rawDt, reducedMotion);
   }
 
   public isSettled(epsilon = 0.0008): boolean {
-    return (
-      Math.abs(this.value - this.target) < epsilon &&
-      Math.abs(this.velocity) < epsilon * 2.5
-    );
+    const mem = getYasvaraWasmKernel().springMem;
+    const val = mem[this.baseOffset + 0];
+    const vel = mem[this.baseOffset + 1];
+    const tgt = mem[this.baseOffset + 2];
+    return Math.abs(val - tgt) < epsilon && Math.abs(vel) < epsilon * 2.5;
   }
 }
 

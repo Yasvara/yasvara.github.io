@@ -33,6 +33,7 @@ import { computeScrollChoreography, ScrollChoreography, ScrollController } from 
 import { SdfBatchRenderer, SdfIconId, SdfShapeType } from '../engine/sdfBatch';
 import { clamp, lerp, Spring, SPRING_PRESETS } from '../engine/spring';
 import { TextEngine, TextStyle } from '../engine/textEngine';
+import { getYasvaraWasmKernel } from '../engine/wasmKernel';
 import { ArchSchematicRenderer } from '../scenes/archSchematicShader';
 import { BentoMicroShaderRenderer } from '../scenes/bentoMicroShaders';
 import { BootRevealRenderer } from '../scenes/bootShader';
@@ -1119,9 +1120,10 @@ export class YasvaraApp {
 
       const tp = this.layout.footer.telemetryPill;
       const tHover = this.getHoverSpring('telemetry-toggle').value;
+      const wasmB = getYasvaraWasmKernel().byteLength;
       const tLabel = this.telemetryExpanded
-        ? `WebGL2 · ${this.lastDrawCalls} draws · ${this.lastFrameMs.toFixed(1)} ms · ${Math.round(this.smoothedFps)} fps`
-        : `WebGL2 · ${this.lastDrawCalls} draw calls`;
+        ? `WebGL2 · WAT ${wasmB}B · ${this.lastDrawCalls} draws · ${this.lastFrameMs.toFixed(1)} ms`
+        : `WebGL2 · WAT ${wasmB}B · ${this.lastDrawCalls} draws`;
       this.pushInteractivePill(
         'telemetry-toggle',
         tp.x,
@@ -1366,8 +1368,9 @@ export class YasvaraApp {
       w: nav.pill.w,
       h: nav.pill.h,
       radius: nav.pill.h * 0.5,
-      borderWidth: 0,
-      fill: withAlpha(p.surfaceContainer, 0.96),
+      borderWidth: 1.0,
+      fill: withAlpha(p.mode === 'light' ? p.surfaceContainerLowest : p.surfaceContainerHigh, 0.97),
+      stroke: withAlpha(p.outlineVariant, 0.55),
     });
 
     const brandCy = nav.brand.y + nav.brand.h * 0.5;
@@ -1610,6 +1613,7 @@ export class YasvaraApp {
         maxScroll: Math.round(this.scroll.maxScroll),
         drawCalls: this.lastDrawCalls,
         activeShaders: this.activeShadersCount,
+        wasmBytes: getYasvaraWasmKernel().byteLength,
         isSoftwareGl: this.isSoftwareGl,
         fontsLoaded: this.text.fontsLoaded,
         modal: this.modalCardIndex !== null ? BENTO_SUBSYSTEMS[this.modalCardIndex].id : null,

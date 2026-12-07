@@ -1,4 +1,5 @@
 import { clamp } from './spring';
+import { getYasvaraWasmKernel } from './wasmKernel';
 
 export interface ScrollChoreography {
   readonly scrollY: number;
@@ -199,39 +200,22 @@ export class ScrollController {
 
   public step(rawDt: number, reducedMotion = false): boolean {
     if (this.isTouchDragging) return true;
-    if (reducedMotion) {
-      const moved = Math.abs(this.y - this.targetY) > 0.5 || Math.abs(this.overshoot) > 0.5;
-      this.y = this.targetY;
-      this.velocity = 0;
-      this.overshoot = 0;
-      this.programmaticTarget = null;
-      return moved;
-    }
+    const kernel = getYasvaraWasmKernel();
+    const sm = kernel.scrollMem;
+    sm[0] = this.y;
+    sm[1] = this.targetY;
+    sm[2] = this.velocity;
+    sm[3] = this.overshoot;
 
-    const dt = clamp(rawDt, 0.001, 0.05);
     const stiffness = this.programmaticTarget !== null ? 9.5 : 13.5;
-    const factor = 1 - Math.exp(-stiffness * dt);
-    const diff = this.targetY - this.y;
+    const active = kernel.stepScroll(rawDt, stiffness, reducedMotion);
 
-    let active = false;
-    if (Math.abs(diff) > 0.25) {
-      const prev = this.y;
-      this.y += diff * factor;
-      this.velocity = (this.y - prev) / dt;
-      active = true;
-    } else {
-      this.y = this.targetY;
-      this.velocity = 0;
+    this.y = sm[0];
+    this.velocity = sm[2];
+    this.overshoot = sm[3];
+    if (!active) {
       this.programmaticTarget = null;
     }
-
-    if (Math.abs(this.overshoot) > 0.2) {
-      this.overshoot *= Math.exp(-14 * dt);
-      active = true;
-    } else {
-      this.overshoot = 0;
-    }
-
     return active;
   }
 
