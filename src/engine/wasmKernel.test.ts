@@ -1,11 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assembleYasvaraWasm, YasvaraWasmKernel } from './wasmKernel';
+import {
+  assembleYasvaraWasm,
+  SIMD_HIT_GROUP_FLOATS,
+  SIMD_SPRING_GROUP_FLOATS,
+  YasvaraWasmKernel,
+} from './wasmKernel';
 
-test('hand-written WAT kernel validates as standard WebAssembly and stays under 1 KiB', () => {
-  const bytes = assembleYasvaraWasm();
-  assert.equal(WebAssembly.validate(bytes as BufferSource), true, 'WASM binary must pass WebAssembly.validate');
-  assert.ok(bytes.byteLength > 200 && bytes.byteLength < 1024, `expected compact WAT binary < 1 KiB, got ${bytes.byteLength}B`);
+test('hand-written WAT scalar kernel validates and stays under 1 KiB', () => {
+  const bytes = assembleYasvaraWasm(false);
+  assert.equal(WebAssembly.validate(bytes as BufferSource), true, 'Scalar WASM binary must pass WebAssembly.validate');
+  assert.ok(bytes.byteLength > 200 && bytes.byteLength < 1024, `expected scalar WAT binary < 1 KiB, got ${bytes.byteLength}B`);
+});
+
+test('hand-written WAT SIMD 128-bit kernel validates and stays under 2 KiB', () => {
+  const bytes = assembleYasvaraWasm(true);
+  assert.equal(WebAssembly.validate(bytes as BufferSource), true, 'SIMD 128-bit WASM binary must pass WebAssembly.validate');
+  assert.ok(bytes.byteLength > 900 && bytes.byteLength < 2048, `expected SIMD WAT binary < 2 KiB, got ${bytes.byteLength}B`);
+  const k = new YasvaraWasmKernel();
+  assert.equal(k.simdEnabled, true, 'runtime should enable W3C SIMD 128-bit path');
 });
 
 test('WAT step_spring converges smoothly and settles to idle', () => {
@@ -22,6 +35,33 @@ test('WAT step_spring converges smoothly and settles to idle', () => {
   assert.equal(active, false, 'WAT spring should settle cleanly');
   assert.ok(Math.abs(k.springMem[slot * 8 + 0] - 1.0) < 1e-4);
   assert.equal(k.springMem[slot * 8 + 1], 0);
+});
+
+test('WAT SIMD step_springs_simd4 converges 4 springs in parallel', () => {
+  const k = new YasvaraWasmKernel();
+  assert.equal(k.simdEnabled, true);
+  const mem = k.simdSpringMem;
+  const targets = [1.0, -0.5, 2.5, 0.25];
+  // Group 0 layout: val[4], vel[4], tgt[4], k[4], d[4], m[4]
+  mem.set([0, 0, 0, 0], 0);
+  mem.set([0, 0, 0, 0], 4);
+  mem.set(targets, 8);
+  mem.set([320, 280, 360, 300], 12);
+  mem.set([26, 24, 28, 25], 16);
+  mem.set([1, 1, 1, 1], 20);
+  assert.equal(SIMD_SPRING_GROUP_FLOATS, 24);
+
+  let active = true;
+  let steps = 0;
+  while (active && steps < 300) {
+    active = k.stepSpringsSimd4(1, 1 / 60);
+    steps++;
+  }
+  assert.equal(active, false, 'SIMD 4-wide springs should settle cleanly');
+  for (let i = 0; i < 4; i++) {
+    assert.ok(Math.abs(mem[i] - targets[i]) < 1e-4, `lane ${i} converged to ${mem[i]}, expected ${targets[i]}`);
+    assert.equal(mem[4 + i], 0, `lane ${i} velocity zeroed on settle`);
+  }
 });
 
 test('WAT step_scroll eases smoothly and decays overshoot to zero', () => {
@@ -42,13 +82,71 @@ test('WAT step_scroll eases smoothly and decays overshoot to zero', () => {
   assert.equal(k.scrollMem[3], 0);
 });
 
-test('WAT hit_test returns top-most overlapping rect index or -1', () => {
+test('WAT scalar hit_test returns top-most overlapping rect index or -1', () => {
   const k = new YasvaraWasmKernel();
   // Rect 0: [10, 10, 100, 100], Rect 1: [50, 50, 100, 100]
   k.hitMem.set([10, 10, 100, 100, 50, 50, 100, 100], 0);
   assert.equal(k.hitTest(20, 20, 2), 0);
   assert.equal(k.hitTest(60, 60, 2), 1);
   assert.equal(k.hitTest(200, 200, 2), -1);
+});
+
+test('WAT SIMD hit_test_simd4 scans 4 AABBs per v128 vector in top-most order', () => {
+  const k = new YasvaraWasmKernel();
+  assert.equal(k.simdEnabled, true);
+  assert.equal(SIMD_HIT_GROUP_FLOATS, 16);
+  const m = k.simdHitMem;
+  m.fill(0);
+
+  // Group 0 (indices 0..3):
+  // 0: [10,10..110,110], 1: [50,50..150,150], 2: [200,10..300,110], 3: [250,10..350,110]
+  m.set([10, 50, 200, 250], 0);   // x0
+  m.set([10, 50, 10, 10], 4);     // y0
+  m.set([110, 150, 300, 350], 8); // x1
+  m.set([110, 150, 110, 110], 12);// y1
+
+  // Group 1 (index 4 + 3 invalid tail lanes):
+  // 4: [60,60..90,90] overlaps 0 and 1
+  m.set([60, 1e9, 1e9, 1e9], 16);
+  m.set([60, 1e9, 1e9, 1e9], 20);
+  m.set([90, -1e9, -1e9, -1e9], 24);
+  m.set([90, -1e9, -1e9, -1e9], 28);
+
+  assert.equal(k.hitTestSimd4(20, 20, 5), 0);
+  assert.equal(k.hitTestSimd4(120, 120, 5), 1);
+  assert.equal(k.hitTestSimd4(75, 75, 5), 4);
+  assert.equal(k.hitTestSimd4(220, 50, 5), 2);
+  assert.equal(k.hitTestSimd4(280, 50, 5), 3);
+  assert.equal(k.hitTestSimd4(500, 500, 5), -1);
+});
+
+test('WAT SIMD oklab_to_linear_simd4 converts 4 Material You Oklab colors accurately', () => {
+  const k = new YasvaraWasmKernel();
+  assert.equal(k.simdEnabled, true);
+  const L = [0.65, 0.45, 0.85, 0.55];
+  const a = [-0.08, 0.09, -0.02, -0.05];
+  const b = [0.06, -0.07, 0.04, -0.06];
+
+  k.simdOklabMem.set(L, 0);
+  k.simdOklabMem.set(a, 4);
+  k.simdOklabMem.set(b, 8);
+  k.oklabToLinearSimd4();
+
+  for (let i = 0; i < 4; i++) {
+    const l_ = L[i] + 0.3963377774 * a[i] + 0.2158037573 * b[i];
+    const m_ = L[i] - 0.1055613458 * a[i] - 0.0638541728 * b[i];
+    const s_ = L[i] - 0.0894841775 * a[i] - 1.2914855480 * b[i];
+    const l = l_ * l_ * l_;
+    const m = m_ * m_ * m_;
+    const s = s_ * s_ * s_;
+    const refR = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
+    const refG = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
+    const refB = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s;
+
+    assert.ok(Math.abs(k.simdOklabMem[12 + i] - refR) < 1e-4, `lane ${i} R mismatch`);
+    assert.ok(Math.abs(k.simdOklabMem[16 + i] - refG) < 1e-4, `lane ${i} G mismatch`);
+    assert.ok(Math.abs(k.simdOklabMem[20 + i] - refB) < 1e-4, `lane ${i} B mismatch`);
+  }
 });
 
 test('WAT saring_hash32 produces deterministic 8-bit XOR-8 fingerprints', () => {

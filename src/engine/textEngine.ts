@@ -133,8 +133,8 @@ export class TextEngine {
   private readonly data: Float32Array;
   private count = 0;
 
-  private readonly atlasCanvas: HTMLCanvasElement;
-  private readonly atlasCtx: CanvasRenderingContext2D;
+  private readonly atlasCanvas: HTMLCanvasElement | OffscreenCanvas;
+  private readonly atlasCtx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
   private readonly glyphs = new Map<string, GlyphMetrics>();
   private readonly wrapCache = new Map<string, readonly string[]>();
 
@@ -175,10 +175,18 @@ export class TextEngine {
     gl.bindVertexArray(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
 
-    this.atlasCanvas = document.createElement('canvas');
-    this.atlasCanvas.width = ATLAS_SIZE;
-    this.atlasCanvas.height = ATLAS_SIZE;
-    const ctx = this.atlasCanvas.getContext('2d', { willReadFrequently: false });
+    if (typeof OffscreenCanvas !== 'undefined') {
+      this.atlasCanvas = new OffscreenCanvas(ATLAS_SIZE, ATLAS_SIZE);
+    } else {
+      const el = document.createElement('canvas');
+      el.width = ATLAS_SIZE;
+      el.height = ATLAS_SIZE;
+      this.atlasCanvas = el;
+    }
+    const ctx = this.atlasCanvas.getContext('2d', { willReadFrequently: false }) as
+      | CanvasRenderingContext2D
+      | OffscreenCanvasRenderingContext2D
+      | null;
     if (!ctx) throw new Error('Failed to create 2D glyph rasterizer context');
     this.atlasCtx = ctx;
 
@@ -192,7 +200,12 @@ export class TextEngine {
   }
 
   public async loadWebFonts(onReady: () => void): Promise<void> {
-    if (typeof FontFace === 'undefined' || !document.fonts) return;
+    const fontSet: FontFaceSet | undefined =
+      typeof document !== 'undefined'
+        ? document.fonts
+        : (globalThis as unknown as { fonts?: FontFaceSet }).fonts;
+    if (typeof FontFace === 'undefined' || !fontSet) return;
+
     const tasks = FONT_FACE_SOURCES.map(async (src) => {
       try {
         const ff = new FontFace(src.family, `url(${src.url}) format('woff2')`, {
@@ -202,10 +215,10 @@ export class TextEngine {
         });
         const loaded = await Promise.race([
           ff.load(),
-          new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 2600)),
+          new Promise<null>((resolve) => globalThis.setTimeout(() => resolve(null), 2600)),
         ]);
         if (loaded) {
-          document.fonts.add(loaded);
+          (fontSet as unknown as { add: (face: FontFace) => void }).add(loaded);
           return true;
         }
       } catch {

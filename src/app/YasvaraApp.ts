@@ -11,7 +11,7 @@ import {
   SECURITY_ROWS,
 } from '../data/content';
 import { detectSoftwareWebGL } from '../engine/glUtils';
-import { InputManager } from '../engine/input';
+import { InputController } from '../engine/input';
 import {
   buildHitTargets,
   computePageLayout,
@@ -34,6 +34,7 @@ import { SdfBatchRenderer, SdfIconId, SdfShapeType } from '../engine/sdfBatch';
 import { clamp, lerp, Spring, SPRING_PRESETS } from '../engine/spring';
 import { TextEngine, TextStyle } from '../engine/textEngine';
 import { getYasvaraWasmKernel } from '../engine/wasmKernel';
+import { probeWebGpuCompute, WebGpuComputeReport } from '../engine/webgpuCompute';
 import { ArchSchematicRenderer } from '../scenes/archSchematicShader';
 import { BentoMicroShaderRenderer } from '../scenes/bentoMicroShaders';
 import { BootRevealRenderer } from '../scenes/bootShader';
@@ -41,18 +42,20 @@ import { PhoneHardwareRenderer } from '../scenes/phoneRenderer';
 import { PrivacySchematicRenderer } from '../scenes/privacySchematicShader';
 import { RadialWaveTransition } from '../scenes/waveTransition';
 
-declare global {
-  interface Window {
-    __YASVARA__?: {
-      scrollTo: (y: number, immediate?: boolean) => void;
-      scrollToAct: (actIndex: number, immediate?: boolean) => void;
-      setSeed: (seed: SeedId) => void;
-      setMode: (mode: ThemeMode) => void;
-      openBento: (index: number) => void;
-      closeModal: () => void;
-      getState: () => Record<string, unknown>;
-    };
-  }
+export interface YasvaraHost {
+  readonly canvas: HTMLCanvasElement | OffscreenCanvas;
+  readonly viewportW: number;
+  readonly viewportH: number;
+  readonly dpr: number;
+  readonly reducedMotion: boolean;
+  readonly autostart: boolean;
+  readonly baseUrl: string;
+  readonly thread: 'worker' | 'main';
+  readonly onCursor: (cursor: string) => void;
+  readonly onOpenUrl: (url: string) => void;
+  readonly onCopyText: (text: string) => void;
+  readonly onThemeColor: (rgb: string) => void;
+  readonly onStateSync: (dataset: Record<string, string>, state: Record<string, unknown>) => void;
 }
 
 const FONT_KICKER: TextStyle = { family: 'mono', weight: 400, size: 12.5 };
@@ -68,7 +71,8 @@ const FONT_SECTION_TITLE: TextStyle = { family: 'sans', weight: 700, size: 32 };
 const FONT_SECTION_TITLE_SM: TextStyle = { family: 'sans', weight: 700, size: 25 };
 
 export class YasvaraApp {
-  private readonly canvas: HTMLCanvasElement;
+  private readonly host: YasvaraHost;
+  private readonly canvas: HTMLCanvasElement | OffscreenCanvas;
   private readonly gl: WebGL2RenderingContext;
   private readonly isSoftwareGl: boolean;
   private readonly rendererName: string;
@@ -83,21 +87,30 @@ export class YasvaraApp {
   private readonly bentoShader: BentoMicroShaderRenderer;
 
   private readonly scroll = new ScrollController();
-  private readonly input: InputManager;
+  private readonly input: InputController;
 
   private palette: M3Palette = generateM3Palette('rimba', 'light');
   private devices: readonly DeviceRelease[] = FALLBACK_DEVICES;
   private repos: readonly RepoEntry[] = FALLBACK_REPOS;
+  private webgpuReport: WebGpuComputeReport = {
+    available: false,
+    adapterName: 'none',
+    workgroups: 0,
+    threads: 0,
+    computeMs: 0,
+  };
 
   private viewportW = 1440;
   private viewportH = 900;
   private pixelW = 1440;
   private pixelH = 900;
+  private rawDpr = 1;
   private dpr = 1;
   private layout: PageLayout;
   private hitTargets: HitTarget[] = [];
 
   private reducedMotion = false;
+  private hidden = false;
   private rafId: number | null = null;
   private lastTs = 0;
   private elapsedSec = 0;
@@ -148,16 +161,17 @@ export class YasvaraApp {
 
   private destroyed = false;
 
-  constructor(canvas: HTMLCanvasElement) {
-    this.canvas = canvas;
-    const gl = canvas.getContext('webgl2', {
+  constructor(host: YasvaraHost) {
+    this.host = host;
+    this.canvas = host.canvas;
+    const gl = this.canvas.getContext('webgl2', {
       alpha: false,
       antialias: false,
       depth: false,
       stencil: false,
       powerPreference: 'high-performance',
       preserveDrawingBuffer: false,
-    });
+    }) as WebGL2RenderingContext | null;
     if (!gl) {
       throw new Error('WebGL2 context unavailable in this browser.');
     }
@@ -167,18 +181,17 @@ export class YasvaraApp {
     this.isSoftwareGl = sw.isSoftware;
     this.rendererName = sw.rendererName;
 
-    const mq = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-    this.reducedMotion = Boolean(mq?.matches);
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('autostart') === '1' || this.reducedMotion) {
+    this.reducedMotion = host.reducedMotion;
+    if (host.autostart || this.reducedMotion) {
       this.bootProgress = 1;
     }
 
     gl.enable(gl.BLEND);
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
-    this.dpr = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2.0);
-    const atlasDpr = this.isSoftwareGl ? 1.5 : Math.min(window.devicePixelRatio || 1, 2.5);
+    this.rawDpr = Math.max(1, host.dpr || 1);
+    this.dpr = this.isSoftwareGl ? 1 : Math.min(this.rawDpr, 2.0);
+    const atlasDpr = this.isSoftwareGl ? 1.5 : Math.min(this.rawDpr, 2.5);
 
     this.sdf = new SdfBatchRenderer(gl);
     this.text = new TextEngine(gl, atlasDpr);
@@ -189,10 +202,10 @@ export class YasvaraApp {
     this.privacyShader = new PrivacySchematicRenderer(gl);
     this.bentoShader = new BentoMicroShaderRenderer(gl);
 
-    this.layout = computePageLayout(window.innerWidth, window.innerHeight, this.repos.length);
+    this.layout = computePageLayout(host.viewportW, host.viewportH, this.repos.length);
     this.lastChoreo = computeScrollChoreography(0, this.layout.height, this.layout.bounds);
 
-    this.input = new InputManager(canvas, {
+    this.input = new InputController({
       hitTest: (x, y) => this.hitTest(x, y),
       onWheel: (dy) => {
         if (this.modalCardIndex !== null) return;
@@ -221,15 +234,26 @@ export class YasvaraApp {
         this.samarPinX = clamp(nx, 0.08, 0.92);
         this.samarPinY = clamp(ny, 0.08, 0.92);
       },
-      onKeyDown: (e) => this.handleKeyDown(e),
+      onKeyDown: (key, shiftKey) => this.handleKeyDown(key, shiftKey),
+      onCursorChange: (cursor) => this.host.onCursor(cursor),
       onAnyActivity: () => this.wake(1.2),
     });
 
-    this.resize();
-    this.bindEvents();
-    this.loadData();
+    if ('addEventListener' in this.canvas) {
+      this.canvas.addEventListener('webglcontextlost', this.onContextLost);
+    }
+
+    this.setViewport(host.viewportW, host.viewportH, this.rawDpr);
+    void this.loadData();
     void this.text.loadWebFonts(() => this.wake(0.6));
-    this.exposeInspectionApi();
+    void probeWebGpuCompute().then((report) => {
+      this.webgpuReport = report;
+      if (report.available) {
+        this.wake(0.4);
+      }
+      this.syncDataAttributes();
+    });
+    this.syncDataAttributes();
     this.wake(1.4);
   }
 
@@ -239,53 +263,107 @@ export class YasvaraApp {
     }
   }
 
-  private bindEvents(): void {
-    window.addEventListener('resize', this.onResize);
-    document.addEventListener('visibilitychange', this.onVisibility);
-    this.canvas.addEventListener('webglcontextlost', this.onContextLost);
-  }
-
-  private readonly onResize = (): void => {
-    this.resize();
-    this.wake(0.8);
+  private readonly onContextLost = (e: Event): void => {
+    e.preventDefault();
+    if (this.rafId !== null) {
+      globalThis.cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
   };
 
-  private readonly onVisibility = (): void => {
-    if (document.hidden) {
+  public setViewport(width: number, height: number, dpr: number): void {
+    const w = Math.max(320, width);
+    const h = Math.max(540, height);
+    this.viewportW = w;
+    this.viewportH = h;
+    this.rawDpr = Math.max(1, dpr || 1);
+    this.dpr = this.isSoftwareGl ? 1 : Math.min(this.rawDpr, 2.0);
+    this.pixelW = Math.round(w * this.dpr);
+    this.pixelH = Math.round(h * this.dpr);
+
+    this.canvas.width = this.pixelW;
+    this.canvas.height = this.pixelH;
+    this.text.setAtlasDpr(this.isSoftwareGl ? 1.5 : Math.min(this.rawDpr, 2.5));
+
+    this.layout = computePageLayout(w, h, this.repos.length);
+    this.scroll.setBounds(this.layout.bounds.totalHeight, h);
+    this.rebuildHitTargets();
+    this.wake(0.8);
+  }
+
+  public setHidden(hidden: boolean): void {
+    this.hidden = hidden;
+    if (hidden) {
       if (this.rafId !== null) {
-        cancelAnimationFrame(this.rafId);
+        globalThis.cancelAnimationFrame(this.rafId);
         this.rafId = null;
       }
     } else {
       this.lastTs = performance.now();
       this.wake(0.8);
     }
-  };
+  }
 
-  private readonly onContextLost = (e: Event): void => {
-    e.preventDefault();
-    if (this.rafId !== null) {
-      cancelAnimationFrame(this.rafId);
-      this.rafId = null;
-    }
-  };
+  public setReducedMotion(reduced: boolean): void {
+    this.reducedMotion = reduced;
+    this.wake(0.4);
+  }
 
-  private resize(): void {
-    const w = Math.max(320, window.innerWidth);
-    const h = Math.max(540, window.innerHeight);
-    this.viewportW = w;
-    this.viewportH = h;
-    this.dpr = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2.0);
-    this.pixelW = Math.round(w * this.dpr);
-    this.pixelH = Math.round(h * this.dpr);
+  public onWheel(deltaY: number): void {
+    this.input.handleWheel(deltaY);
+  }
 
-    this.canvas.width = this.pixelW;
-    this.canvas.height = this.pixelH;
-    this.text.setAtlasDpr(this.isSoftwareGl ? 1.5 : Math.min(window.devicePixelRatio || 1, 2.5));
+  public onPointerDown(pointerId: number, x: number, y: number, pointerType: string): void {
+    this.input.handlePointerDown(pointerId, x, y, pointerType);
+  }
 
-    this.layout = computePageLayout(w, h, this.repos.length);
-    this.scroll.setBounds(this.layout.bounds.totalHeight, h);
-    this.rebuildHitTargets();
+  public onPointerMove(pointerId: number, x: number, y: number): void {
+    this.input.handlePointerMove(pointerId, x, y);
+  }
+
+  public onPointerUp(pointerId: number, x: number, y: number): void {
+    this.input.handlePointerUp(pointerId, x, y);
+  }
+
+  public onPointerLeave(): void {
+    this.input.handlePointerLeave();
+  }
+
+  public onKeyDown(key: string, shiftKey: boolean): boolean {
+    return this.input.handleKeyDown(key, shiftKey);
+  }
+
+  public scrollTo(y: number, immediate = true): void {
+    this.skipBootIfRunning();
+    this.scroll.scrollTo(y, immediate);
+    this.wake(0.5);
+  }
+
+  public scrollToAct(actIndex: number, immediate = true): void {
+    this.skipBootIfRunning();
+    const y = this.layout.navScrollTargets[clamp(actIndex, 0, this.layout.navScrollTargets.length - 1)] ?? 0;
+    this.scroll.scrollTo(y, immediate);
+    this.wake(0.5);
+  }
+
+  public setSeed(seed: SeedId): void {
+    const dot = this.layout.nav.seedDots.find((d) => d.id === seed);
+    const ox = dot ? dot.rect.x + dot.rect.w * 0.5 : this.viewportW * 0.8;
+    const oy = dot ? dot.rect.y + dot.rect.h * 0.5 : 40;
+    this.switchTheme(seed, this.palette.mode, ox, oy);
+  }
+
+  public setMode(mode: ThemeMode): void {
+    const mt = this.layout.nav.modeToggle;
+    this.switchTheme(this.palette.seed, mode, mt.x + mt.w * 0.5, mt.y + mt.h * 0.5);
+  }
+
+  public openBento(index: number): void {
+    this.openBentoModal(index);
+  }
+
+  public closeModal(): void {
+    this.closeBentoModal();
   }
 
   private rebuildHitTargets(): void {
@@ -294,10 +372,9 @@ export class YasvaraApp {
 
   private async loadData(): Promise<void> {
     try {
-      const [devRes, repoRes] = await Promise.all([
-        fetch('/data/devices.json'),
-        fetch('/data/repos.json'),
-      ]);
+      const devicesUrl = new URL('data/devices.json', this.host.baseUrl).href;
+      const reposUrl = new URL('data/repos.json', this.host.baseUrl).href;
+      const [devRes, repoRes] = await Promise.all([fetch(devicesUrl), fetch(reposUrl)]);
       if (devRes.ok) {
         const json = (await devRes.json()) as { devices?: DeviceRelease[] };
         if (Array.isArray(json.devices) && json.devices.length > 0) {
@@ -349,14 +426,10 @@ export class YasvaraApp {
     );
     this.palette = generateM3Palette(nextSeed, nextMode);
     this.modeIconSpring.setTarget(nextMode === 'dark' ? 1 : 0);
-    const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) {
-      const s = this.palette.surface;
-      metaTheme.setAttribute(
-        'content',
-        `rgb(${Math.round(s[0] * 255)}, ${Math.round(s[1] * 255)}, ${Math.round(s[2] * 255)})`,
-      );
-    }
+    const s = this.palette.surface;
+    this.host.onThemeColor(
+      `rgb(${Math.round(s[0] * 255)}, ${Math.round(s[1] * 255)}, ${Math.round(s[2] * 255)})`,
+    );
     this.wake(1.6);
   }
 
@@ -424,7 +497,7 @@ export class YasvaraApp {
       case 'repo-row': {
         const url = target.url ?? 'https://github.com/Yasvara';
         this.showToast(`Opening ${url.replace('https://', '')}`);
-        window.open(url, '_blank', 'noopener,noreferrer');
+        this.host.onOpenUrl(url);
         break;
       }
       case 'arch-tab':
@@ -472,14 +545,12 @@ export class YasvaraApp {
       case 'release-download': {
         const dev = this.devices[0];
         this.showToast(`Opening ${dev.name} (${dev.branch})`);
-        window.open(dev.downloadUrl, '_blank', 'noopener,noreferrer');
+        this.host.onOpenUrl(dev.downloadUrl);
         break;
       }
       case 'release-copy-sha': {
         const dev = this.devices[0];
-        if (navigator.clipboard?.writeText) {
-          void navigator.clipboard.writeText(dev.sha256).catch(() => {});
-        }
+        this.host.onCopyText(dev.sha256);
         this.showToast('Copied repo init command');
         break;
       }
@@ -492,31 +563,27 @@ export class YasvaraApp {
     }
   }
 
-  private handleKeyDown(e: KeyboardEvent): void {
+  private handleKeyDown(key: string, shiftKey: boolean): boolean {
     this.skipBootIfRunning();
-    if (e.key === 'Escape' && this.modalCardIndex !== null) {
-      e.preventDefault();
+    if (key === 'Escape' && this.modalCardIndex !== null) {
       this.closeBentoModal();
-      return;
+      return true;
     }
-    if (this.modalCardIndex !== null) return;
-
-    if (this.scroll.handleKey(e.key, this.viewportH, e.shiftKey)) {
-      e.preventDefault();
-    }
+    if (this.modalCardIndex !== null) return false;
+    return this.scroll.handleKey(key, this.viewportH, shiftKey);
   }
 
   private wake(cooldownSec = 0.8): void {
     this.idleCooldown = Math.max(this.idleCooldown, cooldownSec);
-    if (this.rafId === null && !document.hidden && !this.destroyed) {
+    if (this.rafId === null && !this.hidden && !this.destroyed) {
       this.lastTs = performance.now();
-      this.rafId = requestAnimationFrame(this.frame);
+      this.rafId = globalThis.requestAnimationFrame(this.frame);
     }
   }
 
   private readonly frame = (ts: number): void => {
     this.rafId = null;
-    if (this.destroyed || document.hidden) return;
+    if (this.destroyed || this.hidden) return;
 
     const rawDt = Math.max(0.001, Math.min(0.05, (ts - this.lastTs) / 1000));
     this.lastTs = ts;
@@ -538,7 +605,7 @@ export class YasvaraApp {
       (this.lastChoreo.activeAct <= 4 || this.modalCardIndex !== null);
 
     if (stillAnimating || this.idleCooldown > 0 || hasAnimatedSceneInView) {
-      this.rafId = requestAnimationFrame(this.frame);
+      this.rafId = globalThis.requestAnimationFrame(this.frame);
     }
   };
 
@@ -1120,10 +1187,13 @@ export class YasvaraApp {
 
       const tp = this.layout.footer.telemetryPill;
       const tHover = this.getHoverSpring('telemetry-toggle').value;
-      const wasmB = getYasvaraWasmKernel().byteLength;
+      const kernel = getYasvaraWasmKernel();
+      const threadTag = this.host.thread === 'worker' ? 'Worker' : 'Main';
+      const wgslTag = this.webgpuReport.available ? '+WGSL' : '';
+      const simdTag = kernel.simdEnabled ? 'SIMD ' : '';
       const tLabel = this.telemetryExpanded
-        ? `WebGL2 · WAT ${wasmB}B · ${this.lastDrawCalls} draws · ${this.lastFrameMs.toFixed(1)} ms`
-        : `WebGL2 · WAT ${wasmB}B · ${this.lastDrawCalls} draws`;
+        ? `${threadTag} · WebGL2${wgslTag} · WAT ${simdTag}${kernel.byteLength}B · ${this.lastFrameMs.toFixed(1)} ms`
+        : `${threadTag} · WebGL2${wgslTag} · WAT ${simdTag}${kernel.byteLength}B · ${this.lastDrawCalls} draws`;
       this.pushInteractivePill(
         'telemetry-toggle',
         tp.x,
@@ -1562,77 +1632,59 @@ export class YasvaraApp {
     });
   }
 
-  private syncDataAttributes(): void {
-    const c = this.canvas;
-    c.dataset.ready = this.bootProgress >= 1 ? 'true' : 'booting';
-    c.dataset.seed = this.palette.seed;
-    c.dataset.mode = this.palette.mode;
-    c.dataset.act = String(this.lastChoreo.activeAct);
-    c.dataset.scroll = String(Math.round(this.scroll.y));
-    c.dataset.drawCalls = String(this.lastDrawCalls);
-    c.dataset.modal = this.modalCardIndex !== null ? BENTO_SUBSYSTEMS[this.modalCardIndex].id : 'none';
-    c.dataset.toast = this.toastTimer > 0 ? this.toastText : '';
-    c.dataset.telemetry = this.telemetryExpanded ? 'expanded' : 'compact';
-    c.dataset.renderer = this.rendererName;
+  public getState(): Record<string, unknown> {
+    const kernel = getYasvaraWasmKernel();
+    return {
+      thread: this.host.thread,
+      seed: this.palette.seed,
+      mode: this.palette.mode,
+      act: this.lastChoreo.activeAct,
+      scrollY: Math.round(this.scroll.y),
+      maxScroll: Math.round(this.scroll.maxScroll),
+      drawCalls: this.lastDrawCalls,
+      activeShaders: this.activeShadersCount,
+      wasmBytes: kernel.byteLength,
+      wasmSimd: kernel.simdEnabled,
+      webgpuCompute: this.webgpuReport.available,
+      webgpuAdapter: this.webgpuReport.adapterName,
+      isSoftwareGl: this.isSoftwareGl,
+      fontsLoaded: this.text.fontsLoaded,
+      modal: this.modalCardIndex !== null ? BENTO_SUBSYSTEMS[this.modalCardIndex].id : null,
+      toast: this.toastTimer > 0 ? this.toastText : null,
+      navDots: this.layout.nav.seedDots,
+      modeToggle: this.layout.nav.modeToggle,
+      bentoCards: this.layout.bento.cards,
+      copyShaBtn: this.layout.releases.copyShaBtn,
+    };
   }
 
-  private exposeInspectionApi(): void {
-    window.__YASVARA__ = {
-      scrollTo: (y: number, immediate = true) => {
-        this.skipBootIfRunning();
-        this.scroll.scrollTo(y, immediate);
-        this.wake(0.4);
-      },
-      scrollToAct: (actIndex: number, immediate = true) => {
-        this.skipBootIfRunning();
-        const y = this.layout.navScrollTargets[clamp(actIndex, 0, this.layout.navScrollTargets.length - 1)] ?? 0;
-        this.scroll.scrollTo(y, immediate);
-        this.wake(0.4);
-      },
-      setSeed: (seed: SeedId) => {
-        const dot = this.layout.nav.seedDots.find((d) => d.id === seed);
-        const ox = dot ? dot.rect.x + dot.rect.w * 0.5 : this.viewportW * 0.8;
-        const oy = dot ? dot.rect.y + dot.rect.h * 0.5 : 40;
-        this.switchTheme(seed, this.palette.mode, ox, oy);
-      },
-      setMode: (mode: ThemeMode) => {
-        const mt = this.layout.nav.modeToggle;
-        this.switchTheme(this.palette.seed, mode, mt.x + mt.w * 0.5, mt.y + mt.h * 0.5);
-      },
-      openBento: (index: number) => {
-        this.openBentoModal(index);
-      },
-      closeModal: () => {
-        this.closeBentoModal();
-      },
-      getState: () => ({
-        seed: this.palette.seed,
-        mode: this.palette.mode,
-        act: this.lastChoreo.activeAct,
-        scrollY: Math.round(this.scroll.y),
-        maxScroll: Math.round(this.scroll.maxScroll),
-        drawCalls: this.lastDrawCalls,
-        activeShaders: this.activeShadersCount,
-        wasmBytes: getYasvaraWasmKernel().byteLength,
-        isSoftwareGl: this.isSoftwareGl,
-        fontsLoaded: this.text.fontsLoaded,
-        modal: this.modalCardIndex !== null ? BENTO_SUBSYSTEMS[this.modalCardIndex].id : null,
-        toast: this.toastTimer > 0 ? this.toastText : null,
-        navDots: this.layout.nav.seedDots,
-        modeToggle: this.layout.nav.modeToggle,
-        bentoCards: this.layout.bento.cards,
-        copyShaBtn: this.layout.releases.copyShaBtn,
-      }),
+  private syncDataAttributes(): void {
+    const kernel = getYasvaraWasmKernel();
+    const dataset: Record<string, string> = {
+      ready: this.bootProgress >= 1 ? 'true' : 'booting',
+      thread: this.host.thread,
+      wasmSimd: kernel.simdEnabled ? 'true' : 'false',
+      wasmBytes: String(kernel.byteLength),
+      webgpu: this.webgpuReport.available ? 'true' : 'false',
+      seed: this.palette.seed,
+      mode: this.palette.mode,
+      act: String(this.lastChoreo.activeAct),
+      scroll: String(Math.round(this.scroll.y)),
+      drawCalls: String(this.lastDrawCalls),
+      modal: this.modalCardIndex !== null ? BENTO_SUBSYSTEMS[this.modalCardIndex].id : 'none',
+      toast: this.toastTimer > 0 ? this.toastText : '',
+      telemetry: this.telemetryExpanded ? 'expanded' : 'compact',
+      renderer: this.rendererName,
     };
+    this.host.onStateSync(dataset, this.getState());
   }
 
   public dispose(): void {
     this.destroyed = true;
-    if (this.rafId !== null) cancelAnimationFrame(this.rafId);
-    window.removeEventListener('resize', this.onResize);
-    document.removeEventListener('visibilitychange', this.onVisibility);
-    this.canvas.removeEventListener('webglcontextlost', this.onContextLost);
-    this.input.dispose();
+    if (this.rafId !== null) globalThis.cancelAnimationFrame(this.rafId);
+    if ('removeEventListener' in this.canvas) {
+      this.canvas.removeEventListener('webglcontextlost', this.onContextLost);
+    }
     this.sdf.dispose();
     this.text.dispose();
     this.boot.dispose();

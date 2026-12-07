@@ -410,7 +410,7 @@ export function computePageLayout(
   const footerContentY = footerStart + 32;
   const footerH = bp === 'mobile' ? 162 : 108;
 
-  const telemetryW = bp === 'mobile' ? Math.min(320, contentW) : 296;
+  const telemetryW = bp === 'mobile' ? Math.min(350, contentW) : 368;
   const telemetryPill: Rect =
     bp === 'mobile'
       ? { x: contentX, y: footerContentY + 68, w: telemetryW, h: 36 }
@@ -733,20 +733,48 @@ export function hitTestLayout(
 
   const docY = clientY + scrollY;
   const kernel = getYasvaraWasmKernel();
-  const hm = kernel.hitMem;
-  let count = 0;
   const docTargets: HitTarget[] = [];
   for (let i = 0; i < targets.length; i++) {
     const t = targets[i];
-    if (!t.fixed) {
-      const o = count * 4;
-      hm[o + 0] = t.rect.x;
-      hm[o + 1] = t.rect.y;
-      hm[o + 2] = t.rect.w;
-      hm[o + 3] = t.rect.h;
-      docTargets.push(t);
-      count++;
+    if (!t.fixed) docTargets.push(t);
+  }
+  const count = docTargets.length;
+  if (count === 0) return null;
+
+  if (kernel.simdEnabled) {
+    const sm = kernel.simdHitMem;
+    const groups = Math.ceil(count / 4);
+    for (let g = 0; g < groups; g++) {
+      const base = g * 16;
+      for (let lane = 0; lane < 4; lane++) {
+        const idx = g * 4 + lane;
+        if (idx < count) {
+          const r = docTargets[idx].rect;
+          sm[base + 0 + lane] = r.x;
+          sm[base + 4 + lane] = r.y;
+          sm[base + 8 + lane] = r.x + r.w;
+          sm[base + 12 + lane] = r.y + r.h;
+        } else {
+          // Sentinel inverted bounds so unused SIMD tail lanes never match
+          sm[base + 0 + lane] = 1e9;
+          sm[base + 4 + lane] = 1e9;
+          sm[base + 8 + lane] = -1e9;
+          sm[base + 12 + lane] = -1e9;
+        }
+      }
     }
+    const hitIdx = kernel.hitTestSimd4(clientX, docY, count);
+    return hitIdx >= 0 && hitIdx < count ? docTargets[hitIdx] : null;
+  }
+
+  const hm = kernel.hitMem;
+  for (let i = 0; i < count; i++) {
+    const r = docTargets[i].rect;
+    const o = i * 4;
+    hm[o + 0] = r.x;
+    hm[o + 1] = r.y;
+    hm[o + 2] = r.w;
+    hm[o + 3] = r.h;
   }
   const hitIdx = kernel.hitTest(clientX, docY, count);
   return hitIdx >= 0 ? docTargets[hitIdx] : null;

@@ -1,0 +1,131 @@
+import { YasvaraApp } from '../app/YasvaraApp';
+import { SeedId, ThemeMode } from './m3Color';
+
+export type MainToWorkerMsg =
+  | {
+      type: 'init';
+      canvas: OffscreenCanvas;
+      viewportW: number;
+      viewportH: number;
+      dpr: number;
+      reducedMotion: boolean;
+      autostart: boolean;
+      baseUrl: string;
+    }
+  | { type: 'resize'; viewportW: number; viewportH: number; dpr: number }
+  | { type: 'visibility'; hidden: boolean }
+  | { type: 'reducedMotion'; reduced: boolean }
+  | { type: 'wheel'; deltaY: number }
+  | { type: 'pointerdown'; pointerId: number; x: number; y: number; pointerType: string }
+  | { type: 'pointermove'; pointerId: number; x: number; y: number }
+  | { type: 'pointerup'; pointerId: number; x: number; y: number }
+  | { type: 'pointerleave' }
+  | { type: 'keydown'; key: string; shiftKey: boolean }
+  | { type: 'scrollTo'; y: number; immediate: boolean }
+  | { type: 'scrollToAct'; actIndex: number; immediate: boolean }
+  | { type: 'setSeed'; seed: SeedId }
+  | { type: 'setMode'; mode: ThemeMode }
+  | { type: 'openBento'; index: number }
+  | { type: 'closeModal' }
+  | { type: 'dispose' };
+
+export type WorkerToMainMsg =
+  | { type: 'cursor'; cursor: string }
+  | { type: 'openUrl'; url: string }
+  | { type: 'copyText'; text: string }
+  | { type: 'themeColor'; rgb: string }
+  | { type: 'state'; dataset: Record<string, string>; state: Record<string, unknown> }
+  | { type: 'error'; message: string };
+
+let app: YasvaraApp | null = null;
+let lastStatePostMs = 0;
+let lastDatasetSig = '';
+
+function post(msg: WorkerToMainMsg): void {
+  (self as unknown as { postMessage: (m: WorkerToMainMsg) => void }).postMessage(msg);
+}
+
+self.onmessage = (e: MessageEvent<MainToWorkerMsg>) => {
+  const msg = e.data;
+  try {
+    switch (msg.type) {
+      case 'init': {
+        app = new YasvaraApp({
+          canvas: msg.canvas,
+          viewportW: msg.viewportW,
+          viewportH: msg.viewportH,
+          dpr: msg.dpr,
+          reducedMotion: msg.reducedMotion,
+          autostart: msg.autostart,
+          baseUrl: msg.baseUrl,
+          thread: 'worker',
+          onCursor: (cursor) => post({ type: 'cursor', cursor }),
+          onOpenUrl: (url) => post({ type: 'openUrl', url }),
+          onCopyText: (text) => post({ type: 'copyText', text }),
+          onThemeColor: (rgb) => post({ type: 'themeColor', rgb }),
+          onStateSync: (dataset, state) => {
+            const now = performance.now();
+            const sig = `${dataset.ready}|${dataset.seed}|${dataset.mode}|${dataset.act}|${dataset.scroll}|${dataset.modal}|${dataset.toast}|${dataset.telemetry}|${dataset.webgpu}|${dataset.drawCalls}`;
+            if (sig !== lastDatasetSig || now - lastStatePostMs > 180) {
+              lastDatasetSig = sig;
+              lastStatePostMs = now;
+              post({ type: 'state', dataset, state });
+            }
+          },
+        });
+        break;
+      }
+      case 'resize':
+        app?.setViewport(msg.viewportW, msg.viewportH, msg.dpr);
+        break;
+      case 'visibility':
+        app?.setHidden(msg.hidden);
+        break;
+      case 'reducedMotion':
+        app?.setReducedMotion(msg.reduced);
+        break;
+      case 'wheel':
+        app?.onWheel(msg.deltaY);
+        break;
+      case 'pointerdown':
+        app?.onPointerDown(msg.pointerId, msg.x, msg.y, msg.pointerType);
+        break;
+      case 'pointermove':
+        app?.onPointerMove(msg.pointerId, msg.x, msg.y);
+        break;
+      case 'pointerup':
+        app?.onPointerUp(msg.pointerId, msg.x, msg.y);
+        break;
+      case 'pointerleave':
+        app?.onPointerLeave();
+        break;
+      case 'keydown':
+        app?.onKeyDown(msg.key, msg.shiftKey);
+        break;
+      case 'scrollTo':
+        app?.scrollTo(msg.y, msg.immediate);
+        break;
+      case 'scrollToAct':
+        app?.scrollToAct(msg.actIndex, msg.immediate);
+        break;
+      case 'setSeed':
+        app?.setSeed(msg.seed);
+        break;
+      case 'setMode':
+        app?.setMode(msg.mode);
+        break;
+      case 'openBento':
+        app?.openBento(msg.index);
+        break;
+      case 'closeModal':
+        app?.closeModal();
+        break;
+      case 'dispose':
+        app?.dispose();
+        app = null;
+        break;
+    }
+  } catch (err) {
+    post({ type: 'error', message: err instanceof Error ? err.message : String(err) });
+  }
+};

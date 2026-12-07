@@ -18,12 +18,16 @@ export interface InputCallbacks {
   readonly onClick: (target: HitTarget, clientX: number, clientY: number) => void;
   readonly onPhoneDrag: (dx: number, dy: number) => void;
   readonly onSamarDrag: (normX: number, normY: number) => void;
-  readonly onKeyDown: (e: KeyboardEvent) => void;
+  readonly onKeyDown: (key: string, shiftKey: boolean) => boolean;
+  readonly onCursorChange: (cursor: string) => void;
   readonly onAnyActivity: () => void;
 }
 
-export class InputManager {
-  private readonly canvas: HTMLCanvasElement;
+/**
+ * Pure, DOM-free input & gesture state machine.
+ * Runs identically inside a Dedicated OffscreenCanvas Worker or on the main thread.
+ */
+export class InputController {
   private readonly cb: InputCallbacks;
 
   public pointerX = -9999;
@@ -44,26 +48,26 @@ export class InputManager {
   private lastY = 0;
   private dragMode: 'none' | 'phone' | 'samar' | 'touch-scroll' = 'none';
   private movedDistance = 0;
+  private lastCursor = 'default';
 
-  constructor(canvas: HTMLCanvasElement, callbacks: InputCallbacks) {
-    this.canvas = canvas;
+  constructor(callbacks: InputCallbacks) {
     this.cb = callbacks;
-    this.bind();
   }
 
-  private readonly onWheel = (e: WheelEvent): void => {
-    e.preventDefault();
-    const scale = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? window.innerHeight : 1;
-    this.cb.onWheel(e.deltaY * scale);
-    this.cb.onAnyActivity();
-  };
+  private setCursor(cursor: string): void {
+    if (cursor !== this.lastCursor) {
+      this.lastCursor = cursor;
+      this.cb.onCursorChange(cursor);
+    }
+  }
 
-  private readonly onPointerDown = (e: PointerEvent): void => {
-    this.activePointerId = e.pointerId;
-    this.canvas.setPointerCapture?.(e.pointerId);
-    const rect = this.canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+  public handleWheel(deltaY: number): void {
+    this.cb.onWheel(deltaY);
+    this.cb.onAnyActivity();
+  }
+
+  public handlePointerDown(pointerId: number, x: number, y: number, pointerType: string): void {
+    this.activePointerId = pointerId;
     this.pointerX = x;
     this.pointerY = y;
     this.lastX = x;
@@ -76,13 +80,13 @@ export class InputManager {
 
     if (hit && hit.kind === 'phone-drag') {
       this.dragMode = 'phone';
-      this.canvas.style.cursor = 'grabbing';
+      this.setCursor('grabbing');
     } else if (hit && hit.kind === 'privacy-stage') {
       this.dragMode = 'samar';
       const nx = (x - hit.rect.x) / Math.max(1, hit.rect.w);
       const ny = (y - hit.rect.y) / Math.max(1, hit.rect.h);
       this.cb.onSamarDrag(nx, ny);
-    } else if (e.pointerType === 'touch') {
+    } else if (pointerType === 'touch') {
       this.dragMode = 'touch-scroll';
       this.cb.onTouchScrollStart();
     } else {
@@ -99,18 +103,15 @@ export class InputManager {
     }
 
     this.cb.onAnyActivity();
-  };
+  }
 
-  private readonly onPointerMove = (e: PointerEvent): void => {
-    const rect = this.canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+  public handlePointerMove(pointerId: number, x: number, y: number): void {
     const dx = x - this.lastX;
     const dy = y - this.lastY;
     this.pointerX = x;
     this.pointerY = y;
 
-    if (this.activePointerId === e.pointerId) {
+    if (this.activePointerId === pointerId) {
       this.movedDistance += Math.hypot(dx, dy);
       if (this.dragMode === 'phone') {
         this.cb.onPhoneDrag(dx, dy);
@@ -133,18 +134,15 @@ export class InputManager {
     const hit = this.cb.hitTest(x, y);
     if (hit?.id !== this.hoveredTarget?.id) {
       this.hoveredTarget = hit;
-      this.canvas.style.cursor = hit ? hit.cursor : 'default';
+      this.setCursor(hit ? hit.cursor : 'default');
       this.cb.onAnyActivity();
     }
     this.lastX = x;
     this.lastY = y;
-  };
+  }
 
-  private readonly onPointerUp = (e: PointerEvent): void => {
-    if (this.activePointerId !== e.pointerId) return;
-    const rect = this.canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+  public handlePointerUp(pointerId: number, x: number, y: number): void {
+    if (this.activePointerId !== pointerId) return;
 
     if (this.dragMode === 'touch-scroll') {
       this.cb.onTouchScrollEnd();
@@ -160,22 +158,23 @@ export class InputManager {
     this.dragMode = 'none';
     this.pressedTarget = null;
     this.hoveredTarget = hit;
-    this.canvas.style.cursor = hit ? hit.cursor : 'default';
+    this.setCursor(hit ? hit.cursor : 'default');
     this.cb.onAnyActivity();
-  };
+  }
 
-  private readonly onPointerLeave = (): void => {
+  public handlePointerLeave(): void {
     if (this.activePointerId === null) {
       this.hoveredTarget = null;
-      this.canvas.style.cursor = 'default';
+      this.setCursor('default');
       this.cb.onAnyActivity();
     }
-  };
+  }
 
-  private readonly onKeyDown = (e: KeyboardEvent): void => {
-    this.cb.onKeyDown(e);
+  public handleKeyDown(key: string, shiftKey: boolean): boolean {
+    const handled = this.cb.onKeyDown(key, shiftKey);
     this.cb.onAnyActivity();
-  };
+    return handled;
+  }
 
   public stepRipple(dt: number): boolean {
     if (!this.ripple.active) return false;
@@ -193,26 +192,6 @@ export class InputManager {
     if (this.pointerX < -1000) return;
     const hit = this.cb.hitTest(this.pointerX, this.pointerY);
     this.hoveredTarget = hit;
-    this.canvas.style.cursor = hit ? hit.cursor : 'default';
-  }
-
-  private bind(): void {
-    this.canvas.addEventListener('wheel', this.onWheel, { passive: false });
-    this.canvas.addEventListener('pointerdown', this.onPointerDown);
-    window.addEventListener('pointermove', this.onPointerMove);
-    window.addEventListener('pointerup', this.onPointerUp);
-    window.addEventListener('pointercancel', this.onPointerUp);
-    this.canvas.addEventListener('pointerleave', this.onPointerLeave);
-    window.addEventListener('keydown', this.onKeyDown);
-  }
-
-  public dispose(): void {
-    this.canvas.removeEventListener('wheel', this.onWheel);
-    this.canvas.removeEventListener('pointerdown', this.onPointerDown);
-    window.removeEventListener('pointermove', this.onPointerMove);
-    window.removeEventListener('pointerup', this.onPointerUp);
-    window.removeEventListener('pointercancel', this.onPointerUp);
-    this.canvas.removeEventListener('pointerleave', this.onPointerLeave);
-    window.removeEventListener('keydown', this.onKeyDown);
+    this.setCursor(hit ? hit.cursor : 'default');
   }
 }
