@@ -84,7 +84,7 @@ export class YasvaraApp {
   private readonly scroll = new ScrollController();
   private readonly input: InputManager;
 
-  private palette: M3Palette = generateM3Palette('sagara', 'dark');
+  private palette: M3Palette = generateM3Palette('rimba', 'light');
   private devices: readonly DeviceRelease[] = FALLBACK_DEVICES;
   private repos: readonly RepoEntry[] = FALLBACK_REPOS;
 
@@ -104,7 +104,7 @@ export class YasvaraApp {
 
   private bootProgress = 0;
 
-  private readonly modeIconSpring = new Spring(1, SPRING_PRESETS.expressiveSpatial);
+  private readonly modeIconSpring = new Spring(0, SPRING_PRESETS.expressiveSpatial);
   private readonly navLeadX = new Spring(0, SPRING_PRESETS.snappy);
   private readonly navTrailX = new Spring(0, SPRING_PRESETS.liquidNav);
   private readonly navPillW = new Spring(92, SPRING_PRESETS.liquidNav);
@@ -828,10 +828,10 @@ export class YasvaraApp {
           cy - hover * 3,
           card.rect.w,
           card.rect.h,
-          24,
+          28,
           hover > 0.2 ? p.surfaceContainerHigh : p.surfaceContainer,
-          hover > 0.2 ? p.primary : p.outlineVariant,
-          hover > 0.2 ? 1.3 : 1.0,
+          p.outlineVariant,
+          0,
         );
 
         visibleBentoShaders.push({
@@ -879,10 +879,9 @@ export class YasvaraApp {
         y: tr.y - sy,
         w: tr.w,
         h: tr.h,
-        radius: 22,
-        borderWidth: 1.0,
+        radius: 28,
+        borderWidth: 0,
         fill: p.surfaceContainerLow,
-        stroke: p.outlineVariant,
       });
 
       for (let i = 0; i < SECURITY_ROWS.length; i++) {
@@ -935,10 +934,9 @@ export class YasvaraApp {
         y: rcy,
         w: rc.w,
         h: rc.h,
-        radius: 24,
-        borderWidth: 1.0,
+        radius: 28,
+        borderWidth: 0,
         fill: p.surfaceContainer,
-        stroke: p.outlineVariant,
       });
 
       const pad = bp === 'mobile' ? 20 : 32;
@@ -1029,10 +1027,10 @@ export class YasvaraApp {
           rry,
           rr.w,
           rr.h,
-          16,
+          20,
           hover > 0.2 ? p.surfaceContainerHigh : p.surfaceContainerLow,
-          hover > 0.2 ? p.primary : p.outlineVariant,
-          1.0,
+          p.outlineVariant,
+          0,
         );
 
         if (bp === 'mobile') {
@@ -1242,10 +1240,9 @@ export class YasvaraApp {
         y: my,
         w: mw,
         h: mh,
-        radius: 26,
-        borderWidth: 1.0,
-        fill: p.surfaceContainer,
-        stroke: p.outlineVariant,
+        radius: 28,
+        borderWidth: 0,
+        fill: p.surfaceContainerHigh,
       });
 
       if (t > 0.35) {
@@ -1369,9 +1366,8 @@ export class YasvaraApp {
       w: nav.pill.w,
       h: nav.pill.h,
       radius: nav.pill.h * 0.5,
-      borderWidth: 1.0,
-      fill: withAlpha(p.surfaceContainer, 0.94),
-      stroke: withAlpha(p.outlineVariant, 0.85),
+      borderWidth: 0,
+      fill: withAlpha(p.surfaceContainer, 0.96),
     });
 
     const brandCy = nav.brand.y + nav.brand.h * 0.5;
@@ -1457,7 +1453,7 @@ export class YasvaraApp {
       mt.h * 0.5,
       mHover > 0.2 ? p.surfaceContainerHighest : p.surfaceContainerHigh,
       p.outlineVariant,
-      1.0,
+      0,
     );
     this.sdf.pushIcon(
       SdfIconId.SunMoon,

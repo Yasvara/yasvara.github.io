@@ -128,13 +128,13 @@ vec3 renderLarasTabir(vec2 p, float aspect) {
   vPin = clamp(vPin, vec2(-aspect * 0.42, -0.38), vec2(aspect * 0.42, 0.38));
 
   float dPin = length(p - vPin);
-  float pingR = fract(uTime * 0.38) * 0.20;
-  float ping = exp(-pow((dPin - pingR) * 44.0, 2.0)) * (1.0 - pingR / 0.20);
-  col = mix(col, uPrimary.rgb, ping * 0.65);
+  float pingR = 0.045 + fract(uTime * 0.32) * 0.14;
+  float pingFill = (1.0 - smoothstep(pingR - 0.003, pingR + 0.003, dPin)) * (1.0 - fract(uTime * 0.32));
+  col = mix(col, uPrimaryContainer.rgb, pingFill * 0.65);
 
   float crossH = 1.0 - smoothstep(0.001, 0.0025, abs(p.y - vPin.y));
   float crossV = 1.0 - smoothstep(0.001, 0.0025, abs(p.x - vPin.x));
-  col = mix(col, uPrimary.rgb, max(crossH, crossV) * 0.22);
+  col = mix(col, uPrimary.rgb, max(crossH, crossV) * 0.18);
 
   float pinOuter = 1.0 - smoothstep(-0.003, 0.003, dPin - 0.032);
   float pinCore = 1.0 - smoothstep(-0.002, 0.002, dPin - 0.013);
@@ -163,9 +163,6 @@ void main() {
   } else {
     col = mix(renderSaringPadat(p), renderLarasTabir(p, aspect), smoothstep(0.0, 1.0, c - 1.0));
   }
-
-  float border = clamp((1.0 - smoothstep(-aa * 0.5, aa * 0.5, boxD)) - (1.0 - smoothstep(-aa * 0.5, aa * 0.5, boxD + 1.2)), 0.0, 1.0);
-  col = mix(col, uOutlineVar.rgb, border * 0.65);
 
   fragColor = vec4(col, mask);
 }

@@ -35,48 +35,27 @@ void main() {
   float aspect = uViewport.x / max(1.0, uViewport.y);
   vec2 p = (vUv - 0.5) * vec2(aspect, 1.0);
 
-  // Phase 1 (0..0.55): Swara harmonic contours converge via smin into emblem
+  // Phase 1 (0..0.55): Flat Material 3 Expressive 8-scallop rotates and morphs into clean squircle
   float converge = smoothstep(0.0, 0.56, uProgress);
-  // Phase 2 (0.55..0.72): Single crisp tactile pulse
-  float pulsePhase = smoothstep(0.54, 0.72, uProgress);
-  float pulse = sin(pulsePhase * 3.14159265) * 0.025;
-  // Phase 3 (0.70..1.0): Spring-expand emblem outward to reveal Act 1
-  float reveal = smoothstep(0.68, 1.0, uProgress);
+  float reveal = smoothstep(0.64, 1.0, uProgress);
 
-  float spread = mix(0.46, 0.0, converge * converge);
-  float baseR = mix(0.085, 0.145, converge) + pulse;
+  float rot = mix(-0.35, 0.0, converge);
+  float c = cos(rot), s = sin(rot);
+  vec2 rp = mat2(c, -s, s, c) * p;
 
-  // Converging Swara harmonic lobes using smooth-min
-  float d = 1e5;
-  for (int i = 0; i < 4; i++) {
-    float ang = float(i) * 1.570796 + mix(0.65, 0.0, converge);
-    vec2 off = vec2(cos(ang), sin(ang)) * spread;
-    float lobe = sdExpressiveGem(p - off, baseR, converge);
-    d = smin(d, lobe, mix(0.14, 0.03, converge));
-  }
+  float baseR = mix(0.10, 0.155, converge);
+  float dOuter = sdExpressiveGem(rp, baseR, converge);
+  float dPad = sdExpressiveGem(rp, baseR * 1.48, 1.0 - converge * 0.65);
 
-  // Subtle concentric tonal Swara contour lines
-  float contourDist = abs(fract(d * 9.0 - uProgress * 1.2) - 0.5) / 9.0;
-  float contourLine = (1.0 - smoothstep(0.001, 0.004, contourDist)) * (1.0 - smoothstep(0.0, 0.42, abs(d))) * (1.0 - reveal);
+  float aa = max(fwidth(dOuter), 0.0022);
+  vec3 col = uSurface.rgb;
+  col = mix(col, uPrimaryContainer.rgb, (1.0 - smoothstep(-aa, aa, dPad)) * (1.0 - reveal));
+  col = mix(col, uPrimary.rgb, 1.0 - smoothstep(-aa, aa, dOuter));
 
-  vec3 bg = uSurface.rgb;
-  bg = mix(bg, uPrimaryContainer.rgb, contourLine * 0.42);
-
-  float aa = max(fwidth(d), 0.0025);
-  float emblemMask = 1.0 - smoothstep(-aa, aa, d);
-
-  // Inner geometric Yasvara chevron cutout
-  vec2 qp = p / max(baseR, 0.001);
-  float innerRing = length(qp) - 0.42;
-  float innerMask = (1.0 - smoothstep(-0.02, 0.02, innerRing)) * converge;
-
-  vec3 col = mix(bg, uPrimary.rgb, emblemMask);
-  col = mix(col, uSurface.rgb, innerMask * 0.92);
-
-  // Expand circular cutout during reveal phase
+  // Crisp flat circular reveal cutout
   float revealRadius = mix(0.0, length(vec2(aspect * 0.55, 0.55)) * 1.25, reveal * reveal);
-  float cutout = smoothstep(revealRadius - 0.04, revealRadius + 0.04, length(p));
-  float alpha = mix(1.0, cutout, smoothstep(0.66, 0.74, uProgress)) * (1.0 - smoothstep(0.92, 1.0, uProgress));
+  float cutout = smoothstep(revealRadius - 0.012, revealRadius + 0.012, length(p));
+  float alpha = mix(1.0, cutout, smoothstep(0.62, 0.68, uProgress)) * (1.0 - smoothstep(0.92, 1.0, uProgress));
 
   if (alpha <= 0.002) discard;
   fragColor = vec4(col, alpha);

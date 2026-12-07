@@ -74,7 +74,7 @@ export const ARCH_CHAPTERS: readonly ChapterSpec[] = [
     title: 'Lapis Render Graph',
     summary:
       'Learns a game\'s Vulkan render graph at runtime with zero per-game offsets, splitting opaque, transparent, and UI passes before the HUD.',
-    spec: 'libframefx.so  ·  Scene (S) · Depth (D) · Velocity (V) · 0 ns unarmed',
+    spec: 'libframefx.so  ·  Scene (S) · Depth (D) · Velocity (V)',
   },
   {
     tab: 'Luwes',

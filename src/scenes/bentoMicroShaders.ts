@@ -40,82 +40,88 @@ void main() {
   vec3 col = uSurfaceLow.rgb;
 
   if (uMode < 0.5) {
-    // 0: Swara — harmonic audio spectrum bars + routing sine curve
-    int bars = 18;
-    float bw = aspect / float(bars);
-    float idx = floor((p.x + aspect * 0.5) / bw);
-    float localX = ((p.x + aspect * 0.5) - (idx + 0.5) * bw);
-    float amp = 0.14 + 0.24 * abs(sin(idx * 0.55 + uTime * 2.1)) * (0.65 + 0.35 * cos(idx * 0.31 - uTime * 1.3));
-    amp *= (1.0 + uPulse * 0.35);
-    float bar = 1.0 - smoothstep(-0.004, 0.004, sdBox(vec2(localX, p.y), vec2(bw * 0.26, amp), bw * 0.22));
-    col = mix(col, mix(uPrimaryContainer.rgb, uPrimary.rgb, amp * 2.2), bar);
-    float swWave = 0.18 * sin(p.x * 5.2 - uTime * 2.4);
-    float swSlope = 0.18 * 5.2 * cos(p.x * 5.2 - uTime * 2.4);
-    float swDist = abs(p.y - swWave) / sqrt(1.0 + swSlope * swSlope);
-    float curve = 1.0 - smoothstep(0.005, 0.012, swDist);
-    col = mix(col, uTertiary.rgb, curve * 0.85);
-  } else if (uMode < 1.5) {
-    // 1: Raba — crisp damped haptic impulse wave with gradient-corrected stroke width
-    float t = fract(uTime * 0.52);
-    float x0 = mix(-aspect * 0.28, aspect * 0.28, t);
-    float dx = p.x - x0;
-    float env = exp(-dx * dx * 14.4) * (1.0 + uPulse * 0.65);
-    float amp = 0.28 * env;
-    float s = sin(dx * 40.0);
-    float c = cos(dx * 40.0);
-    float wave = s * amp;
-    float dWaveDx = amp * (40.0 * c - 28.8 * dx * s);
-    float dist = abs(p.y - wave) / sqrt(1.0 + dWaveDx * dWaveDx);
-    float aaW = max(fwidth(dist), 0.004);
-    float line = 1.0 - smoothstep(0.007 - aaW, 0.007 + aaW, dist);
-    float base = 1.0 - smoothstep(0.002, 0.006, abs(p.y));
-    col = mix(col, uOutlineVar.rgb, base * 0.5);
-    col = mix(col, uPrimary.rgb, line);
-    float burst = exp(-pow(length(p - vec2(x0, 0.0)) * 9.0, 2.0));
-    col = mix(col, uTertiary.rgb, burst * 0.30);
-  } else if (uMode < 2.5) {
-    // 2: Tempel — concentric NFC electromagnetic coupling field + card silhouette
-    float d = length(p);
-    for (int i = 0; i < 4; i++) {
-      float r = mod(uTime * 0.26 + float(i) * 0.22, 0.88) * 0.65;
-      float ring = 1.0 - smoothstep(0.004, 0.012, abs(d - r));
-      col = mix(col, uPrimary.rgb, ring * (1.0 - r / 0.58) * 0.85);
+    // 0: Nada — Flat Material 3 10-band FastMixer equalizer capsules (zero glow)
+    int bars = 10;
+    float span = min(aspect * 0.76, 2.2);
+    float bw = span / float(bars);
+    for (int i = 0; i < 10; i++) {
+      float fi = float(i);
+      float bx = -span * 0.5 + (fi + 0.5) * bw;
+      float amp = 0.11 + 0.21 * abs(sin(fi * 0.65 + uTime * 1.9)) * (0.7 + 0.3 * cos(fi * 0.4 - uTime * 1.1));
+      amp *= (1.0 + uPulse * 0.25);
+      // Track pill
+      float track = 1.0 - smoothstep(-0.004, 0.004, sdBox(p - vec2(bx, 0.0), vec2(bw * 0.28, 0.34), bw * 0.28));
+      col = mix(col, uPrimaryContainer.rgb, track);
+      // Active flat capsule
+      float cap = 1.0 - smoothstep(-0.004, 0.004, sdBox(p - vec2(bx, 0.0), vec2(bw * 0.28, amp), bw * 0.28));
+      col = mix(col, uPrimary.rgb, cap);
     }
-    float card = 1.0 - smoothstep(-0.003, 0.003, sdBox(p, vec2(0.24, 0.15), 0.032));
-    col = mix(col, uPrimaryContainer.rgb, card * 0.92);
-    float chip = 1.0 - smoothstep(-0.002, 0.002, sdBox(p - vec2(-0.11, 0.01), vec2(0.045, 0.035), 0.01));
-    col = mix(col, uPrimary.rgb, chip);
+  } else if (uMode < 1.5) {
+    // 1: Hentak — Flat Material 3 Expressive directional tactile scallop & stepped pulse pills
+    float beat = 0.5 + 0.5 * sin(uTime * 2.4) + uPulse * 0.3;
+    float ang = atan(p.y, p.x);
+    float outerR = 0.34 + 0.025 * beat + 0.032 * cos(8.0 * ang + uTime * 0.4);
+    float outerScallop = 1.0 - smoothstep(-0.004, 0.004, length(p) - outerR);
+    col = mix(col, uPrimaryContainer.rgb, outerScallop);
+
+    // Directional left/right tactile capsules (Hexagon CDSP stereo haptic channels)
+    float sideOff = 0.44 + 0.05 * beat;
+    float leftCap = 1.0 - smoothstep(-0.004, 0.004, sdBox(p - vec2(-sideOff, 0.0), vec2(0.055, 0.16 + 0.04 * beat), 0.055));
+    float rightCap = 1.0 - smoothstep(-0.004, 0.004, sdBox(p - vec2(sideOff, 0.0), vec2(0.055, 0.16 + 0.04 * beat), 0.055));
+    col = mix(col, uTertiary.rgb, max(leftCap, rightCap));
+
+    // Inner flat M3 squircle motor core
+    float core = 1.0 - smoothstep(-0.004, 0.004, sdBox(p, vec2(0.145 + 0.018 * beat), 0.068));
+    col = mix(col, uPrimary.rgb, core);
+  } else if (uMode < 2.5) {
+    // 2: Pentas — Flat Material 3 in-game sidebar card + Pantau NEON telemetry pills
+    float panel = 1.0 - smoothstep(-0.004, 0.004, sdBox(p - vec2(-0.34, 0.0), vec2(0.24, 0.34), 0.06));
+    col = mix(col, uPrimaryContainer.rgb, panel);
+    for (int i = 0; i < 3; i++) {
+      float ty = 0.16 - float(i) * 0.16;
+      float sw = 1.0 - smoothstep(-0.003, 0.003, sdBox(p - vec2(-0.34, ty), vec2(0.15, 0.042), 0.042));
+      col = mix(col, i == 0 ? uPrimary.rgb : uSurfaceLow.rgb, sw);
+    }
+    // Right: Pantau live frame-time flat capsule strip
+    float hud = 1.0 - smoothstep(-0.004, 0.004, sdBox(p - vec2(0.26, 0.0), vec2(0.28, 0.28), 0.055));
+    col = mix(col, uPrimaryContainer.rgb, hud * 0.72);
+    for (int i = 0; i < 5; i++) {
+      float fi = float(i);
+      float bx = 0.08 + fi * 0.09;
+      float bh = 0.09 + 0.06 * sin(uTime * 2.0 + fi * 0.9);
+      float bar = 1.0 - smoothstep(-0.003, 0.003, sdBox(p - vec2(bx, -0.14 + bh), vec2(0.026, bh), 0.020));
+      col = mix(col, i == 4 ? uTertiary.rgb : uPrimary.rgb, bar);
+    }
   } else if (uMode < 3.5) {
-    // 3: Ketik — guarded Gboard flag matrix (safe flags vs hard-denied debug/log/metrics)
-    for (int r = 0; r < 3; r++) {
-      for (int c = 0; c < 6; c++) {
-        vec2 cellC = vec2((float(c) - 2.5) * 0.25, (1.0 - float(r)) * 0.24);
-        float cell = 1.0 - smoothstep(-0.003, 0.003, sdBox(p - cellC, vec2(0.088, 0.072), 0.022));
-        bool denied = (c == 4 || c == 5) && (r != 1);
-        float flagLevel = 0.55 + 0.45 * sin(uTime * 1.4 + float(c * 2 + r));
-        vec3 cellCol = denied ? uError.rgb : mix(uPrimaryContainer.rgb, uPrimary.rgb, flagLevel * 0.7);
-        col = mix(col, cellCol, cell * (denied ? 0.72 : 0.88));
-      }
+    // 3: MiThermalEngine — Flat Material 3 segmented thermal & charging pill gauge
+    float load = 0.5 + 0.5 * sin(uTime * 1.15);
+    int segs = 7;
+    for (int i = 0; i < 7; i++) {
+      float fi = float(i);
+      float sx = (fi - 3.0) * 0.175;
+      float seg = 1.0 - smoothstep(-0.004, 0.004, sdBox(p - vec2(sx, 0.0), vec2(0.065, 0.22), 0.042));
+      float frac = fi / 6.0;
+      bool lit = frac <= (0.42 + load * 0.42);
+      vec3 cCol = !lit ? uPrimaryContainer.rgb : (i >= 5 ? uTertiary.rgb : uPrimary.rgb);
+      col = mix(col, cCol, seg);
     }
   } else {
-    // 4: Connectivity — Hotspot channel width & serving cell RF spectrum (zero location permission)
-    float channelBand = 1.0 - smoothstep(-0.004, 0.004, sdBox(p - vec2(0.0, -0.02), vec2(0.55, 0.28), 0.04));
-    col = mix(col, uPrimaryContainer.rgb, channelBand * 0.45);
-    // Dual carrier channel envelopes (20/40/80 MHz)
-    float env1 = exp(-pow((p.x + 0.26) * 4.5, 2.0)) * 0.34;
-    float env2 = exp(-pow((p.x - 0.18) * 3.0, 2.0)) * (0.30 + 0.06 * sin(uTime * 1.8));
-    float env = max(env1, env2) - 0.24;
-    float fill = 1.0 - smoothstep(-0.006, 0.006, p.y - env);
-    float baseline = smoothstep(-0.26, -0.25, p.y);
-    col = mix(col, uPrimary.rgb, fill * baseline * 0.55);
-    float ridge = 1.0 - smoothstep(0.004, 0.012, abs(p.y - env));
-    col = mix(col, uPrimary.rgb, ridge * 0.95);
-    // Serving cell discrete signal bars on right
-    for (int i = 0; i < 4; i++) {
-      float bh = 0.05 + float(i) * 0.042;
-      float bx = aspect * 0.34 + float(i) * 0.065;
-      float bar = 1.0 - smoothstep(-0.002, 0.002, sdBox(p - vec2(bx, -0.22 + bh), vec2(0.020, bh), 0.008));
-      col = mix(col, uTertiary.rgb, bar * 0.9);
+    // 4: Rekam — Flat Material 3 hardware recorder viewfinder + flat record pill + audio pills
+    float vf = 1.0 - smoothstep(-0.004, 0.004, sdBox(p - vec2(-0.10, 0.0), vec2(0.42, 0.30), 0.068));
+    col = mix(col, uPrimaryContainer.rgb, vf);
+    // Flat recording status pill top-left inside viewfinder
+    float recPill = 1.0 - smoothstep(-0.003, 0.003, sdBox(p - vec2(-0.34, 0.16), vec2(0.11, 0.048), 0.048));
+    col = mix(col, uSurfaceLow.rgb, recPill);
+    float recDot = 1.0 - smoothstep(-0.003, 0.003, length(p - vec2(-0.40, 0.16)) - 0.024);
+    col = mix(col, uError.rgb, recDot);
+    float recBar = 1.0 - smoothstep(-0.003, 0.003, sdBox(p - vec2(-0.31, 0.16), vec2(0.045, 0.012), 0.012));
+    col = mix(col, uPrimary.rgb, recBar);
+    // Right audio level pills
+    for (int i = 0; i < 3; i++) {
+      float fi = float(i);
+      float bh = 0.10 + 0.12 * abs(sin(uTime * 2.2 + fi * 1.1));
+      float bar = 1.0 - smoothstep(-0.003, 0.003, sdBox(p - vec2(0.46 + fi * 0.095, 0.0), vec2(0.032, bh), 0.032));
+      col = mix(col, uPrimary.rgb, bar);
     }
   }
 

@@ -84,28 +84,27 @@ float sdDigit(vec2 p, int d) {
 }
 
 vec3 renderLockscreen(vec2 uv) {
-  // Subtle Nusantara sky & depth-segmented volcanic ridge parallax
-  vec2 par = vec2(uTiltX, uTiltY) * 0.04;
-  vec3 skyTop = mix(uPrimaryContainer.rgb, uSurface.rgb, 0.52);
-  vec3 skyBot = mix(uSurface.rgb, uSecondaryContainer.rgb, 0.45);
-  vec3 col = mix(skyBot, skyTop, smoothstep(0.15, 0.95, uv.y));
+  // Pure Flat Google Material 3 Expressive Android 16 Lockscreen Wallpaper (zero glow)
+  vec2 par = vec2(uTiltX, uTiltY) * 0.03;
+  vec3 col = mix(uSurface.rgb, uPrimaryContainer.rgb, 0.58);
 
-  // Distant sun/celestial tonal disc
-  float disc = 1.0 - smoothstep(0.14, 0.148, length((uv - vec2(0.5 + par.x * 0.4, 0.72 + par.y * 0.3)) * vec2(0.52, 1.0)));
-  col = mix(col, mix(uTertiary.rgb, uPrimary.rgb, 0.45), disc * 0.32);
+  // Soft flat Expressive botanical sun/petal disc (upper right)
+  vec2 discP = (uv - vec2(0.72 + par.x * 0.3, 0.78 + par.y * 0.25)) * vec2(0.52, 1.0);
+  float disc = 1.0 - smoothstep(-0.003, 0.003, length(discP) - 0.135);
+  col = mix(col, uSecondaryContainer.rgb, disc);
 
-  // Far mountain layer (background plane)
-  float mFar = 0.42 + 0.085 * sin(uv.x * 5.2 + 0.7 + par.x * 2.0) + 0.04 * cos(uv.x * 11.5 - 0.5);
-  float farMask = 1.0 - smoothstep(mFar - 0.004, mFar + 0.004, uv.y);
-  col = mix(col, mix(uPrimaryContainer.rgb, uSurfaceContainer.rgb, 0.45), farMask);
+  // Background flat organic arch/hill
+  float mFar = 0.43 + 0.065 * sin(uv.x * 4.4 + 0.6 + par.x * 1.6);
+  float farMask = 1.0 - smoothstep(mFar - 0.003, mFar + 0.003, uv.y);
+  col = mix(col, uSecondaryContainer.rgb, farMask);
 
-  // Big M3 Expressive Depth Clock (sandwiched behind foreground ridge!)
+  // Big Flat Material You Expressive Clock (sandwiched cleanly behind foreground depth hill)
   int h1 = int(floor(uHours / 10.0));
   int h2 = int(mod(floor(uHours), 10.0));
   int m1 = int(floor(uMinutes / 10.0));
   int m2 = int(mod(floor(uMinutes), 10.0));
 
-  vec2 cp = (uv - vec2(0.5, 0.67)) * vec2(1.0, 2.15);
+  vec2 cp = (uv - vec2(0.5, 0.66)) * vec2(1.0, 2.15);
   float dClock = 1e4;
   float sc = 0.21;
   dClock = min(dClock, sdDigit((cp - vec2(-0.18, 0.16)) / sc, h1) * sc);
@@ -113,32 +112,28 @@ vec3 renderLockscreen(vec2 uv) {
   dClock = min(dClock, sdDigit((cp - vec2(-0.18, -0.18)) / sc, m1) * sc);
   dClock = min(dClock, sdDigit((cp - vec2( 0.18, -0.18)) / sc, m2) * sc);
   float clockMask = 1.0 - smoothstep(-0.004, 0.004, dClock);
-  col = mix(col, uPrimary.rgb, clockMask * 0.96);
+  col = mix(col, uPrimary.rgb, clockMask);
 
-  // Foreground depth-segmented ridge (LiteRT depth mask overlaps lower clock edge!)
-  float mNear = 0.34 + 0.145 * exp(-pow((uv.x - 0.52 + par.x * 0.7) * 3.8, 2.0))
-                     + 0.055 * sin(uv.x * 8.0 + 1.8 + par.x * 4.0);
+  // Foreground flat depth-segmented Material You ridge (crisp flat cut, zero laser rim glow)
+  float mNear = 0.31 + 0.115 * exp(-pow((uv.x - 0.50 + par.x * 0.6) * 3.4, 2.0))
+                     + 0.035 * sin(uv.x * 6.5 + 1.5 + par.x * 3.0);
   float nearMask = 1.0 - smoothstep(mNear - 0.003, mNear + 0.003, uv.y);
-  vec3 ridgeCol = mix(uSurface.rgb, uPrimaryContainer.rgb, 0.30);
-  col = mix(col, ridgeCol, nearMask);
+  col = mix(col, uPrimaryContainer.rgb, nearMask);
 
-  // Subtle rim highlight along segmented edge
-  float rim = exp(-abs(uv.y - mNear) * 190.0);
-  col = mix(col, uPrimary.rgb, rim * 0.38);
+  // Clean Material 3 date pill chip near top
+  float datePill = 1.0 - smoothstep(-0.003, 0.003, sdBox((uv - vec2(0.5, 0.87)) * vec2(0.52, 1.0), vec2(0.145, 0.021), 0.021));
+  col = mix(col, uSurface.rgb, datePill);
+  float dBar = 1.0 - smoothstep(-0.002, 0.002, sdBox((uv - vec2(0.5, 0.87)) * vec2(0.52, 1.0), vec2(0.088, 0.0045), 0.004));
+  col = mix(col, uOnSurface.rgb, dBar * 0.78);
 
-  // Date capsule pill near top
-  float datePill = 1.0 - smoothstep(-0.003, 0.003, sdBox((uv - vec2(0.5, 0.865)) * vec2(0.52, 1.0), vec2(0.16, 0.022), 0.022));
-  col = mix(col, uSurfaceHigh.rgb, datePill * 0.85);
-  // Subtle placeholder bars inside date pill
-  float dBar = 1.0 - smoothstep(-0.002, 0.002, sdBox((uv - vec2(0.5, 0.865)) * vec2(0.52, 1.0), vec2(0.095, 0.0045), 0.004));
-  col = mix(col, uOnSurface.rgb, dBar * 0.72);
-
-  // Bottom fingerprint / unlock glyph ring
-  vec2 fpP = (uv - vec2(0.5, 0.13)) * vec2(0.52, 1.0);
-  float fpOuter = abs(length(fpP) - 0.042) - 0.004;
-  float fpInner = abs(length(fpP) - 0.024) - 0.0035;
+  // Bottom Material 3 fingerprint circle chip
+  vec2 fpP = (uv - vec2(0.5, 0.135)) * vec2(0.52, 1.0);
+  float fpBg = 1.0 - smoothstep(-0.003, 0.003, length(fpP) - 0.052);
+  col = mix(col, uSurface.rgb, fpBg);
+  float fpOuter = abs(length(fpP) - 0.028) - 0.0035;
+  float fpInner = abs(length(fpP) - 0.015) - 0.003;
   float fpMask = 1.0 - smoothstep(-0.002, 0.002, min(fpOuter, fpInner));
-  col = mix(col, uPrimary.rgb, fpMask * 0.85);
+  col = mix(col, uPrimary.rgb, fpMask);
 
   return col;
 }
@@ -213,10 +208,10 @@ vec3 renderIntegrityAndTheme(vec2 uv) {
   float link = min(sdSegment(p, n0, n1), sdSegment(p, n1, n2)) - 0.0045;
   col = mix(col, uPrimary.rgb, (1.0 - smoothstep(-0.002, 0.002, link)) * 0.6);
 
-  // Traveling attestation verification pulse
-  float pulseX = mix(0.135, 0.385, fract(uTime * 0.45));
-  float pulse = exp(-pow(length(p - vec2(pulseX, 0.735)) * 42.0, 2.0));
-  col = mix(col, uTertiary.rgb, pulse * 0.9);
+  // Flat Material 3 progress capsule traveling cleanly along the chain
+  float pulseX = mix(0.135, 0.385, fract(uTime * 0.35));
+  float dotP = 1.0 - smoothstep(-0.002, 0.002, length(p - vec2(pulseX, 0.735)) - 0.011);
+  col = mix(col, uTertiary.rgb, dotP);
 
   for (int i = 0; i < 3; i++) {
     vec2 nc = (i == 0) ? n0 : (i == 1) ? n1 : n2;
@@ -381,19 +376,21 @@ void main() {
   ro.xz = rYaw * ro.xz;
   rd.xz = rYaw * rd.xz;
 
-  // Ambient studio floor halo behind device (smoothly feathered to 0 before quad edges)
-  float edgeFade = smoothstep(1.0, 0.42, max(abs(vUv.x * 2.0 - 1.0), abs(vUv.y * 2.0 - 1.0)));
-  float haloD = length(ndc * vec2(1.0, 0.85));
-  float halo = exp(-haloD * haloD * 2.4) * edgeFade;
-  vec3 ambientBackdrop = mix(uPrimaryContainer.rgb, uPrimary.rgb, 0.28);
+  // Pure Flat Google Material 3 Expressive 8-scallop shape pad behind POCO F7 (zero sci-fi glow!)
+  vec2 bgP = ndc * vec2(1.0, 0.92);
+  float ang = atan(bgP.y, bgP.x) + uTime * 0.05;
+  float scallopR = 0.61 + 0.044 * cos(8.0 * ang);
+  float padD = length(bgP) - scallopR;
+  float padAa = max(fwidth(padD), 0.006);
+  float padMask = 1.0 - smoothstep(-padAa, padAa, padD);
+  vec3 padColor = uPrimaryContainer.rgb;
 
   // Fast bounding sphere reject
   float b = dot(ro, rd);
   float c = dot(ro, ro) - 1.45;
   if (b * b - c < 0.0) {
-    float a = halo * (uIsDark > 0.5 ? 0.18 : 0.14);
-    if (a < 0.002) discard;
-    fragColor = vec4(ambientBackdrop, a);
+    if (padMask < 0.003) discard;
+    fragColor = vec4(padColor, padMask * (uIsDark > 0.5 ? 0.42 : 0.78));
     return;
   }
 
@@ -413,9 +410,8 @@ void main() {
   }
 
   if (matId < 0.0) {
-    float a = halo * (uIsDark > 0.5 ? 0.18 : 0.14);
-    if (a < 0.002) discard;
-    fragColor = vec4(ambientBackdrop, a);
+    if (padMask < 0.003) discard;
+    fragColor = vec4(padColor, padMask * (uIsDark > 0.5 ? 0.42 : 0.78));
     return;
   }
 
@@ -435,11 +431,10 @@ void main() {
   float spec = pow(max(dot(n, halfV), 0.0), 42.0);
   float rim = pow(max(dot(n, rimDir), 0.0), 2.5);
 
-  // Brushed titanium-slate chassis frame material
-  vec3 frameBase = mix(vec3(0.22, 0.24, 0.26), uPrimaryContainer.rgb, 0.22);
-  vec3 col = frameBase * (0.34 + 0.58 * diffKey + 0.22 * diffFill)
-           + vec3(0.95, 0.97, 1.0) * spec * 0.45
-           + uPrimary.rgb * (fresnel * 0.28 + rim * 0.22);
+  // Clean matte neutral anodized aluminum chassis (zero colored neon rim glow)
+  vec3 frameBase = uIsDark > 0.5 ? vec3(0.24, 0.24, 0.25) : vec3(0.30, 0.31, 0.32);
+  vec3 col = frameBase * (0.45 + 0.48 * diffKey + 0.22 * diffFill)
+           + vec3(0.96, 0.96, 0.95) * (spec * 0.26 + fresnel * 0.12 + rim * 0.08);
 
   // Front glass OLED screen (+Z face)
   if (matId < 0.5 && pos.z > 0.048 && n.z > 0.72) {
@@ -449,36 +444,34 @@ void main() {
     vec2 q = abs(sp) - (screenHalf - vec2(0.064));
     float screenSdf = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.064;
 
-    // Bezel glass black border
-    vec3 glassBlack = vec3(0.032, 0.036, 0.042) + vec3(0.8, 0.88, 0.95) * (spec * 0.26 + fresnel * 0.14);
+    // Clean matte obsidian glass bezel
+    vec3 glassBlack = vec3(0.075, 0.078, 0.082) + vec3(0.95) * (spec * 0.12 + fresnel * 0.06);
     float screenMask = 1.0 - smoothstep(-0.004, 0.004, screenSdf);
 
     vec2 screenUv = (sp / (screenHalf * 2.0)) + 0.5;
     vec3 oled = texture(uScreenTex, clamp(screenUv, 0.0, 1.0)).rgb;
 
-    // Subtle diagonal glass specular reflection over OLED
-    float glassGlint = smoothstep(0.65, 1.0, dot(normalize(vec2(0.7, 0.7)), sp * 1.15 + vec2(0.15))) * 0.06;
-    oled += vec3(1.0) * (spec * 0.14 + fresnel * 0.09 + glassGlint);
+    // Subtle matte studio highlight across flat display glass
+    oled += vec3(1.0) * (spec * 0.04 + fresnel * 0.025);
 
     col = mix(glassBlack, oled, screenMask);
   } else if (matId < 0.5 && pos.z < -0.048 && n.z < -0.72) {
-    // Rear satin matte back panel
-    vec3 backBase = mix(vec3(0.11, 0.13, 0.15), uPrimaryContainer.rgb, 0.34);
-    col = backBase * (0.42 + 0.52 * diffKey + 0.25 * diffFill) + uPrimary.rgb * fresnel * 0.24;
-    // Subtle Yasvara emblem etch on lower rear center
-    float logoD = abs(length((pos.xy - vec2(0.0, -0.35)) * vec2(1.0, 1.0)) - 0.055) - 0.006;
-    col = mix(col, uPrimary.rgb, (1.0 - smoothstep(-0.003, 0.003, logoD)) * 0.32);
+    // Rear satin matte ceramic back panel
+    vec3 backBase = mix(vec3(0.20, 0.21, 0.21), uPrimaryContainer.rgb, 0.25);
+    col = backBase * (0.50 + 0.45 * diffKey + 0.22 * diffFill);
+    float logoD = abs(length((pos.xy - vec2(0.0, -0.35))) - 0.055) - 0.006;
+    col = mix(col, uPrimary.rgb, (1.0 - smoothstep(-0.003, 0.003, logoD)) * 0.35);
   } else if (matId > 1.5) {
-    // Rear camera island with dual optical lenses
+    // Rear camera island with dual matte optical rings
     vec2 lp = pos.xy - vec2(-0.18, 0.48);
     float lens1 = length(lp - vec2(0.0, 0.095));
     float lens2 = length(lp - vec2(0.0, -0.095));
     float minL = min(lens1, lens2);
     float ringM = 1.0 - smoothstep(0.068, 0.074, minL);
     float glassM = 1.0 - smoothstep(0.050, 0.056, minL);
-    vec3 islandCol = vec3(0.09, 0.10, 0.11) * (0.5 + 0.5 * diffKey) + spec * 0.35;
-    islandCol = mix(islandCol, uPrimary.rgb * 0.75, ringM * (1.0 - glassM));
-    islandCol = mix(islandCol, vec3(0.02, 0.03, 0.05) + vec3(0.35, 0.55, 0.75) * spec * 0.8, glassM);
+    vec3 islandCol = vec3(0.14, 0.14, 0.15) * (0.55 + 0.45 * diffKey) + spec * 0.18;
+    islandCol = mix(islandCol, vec3(0.45, 0.46, 0.47), ringM * (1.0 - glassM));
+    islandCol = mix(islandCol, vec3(0.04, 0.05, 0.06) + vec3(0.65) * spec * 0.35, glassM);
     col = islandCol;
   }
 

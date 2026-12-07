@@ -153,13 +153,10 @@ vec3 renderKelir(vec2 p) {
   float terrain = 1.0 - smoothstep(-0.004, 0.004, p.y - horizon);
   float sphere = 1.0 - smoothstep(-0.004, 0.004, length(p - vec2(0.02, 0.06)) - 0.145);
 
-  // Raw ungraded scene (flat neutral) vs Kelir depth-graded scene (ACES + GTAO + warm/cool depth)
+  // Raw ungraded scene vs Kelir flat tonal graded scene under crisp UI
   vec3 rawScene = mix(uSurfaceLow.rgb, uSurfaceHigh.rgb, terrain * 0.7 + sphere * 0.5);
-  vec3 gradedScene = mix(uPrimaryContainer.rgb * 0.85, uPrimary.rgb, terrain * 0.55);
+  vec3 gradedScene = mix(uPrimaryContainer.rgb, uPrimary.rgb, terrain * 0.55);
   gradedScene = mix(gradedScene, uTertiary.rgb, sphere * 0.88);
-  // Subtle depth AO ring around sphere in graded side
-  float gtao = exp(-abs(length(p - vec2(0.02, 0.06)) - 0.155) * 26.0);
-  gradedScene = mix(gradedScene, uSurfaceLow.rgb, gtao * 0.45);
 
   vec3 scene = mix(rawScene, gradedScene, graded);
 
@@ -235,16 +232,14 @@ void main() {
     col = mix(renderKelir(p), renderLepas(p), smoothstep(0.0, 1.0, c - 2.0));
   }
 
-  // Subtle interactive ripple if user clicks schematic
-  if (uImpulseAge < 1.6) {
+  // Flat Material 3 tonal ink ripple on click (crisp boundary, zero glow)
+  if (uImpulseAge < 1.2) {
     vec2 impP = (uImpulseUv - 0.5) * vec2(aspect, -1.0);
     float d = length(p - impP);
-    float ring = exp(-pow((d - uImpulseAge * 0.7) * 36.0, 2.0)) * exp(-uImpulseAge * 2.5);
-    col = mix(col, uPrimary.rgb, ring * 0.45);
+    float rad = uImpulseAge * 0.65;
+    float fillRip = (1.0 - smoothstep(rad - 0.008, rad + 0.008, d)) * (1.0 - uImpulseAge / 1.2);
+    col = mix(col, uPrimary.rgb, fillRip * 0.14);
   }
-
-  float border = clamp((1.0 - smoothstep(-aa * 0.5, aa * 0.5, boxD)) - (1.0 - smoothstep(-aa * 0.5, aa * 0.5, boxD + 1.2)), 0.0, 1.0);
-  col = mix(col, uOutlineVar.rgb, border * 0.65);
 
   fragColor = vec4(col, mask);
 }
