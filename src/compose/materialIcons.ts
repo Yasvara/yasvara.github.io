@@ -174,17 +174,217 @@ const MATERIAL_PATHS: Readonly<Record<string, string>> = {
   fliptofront: 'M3 13h2v-2H3v2zm0 4h2v-2H3v2zm2 4v-2H3a2 2 0 0 0 2 2zM3 9h2V7H3v2zm12 12h2v-2h-2v2zm4-18H9a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 12H9V5h10v10zm-8 6h2v-2h-2v2zm-4 0h2v-2H7v2z',
 };
 
+const ICON_ALIASES: Readonly<Record<string, string>> = {
+  airplanemodeactive: 'flight',
+  airplane: 'flight',
+  brightness2: 'bedtime',
+  brightness6: 'wbsunny',
+  brightness7: 'wbsunny',
+  brightnessauto: 'wbsunny',
+  darkmode: 'bedtime',
+  nightsstay: 'bedtime',
+  headset: 'headphones',
+  networkcell: 'signalcellular4bar',
+  vpnkey: 'key',
+  verified: 'verifieduser',
+  contactless: 'nfc',
+  editnote: 'edit',
+  noteadd: 'edit',
+  locationon: 'place',
+  batteryfull: 'batterychargingfull',
+  cancel: 'close',
+  stop: 'stopcircle',
+  chevronleft: 'arrowback',
+  arrowdropdown: 'keyboardarrowdown',
+  keyboardarrowleft: 'arrowback',
+  keyboardarrowup: 'expandless',
+  videogameasset: 'gamepad',
+  joystick: 'gamepad',
+  palette: 'brush',
+  monitoring: 'speed',
+  thermostat: 'localfiredepartment',
+  devicethermostat: 'localfiredepartment',
+  rocketlaunch: 'bolt',
+  storage: 'memory',
+  widgets: 'gridview',
+  viewcarousel: 'layers',
+  viewlist: 'article',
+  gppmaybe: 'shield',
+  datasaveron: 'batterysaver',
+  wifitethering: 'wifi',
+  cast: 'devices',
+  dns: 'public',
+  nfc: 'waves',
+  flight: 'explore',
+  screenshot: 'cropfree',
+  keep: 'star',
+  coffee: 'alarm',
+  balance: 'tune',
+  invertcolors: 'bluron',
+  aspectratio: 'cropfree',
+  rotateright: 'refresh',
+  screenrotationup: 'screenrotation',
+  dragpan: 'pantool',
+  phonelinksetup: 'smartphone',
+  pictureinpicture: 'fliptofront',
+  skipnext: 'arrowforward',
+  skipprevious: 'arrowback',
+};
+
 const iconPathCache = new Map<string, Path2D>();
 
-function lookupMaterialPath(name: string): string | undefined {
-  const clean = name.toLowerCase().replace(/[^a-z0-9]/g, '');
-  if (MATERIAL_PATHS[clean]) return MATERIAL_PATHS[clean];
-  // Suffix/prefix alias fallback (e.g. `ic_settings` -> `settings`, `arrow_back` -> `arrowback`)
-  const stripped = clean.replace(/^(ic|icon|rounded|outlined|filled|automirrored)/, '');
-  if (MATERIAL_PATHS[stripped]) return MATERIAL_PATHS[stripped];
-  for (const [k, d] of Object.entries(MATERIAL_PATHS)) {
-    if (clean.includes(k) || k.includes(stripped) && stripped.length >= 4) return d;
+export function toSnakeCaseIcon(name: string): string {
+  return name
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/[^a-zA-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .toLowerCase();
+}
+
+function drawCustomGeometricIcon(
+  ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D,
+  clean: string,
+  tint: string,
+): boolean {
+  ctx.strokeStyle = tint;
+  ctx.fillStyle = tint;
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  switch (clean) {
+    case 'creditcard':
+      ctx.strokeRect(3, 6, 18, 12);
+      ctx.fillRect(3, 9.5, 18, 2.5);
+      ctx.fillRect(6, 14.5, 4, 1.5);
+      return true;
+    case 'work':
+      ctx.strokeRect(3, 7.5, 18, 12);
+      ctx.beginPath();
+      ctx.moveTo(8.5, 7.5);
+      ctx.lineTo(8.5, 5);
+      ctx.lineTo(15.5, 5);
+      ctx.lineTo(15.5, 7.5);
+      ctx.stroke();
+      return true;
+    case 'folderopen':
+      ctx.beginPath();
+      ctx.moveTo(3, 7);
+      ctx.lineTo(9, 7);
+      ctx.lineTo(11, 9);
+      ctx.lineTo(20, 9);
+      ctx.lineTo(20, 18);
+      ctx.lineTo(3, 18);
+      ctx.closePath();
+      ctx.stroke();
+      return true;
+    case 'doorfront':
+      ctx.strokeRect(6, 3, 12, 18);
+      ctx.beginPath();
+      ctx.moveTo(3.5, 21);
+      ctx.lineTo(20.5, 21);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(14.5, 12.5, 1.2, 0, Math.PI * 2);
+      ctx.fill();
+      return true;
+    case 'developermode':
+      ctx.strokeRect(6.5, 2.5, 11, 19);
+      ctx.beginPath();
+      ctx.moveTo(10, 10);
+      ctx.lineTo(8.2, 12);
+      ctx.lineTo(10, 14);
+      ctx.moveTo(14, 10);
+      ctx.lineTo(15.8, 12);
+      ctx.lineTo(14, 14);
+      ctx.stroke();
+      return true;
+    case 'systemupdate':
+      ctx.strokeRect(6.5, 2.5, 11, 19);
+      ctx.beginPath();
+      ctx.moveTo(12, 8);
+      ctx.lineTo(12, 15.5);
+      ctx.moveTo(9.5, 13);
+      ctx.lineTo(12, 15.8);
+      ctx.lineTo(14.5, 13);
+      ctx.stroke();
+      return true;
+    case 'cleaningservices':
+      ctx.beginPath();
+      ctx.moveTo(12, 3);
+      ctx.lineTo(12, 11);
+      ctx.moveTo(6, 11);
+      ctx.lineTo(18, 11);
+      ctx.lineTo(19.5, 20);
+      ctx.lineTo(4.5, 20);
+      ctx.closePath();
+      ctx.stroke();
+      return true;
+    case 'hd':
+      ctx.strokeRect(3, 5, 18, 14);
+      ctx.font = '700 8.5px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('HD', 12, 12.5);
+      return true;
+    case 'directionscar':
+      ctx.beginPath();
+      ctx.moveTo(5, 14);
+      ctx.lineTo(6.5, 8.5);
+      ctx.lineTo(17.5, 8.5);
+      ctx.lineTo(19, 14);
+      ctx.lineTo(19, 17.5);
+      ctx.lineTo(5, 17.5);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(8, 17.5, 1.8, 0, Math.PI * 2);
+      ctx.arc(16, 17.5, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+      return true;
+    case 'directionsbike':
+      ctx.beginPath();
+      ctx.arc(6.5, 16, 3.2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(17.5, 16, 3.2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(6.5, 16);
+      ctx.lineTo(11, 10);
+      ctx.lineTo(16, 10);
+      ctx.lineTo(17.5, 16);
+      ctx.stroke();
+      return true;
+    case 'directionswalk':
+    case 'directionsrun':
+      ctx.beginPath();
+      ctx.arc(13, 5, 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(12, 8);
+      ctx.lineTo(11, 14);
+      ctx.lineTo(7.5, 20);
+      ctx.moveTo(11.5, 14);
+      ctx.lineTo(15.5, 19.5);
+      ctx.moveTo(8, 12);
+      ctx.lineTo(12, 9.5);
+      ctx.lineTo(16.5, 11.5);
+      ctx.stroke();
+      return true;
+    default:
+      return false;
   }
+}
+
+export function lookupMaterialPath(name: string): string | undefined {
+  const clean = name.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!clean) return undefined;
+  if (MATERIAL_PATHS[clean]) return MATERIAL_PATHS[clean];
+  const stripped = clean.replace(/^(ic|icon|sym|rounded|outlined|filled|automirrored)/, '');
+  if (MATERIAL_PATHS[stripped]) return MATERIAL_PATHS[stripped];
+  const alias = ICON_ALIASES[clean] ?? ICON_ALIASES[stripped];
+  if (alias && MATERIAL_PATHS[alias]) return MATERIAL_PATHS[alias];
   return undefined;
 }
 
@@ -200,6 +400,7 @@ export function drawMaterialSymbol(
   size: number,
   tint: string,
 ): void {
+  const clean = name.toLowerCase().replace(/[^a-z0-9]/g, '').replace(/^(ic|icon|sym|rounded|outlined|filled|automirrored)/, '');
   const d = lookupMaterialPath(name);
   ctx.save();
   if (d && typeof Path2D !== 'undefined') {
@@ -216,16 +417,24 @@ export function drawMaterialSymbol(
     return;
   }
 
-  // Fallback geometric glyph when running headless without Path2D or unknown icon name
-  const cx = x + size * 0.5;
-  const cy = y + size * 0.5;
-  const r = size * 0.36;
+  ctx.translate(x, y);
+  ctx.scale(size / 24, size / 24);
+  if (drawCustomGeometricIcon(ctx, clean, tint)) {
+    ctx.restore();
+    return;
+  }
+
+  // Clean geometric Material diamond-dot fallback for unrecognized custom icon names
   ctx.strokeStyle = tint;
-  ctx.lineWidth = Math.max(1.6, size * 0.085);
+  ctx.lineWidth = 1.8;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.beginPath();
-  ctx.arc(cx, cy, r * 0.65, 0, Math.PI * 2);
+  ctx.arc(12, 12, 7.5, 0, Math.PI * 2);
   ctx.stroke();
+  ctx.fillStyle = tint;
+  ctx.beginPath();
+  ctx.arc(12, 12, 2.2, 0, Math.PI * 2);
+  ctx.fill();
   ctx.restore();
 }

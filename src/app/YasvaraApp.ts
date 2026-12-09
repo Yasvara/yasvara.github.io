@@ -127,6 +127,7 @@ export class YasvaraApp {
   private hidden = false;
   private rafId: number | null = null;
   private lastTs = 0;
+  private lastStepDt = 1 / 60;
   private elapsedSec = 0;
   private idleCooldown = 1.2;
 
@@ -327,7 +328,7 @@ export class YasvaraApp {
   public onWheel(deltaY: number): void {
     if (this.sandbox.open) {
       if (this.sandboxOverlay.handleWheel(deltaY, this.sandbox)) {
-        this.wake(0.6);
+        this.wake(0.8);
       }
       return;
     }
@@ -337,7 +338,7 @@ export class YasvaraApp {
   public onPointerDown(pointerId: number, x: number, y: number, pointerType: string): void {
     if (this.sandbox.open) {
       this.skipBootIfRunning();
-      if (this.sandboxOverlay.handlePointerDown(x, y)) {
+      if (this.sandboxOverlay.handlePointerDown(x, y, this.sandbox)) {
         this.wake(1.0);
       }
       return;
@@ -347,9 +348,9 @@ export class YasvaraApp {
 
   public onPointerMove(pointerId: number, x: number, y: number): void {
     if (this.sandbox.open) {
-      const res = this.sandboxOverlay.handlePointerMove(x, y);
+      const res = this.sandboxOverlay.handlePointerMove(x, y, this.sandbox);
       this.host.onCursor(res.cursor);
-      if (res.changed) this.wake(0.6);
+      if (res.changed) this.wake(0.8);
       return;
     }
     this.input.handlePointerMove(pointerId, x, y);
@@ -357,7 +358,9 @@ export class YasvaraApp {
 
   public onPointerUp(pointerId: number, x: number, y: number): void {
     if (this.sandbox.open) {
-      this.sandboxOverlay.handlePointerUp();
+      if (this.sandboxOverlay.handlePointerUp()) {
+        this.wake(1.0);
+      }
       return;
     }
     this.input.handlePointerUp(pointerId, x, y);
@@ -689,6 +692,7 @@ export class YasvaraApp {
 
     const rawDt = Math.max(0.001, Math.min(0.05, (ts - this.lastTs) / 1000));
     this.lastTs = ts;
+    this.lastStepDt = rawDt;
     this.elapsedSec += rawDt;
 
     const frameStart = performance.now();
@@ -720,7 +724,11 @@ export class YasvaraApp {
       active = true;
     }
 
-    if (this.scroll.step(dt, this.reducedMotion)) {
+    if (this.sandbox.open) {
+      if (this.sandboxOverlay.step(dt, this.sandbox)) {
+        active = true;
+      }
+    } else if (this.scroll.step(dt, this.reducedMotion)) {
       active = true;
       this.input.refreshHover();
     }
@@ -853,6 +861,7 @@ export class YasvaraApp {
           onToast: (msg) => this.showToast(msg),
           onWake: () => this.wake(0.8),
         },
+        this.lastStepDt,
       );
 
       if (this.toastSpring.value > 0.02 && this.toastText) {

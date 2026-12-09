@@ -20,6 +20,7 @@ export const MAX_WASM_SPRINGS = 512;
 export const SPRING_STRIDE_FLOATS = 8;
 
 export const SCROLL_STATE_OFFSET = 0x04000;
+export const SCROLL_F64_OFFSET = 0x04100; // 6 x f64: [curY, overshoot, tgtY, 0, velY, dt]
 export const HIT_TABLE_OFFSET = 0x05000;
 export const MAX_WASM_HIT_RECTS = 1024;
 
@@ -40,6 +41,7 @@ export const SDF_FLOATS_PER_INSTANCE = 28;
 // ---- Minimal Binary WebAssembly + SIMD 128-bit Encoder Primitives ----
 const VAL_I32 = 0x7f;
 const VAL_F32 = 0x7d;
+const VAL_F64 = 0x7c;
 const VAL_V128 = 0x7b;
 const BLOCK_VOID = 0x40;
 
@@ -55,8 +57,10 @@ const OP_LOCAL_GET = 0x20;
 const OP_LOCAL_SET = 0x21;
 const OP_F32_LOAD = 0x2a;
 const OP_F32_STORE = 0x38;
+const OP_F64_STORE = 0x39;
 const OP_I32_CONST = 0x41;
 const OP_F32_CONST = 0x43;
+const OP_I32_NE = 0x47;
 const OP_I32_LT_S = 0x48;
 const OP_I32_GE_S = 0x4e;
 const OP_F32_LT = 0x5d;
@@ -78,26 +82,40 @@ const OP_F32_ADD = 0x92;
 const OP_F32_SUB = 0x93;
 const OP_F32_MUL = 0x94;
 const OP_F32_DIV = 0x95;
+const OP_F64_ADD = 0xa0;
+const OP_F64_SUB = 0xa1;
+const OP_F64_MUL = 0xa2;
+const OP_F64_DIV = 0xa3;
 const OP_I32_TRUNC_F32_S = 0xa8;
 const OP_F32_CONVERT_I32_S = 0xb2;
+const OP_F64_PROMOTE_F32 = 0xbb;
 
-// W3C WebAssembly SIMD 128-bit prefix (0xfd) + sub-opcodes
+// W3C WebAssembly SIMD 128-bit & 64x2 prefix (0xfd) + sub-opcodes
 const OP_SIMD = 0xfd;
 const SIMD_V128_LOAD = 0x00;
 const SIMD_V128_STORE = 0x0b;
 const SIMD_F32X4_SPLAT = 0x13;
+const SIMD_F64X2_SPLAT = 0x14;
+const SIMD_F64X2_EXTRACT_LANE = 0x21;
 const SIMD_F32X4_LT = 0x43;
 const SIMD_F32X4_LE = 0x45;
 const SIMD_F32X4_GE = 0x46;
+const SIMD_F64X2_GT = 0x4a;
 const SIMD_V128_AND = 0x4e;
+const SIMD_V128_BITSELECT = 0x52;
 const SIMD_I32X4_ALL_TRUE = 0xa3;
 const SIMD_I32X4_BITMASK = 0xa4;
+const SIMD_I64X2_BITMASK = 0xc4;
 const SIMD_F32X4_ABS = 0xe0;
 const SIMD_F32X4_NEG = 0xe1;
 const SIMD_F32X4_ADD = 0xe4;
 const SIMD_F32X4_SUB = 0xe5;
 const SIMD_F32X4_MUL = 0xe6;
 const SIMD_F32X4_DIV = 0xe7;
+const SIMD_F64X2_ABS = 0xec;
+const SIMD_F64X2_ADD = 0xf0;
+const SIMD_F64X2_SUB = 0xf1;
+const SIMD_F64X2_MUL = 0xf2;
 
 function uleb(v: number): number[] {
   const out: number[] = [];
@@ -533,13 +551,14 @@ export function assembleYasvaraWasm(includeSimd = true): Uint8Array {
   );
 
   // ---- SIMD 128-bit Function 6: oklab_to_linear_simd4() -> void ----
-  // Locals: 0=L, 1=a, 2=b, 3=l, 4=m, 5=s (all v128)
+  // Locals: 0=L, 1=a, 2=b, 3=l, 4=m, 5=s (v128), 6=base (i32)
   const fnOklabSimd4 = encodeFuncBody(
-    [[6, VAL_V128]],
+    [[6, VAL_V128], [1, VAL_I32]],
     [
-      ...i32Const(SIMD_OKLAB_OFFSET), ...v128Load(0), OP_LOCAL_SET, 0,
-      ...i32Const(SIMD_OKLAB_OFFSET), ...v128Load(16), OP_LOCAL_SET, 1,
-      ...i32Const(SIMD_OKLAB_OFFSET), ...v128Load(32), OP_LOCAL_SET, 2,
+      ...i32Const(SIMD_OKLAB_OFFSET), OP_LOCAL_SET, 6,
+      OP_LOCAL_GET, 6, ...v128Load(0), OP_LOCAL_SET, 0,
+      OP_LOCAL_GET, 6, ...v128Load(16), OP_LOCAL_SET, 1,
+      OP_LOCAL_GET, 6, ...v128Load(32), OP_LOCAL_SET, 2,
 
       // l = (L + 0.39633778*a + 0.21580376*b)^3
       OP_LOCAL_GET, 0,
@@ -562,8 +581,8 @@ export function assembleYasvaraWasm(includeSimd = true): Uint8Array {
       ...simd(SIMD_F32X4_ADD), ...simd(SIMD_F32X4_SUB), OP_LOCAL_SET, 5,
       OP_LOCAL_GET, 5, OP_LOCAL_GET, 5, OP_LOCAL_GET, 5, ...simd(SIMD_F32X4_MUL), ...simd(SIMD_F32X4_MUL), OP_LOCAL_SET, 5,
 
-      // R = 4.0767417*l - 3.3077116*m + 0.23096993*s
-      ...i32Const(SIMD_OKLAB_OFFSET),
+      // R, G, B stores via local base pointer (saves 18 bytes!)
+      OP_LOCAL_GET, 6,
       ...f32x4SplatConst(4.0767417), OP_LOCAL_GET, 3, ...simd(SIMD_F32X4_MUL),
       ...f32x4SplatConst(3.3077116), OP_LOCAL_GET, 4, ...simd(SIMD_F32X4_MUL),
       ...simd(SIMD_F32X4_SUB),
@@ -571,8 +590,7 @@ export function assembleYasvaraWasm(includeSimd = true): Uint8Array {
       ...simd(SIMD_F32X4_ADD),
       ...v128Store(48),
 
-      // G = 2.6097574*m - 1.2684380*l - 0.34131939*s
-      ...i32Const(SIMD_OKLAB_OFFSET),
+      OP_LOCAL_GET, 6,
       ...f32x4SplatConst(2.6097574), OP_LOCAL_GET, 4, ...simd(SIMD_F32X4_MUL),
       ...f32x4SplatConst(1.2684380), OP_LOCAL_GET, 3, ...simd(SIMD_F32X4_MUL),
       ...simd(SIMD_F32X4_SUB),
@@ -580,8 +598,7 @@ export function assembleYasvaraWasm(includeSimd = true): Uint8Array {
       ...simd(SIMD_F32X4_SUB),
       ...v128Store(64),
 
-      // B = 1.7076147*s - 0.7034186*m - 0.00419609*l
-      ...i32Const(SIMD_OKLAB_OFFSET),
+      OP_LOCAL_GET, 6,
       ...f32x4SplatConst(1.7076147), OP_LOCAL_GET, 5, ...simd(SIMD_F32X4_MUL),
       ...f32x4SplatConst(0.7034186), OP_LOCAL_GET, 4, ...simd(SIMD_F32X4_MUL),
       ...simd(SIMD_F32X4_SUB),
@@ -591,24 +608,79 @@ export function assembleYasvaraWasm(includeSimd = true): Uint8Array {
     ],
   );
 
+  // ---- SIMD 64x2 Function 7: step_scroll_f64x2(dt: f64, stiffness: f64) -> i32 ----
+  // Dual-lane 64-bit IEEE-754 floating-point scroll + overshoot integrator (zero 120Hz/240Hz jitter).
+  // Params: 0=dt (f64), 1=stiffness (f64)
+  // Locals: 2=cur (v128), 3=tgt (v128), 4=delta (v128), 5=next (v128), 6=mask (v128), 7=base (i32), 8=active (i32)
+  const f64FromF32 = (v: number) => [...f32Const(v), OP_F64_PROMOTE_F32];
+  const fnStepScrollF64x2 = encodeFuncBody(
+    [[5, VAL_V128], [2, VAL_I32]],
+    [
+      ...i32Const(SCROLL_F64_OFFSET), OP_LOCAL_SET, 7,
+      OP_LOCAL_GET, 7, ...v128Load(0), OP_LOCAL_SET, 2,
+      OP_LOCAL_GET, 7, ...v128Load(16), OP_LOCAL_SET, 3,
+
+      // k = 1.0 - 1.0 / (1.0 + dt * stiffness) (implicit Euler decay, unconditionally stable)
+      OP_LOCAL_GET, 3, OP_LOCAL_GET, 2, ...simd(SIMD_F64X2_SUB),
+      ...f64FromF32(1.0),
+      ...f64FromF32(1.0),
+      ...f64FromF32(1.0), OP_LOCAL_GET, 0, OP_LOCAL_GET, 1, OP_F64_MUL, OP_F64_ADD,
+      OP_F64_DIV,
+      OP_F64_SUB,
+      ...simd(SIMD_F64X2_SPLAT),
+      ...simd(SIMD_F64X2_MUL),
+      OP_LOCAL_SET, 4,
+
+      // next = cur + delta
+      OP_LOCAL_GET, 2, OP_LOCAL_GET, 4, ...simd(SIMD_F64X2_ADD), OP_LOCAL_SET, 5,
+
+      // mask = |tgt - next| > 0.12
+      OP_LOCAL_GET, 3, OP_LOCAL_GET, 5, ...simd(SIMD_F64X2_SUB), ...simd(SIMD_F64X2_ABS),
+      ...f64FromF32(0.12), ...simd(SIMD_F64X2_SPLAT),
+      ...simd(SIMD_F64X2_GT),
+      OP_LOCAL_SET, 6,
+
+      // Store bitselect(next, tgt, mask) -> exact settle snap in 1 SIMD op
+      OP_LOCAL_GET, 7,
+      OP_LOCAL_GET, 5, OP_LOCAL_GET, 3, OP_LOCAL_GET, 6, ...simd(SIMD_V128_BITSELECT),
+      ...v128Store(0),
+
+      // active = i64x2.bitmask(mask) != 0
+      OP_LOCAL_GET, 6, ...simd(SIMD_I64X2_BITMASK), ...i32Const(0), OP_I32_NE, OP_LOCAL_SET, 8,
+
+      // Store velocity (0.0 when settled, deltaY / dt when active)
+      OP_LOCAL_GET, 7,
+      OP_LOCAL_GET, 8, OP_IF, VAL_F64,
+        OP_LOCAL_GET, 4, ...simd(SIMD_F64X2_EXTRACT_LANE), 0, OP_LOCAL_GET, 0, OP_F64_DIV,
+      OP_ELSE,
+        ...f64FromF32(0.0),
+      OP_END,
+      OP_F64_STORE, 0x03, ...uleb(32),
+
+      OP_LOCAL_GET, 8,
+    ],
+  );
+
   // Types:
   // 0: (i32, f32, i32) -> (i32)  [step_spring]
   // 1: (f32, f32, i32) -> (i32)  [step_scroll, hit_test, hit_test_simd4]
   // 2: (i32, i32, i32) -> (i32)  [saring_hash32]
   // 3: (i32, f32) -> (i32)       [step_springs_simd4]
   // 4: () -> ()                  [oklab_to_linear_simd4]
+  // 5: (f64, f64) -> (i32)       [step_scroll_f64x2]
   const typeSection = section(1, [
-    5,
+    6,
     0x60, 3, VAL_I32, VAL_F32, VAL_I32, 1, VAL_I32,
     0x60, 3, VAL_F32, VAL_F32, VAL_I32, 1, VAL_I32,
     0x60, 3, VAL_I32, VAL_I32, VAL_I32, 1, VAL_I32,
     0x60, 2, VAL_I32, VAL_F32, 1, VAL_I32,
     0x60, 0, 0,
+    0x60, 2, VAL_F64, VAL_F64, 1, VAL_I32,
   ]);
-  const funcSection = section(3, [7, 0, 1, 1, 2, 3, 1, 4]);
+  const funcSection = section(3, [8, 0, 1, 1, 2, 3, 1, 4, 5]);
   const memSection = section(5, [1, 0x01, ...uleb(WASM_MEMORY_PAGES), ...uleb(WASM_MEMORY_PAGES)]);
   const exportSection = section(7, [
-    8,
+    9,
     ...strBytes('memory'), 0x02, 0,
     ...strBytes('step_spring'), 0x00, 0,
     ...strBytes('step_scroll'), 0x00, 1,
@@ -617,9 +689,10 @@ export function assembleYasvaraWasm(includeSimd = true): Uint8Array {
     ...strBytes('step_springs_simd4'), 0x00, 4,
     ...strBytes('hit_test_simd4'), 0x00, 5,
     ...strBytes('oklab_to_linear_simd4'), 0x00, 6,
+    ...strBytes('step_scroll_f64x2'), 0x00, 7,
   ]);
   const codeSection = section(10, [
-    7,
+    8,
     ...fnStepSpring,
     ...fnStepScroll,
     ...fnHitTest,
@@ -627,6 +700,7 @@ export function assembleYasvaraWasm(includeSimd = true): Uint8Array {
     ...fnStepSpringsSimd4,
     ...fnHitTestSimd4,
     ...fnOklabSimd4,
+    ...fnStepScrollF64x2,
   ]);
 
   return new Uint8Array([
@@ -649,6 +723,7 @@ interface YasvaraWasmExports {
   step_springs_simd4?: (groups: number, rawDt: number) => number;
   hit_test_simd4?: (px: number, py: number, groups: number) => number;
   oklab_to_linear_simd4?: () => void;
+  step_scroll_f64x2?: (dt: number, stiffness: number) => number;
 }
 
 export class YasvaraWasmKernel {
@@ -658,6 +733,7 @@ export class YasvaraWasmKernel {
   public readonly memory: WebAssembly.Memory;
   public readonly springMem: Float32Array;
   public readonly scrollMem: Float32Array;
+  public readonly scrollMemF64: Float64Array;
   public readonly hitMem: Float32Array;
   public readonly simdSpringMem: Float32Array;
   public readonly simdHitMem: Float32Array;
@@ -682,6 +758,7 @@ export class YasvaraWasmKernel {
     const buf = this.memory.buffer;
     this.springMem = new Float32Array(buf, SPRING_BANK_OFFSET, MAX_WASM_SPRINGS * SPRING_STRIDE_FLOATS);
     this.scrollMem = new Float32Array(buf, SCROLL_STATE_OFFSET, 16);
+    this.scrollMemF64 = new Float64Array(buf, SCROLL_F64_OFFSET, 6);
     this.hitMem = new Float32Array(buf, HIT_TABLE_OFFSET, MAX_WASM_HIT_RECTS * 4);
     this.simdSpringMem = new Float32Array(buf, SIMD_SPRING_OFFSET, SIMD_SPRING_MAX_GROUPS * SIMD_SPRING_GROUP_FLOATS);
     this.simdHitMem = new Float32Array(buf, SIMD_HIT_OFFSET, SIMD_HIT_MAX_GROUPS * SIMD_HIT_GROUP_FLOATS);
@@ -715,6 +792,35 @@ export class YasvaraWasmKernel {
 
   public stepScroll(dt: number, stiffness: number, reducedMotion: boolean): boolean {
     return this.exports.step_scroll(dt, stiffness, reducedMotion ? 1 : 0) !== 0;
+  }
+
+  /**
+   * 64-bit dual-lane SIMD (`f64x2`) scroll + rubber-band integrator for zero-jitter 120Hz/240Hz scrolling.
+   */
+  public stepScrollF64x2(dt: number, stiffness: number, reducedMotion: boolean): boolean {
+    if (reducedMotion) {
+      const moved =
+        Math.abs(this.scrollMemF64[0] - this.scrollMemF64[2]) > 0.12 ||
+        Math.abs(this.scrollMemF64[1]) > 0.12;
+      this.scrollMemF64[0] = this.scrollMemF64[2];
+      this.scrollMemF64[1] = 0;
+      this.scrollMemF64[4] = 0;
+      return moved;
+    }
+    if (this.exports.step_scroll_f64x2) {
+      const clampedDt = Math.max(0.001, Math.min(0.05, dt));
+      return this.exports.step_scroll_f64x2(clampedDt, stiffness) !== 0;
+    }
+    const sm = this.scrollMem;
+    sm[0] = this.scrollMemF64[0];
+    sm[1] = this.scrollMemF64[2];
+    sm[2] = this.scrollMemF64[4];
+    sm[3] = this.scrollMemF64[1];
+    const active = this.exports.step_scroll(dt, stiffness, 0) !== 0;
+    this.scrollMemF64[0] = sm[0];
+    this.scrollMemF64[1] = sm[3];
+    this.scrollMemF64[4] = active ? sm[2] : 0;
+    return active;
   }
 
   public hitTest(px: number, py: number, count: number): number {

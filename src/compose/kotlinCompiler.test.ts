@@ -308,14 +308,26 @@ test('supports universal Animatable, DrawScope implicit receivers, Path/PathMeas
   resetComposeVMMemory('universal-api-test');
   const palette = generateM3Palette('senja', 'dark');
   const mock = createMockRenderContext();
-  executeUniversalComposeApp(mock.rc, ir, ir.entryScreenId, 0, palette, {});
+  const r0 = executeUniversalComposeApp(mock.rc, ir, ir.entryScreenId, 0, palette, {});
 
   assert.ok(mock.drawnTexts.includes('Universal App'), 'LargeTopAppBar title should render');
   assert.ok(mock.drawnTexts.includes('Changed: 2'), 'Bound method reference tracker::isModified should work in List.count');
   assert.ok(mock.drawnTexts.includes('Search anything'), 'TextField placeholder should render when value is empty');
+  assert.ok(r0.activeAnimations >= 1, 'Animatable.animateTo should enqueue a live WASM animation');
   assert.ok(
-    mock.drawnTexts.some((t) => t.includes('Kernel 6.12.0') && t.includes('Pad 06') && t.includes('Anim 1')),
-    `Expected System.getProperty, %02d format, and Animatable.animateTo to resolve; got: ${mock.drawnTexts.join(' | ')}`,
+    mock.drawnTexts.some((t) => t.includes('Kernel 6.12.0') && t.includes('Pad 06') && t.includes('Anim 0')),
+    `Expected initial frame Anim 0 before WASM step; got: ${mock.drawnTexts.join(' | ')}`,
+  );
+
+  // Step WASM spring frames until converged to 1
+  let mockFinal = createMockRenderContext();
+  for (let i = 0; i < 40; i++) {
+    mockFinal = createMockRenderContext();
+    executeUniversalComposeApp(mockFinal.rc, ir, ir.entryScreenId, 0, palette, {}, undefined, undefined, 0.05);
+  }
+  assert.ok(
+    mockFinal.drawnTexts.some((t) => t.includes('Kernel 6.12.0') && t.includes('Pad 06') && t.includes('Anim 1')),
+    `Expected WASM Animatable.animateTo to converge to 1; got: ${mockFinal.drawnTexts.join(' | ')}`,
   );
   assert.ok(mock.roundRects > 0, 'Unqualified DrawScope drawRoundRect should execute');
   assert.ok(mock.circles > 0, 'Unqualified DrawScope drawArc should execute');

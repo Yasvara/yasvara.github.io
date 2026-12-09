@@ -39,6 +39,26 @@ function parseStringsXmlBrowser(xmlText: string, out: Record<string, string>): v
       .replace(/\s+/g, ' ')
       .trim();
   }
+  const pluralsRe = /<plurals\b[^>]*\bname="([^"]+)"[^>]*>([\s\S]*?)<\/plurals>/g;
+  let pm: RegExpExecArray | null;
+  while ((pm = pluralsRe.exec(xmlText)) !== null) {
+    const pName = pm[1];
+    const itemRe = /<item\b[^>]*\bquantity="([^"]+)"[^>]*>([\s\S]*?)<\/item>/g;
+    let im: RegExpExecArray | null;
+    let firstVal: string | undefined;
+    while ((im = itemRe.exec(pm[2])) !== null) {
+      const text = im[2]
+        .replace(/<\/?xliff:g\b[^>]*>/g, '')
+        .replace(/\\'/g, "'")
+        .replace(/\\"/g, '"')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (firstVal === undefined) firstVal = text;
+      out[`${pName}#${im[1]}`] = text;
+      if (im[1] === 'other') out[pName] = text;
+    }
+    if (out[pName] === undefined && firstVal !== undefined) out[pName] = firstVal;
+  }
 }
 
 function parseVectorDrawableBrowser(xml: string): CompiledVectorDrawable | null {
@@ -78,9 +98,9 @@ function parseVectorDrawableBrowser(xml: string): CompiledVectorDrawable | null 
 /**
  * 100% Universal GitHub Repo Live Recompiler:
  * Discovers `AndroidManifest.xml`, `res/values/strings*.xml`, `res/drawable/*.xml`
- * VectorDrawables, and UI `.kt` files automatically from ANY GitHub repository via
- * the Git Trees API (zero hardcoded file lists, app names, or strings!) and compiles
- * them into a `UniversalComposeAppIR` directly inside the browser.
+ * VectorDrawables, and Kotlin/Java source files automatically from ANY GitHub repository
+ * via the Git Trees API (zero hardcoded file names, folder names, app names, or strings!)
+ * and compiles them into a `UniversalComposeAppIR` + native `.wasm` binary directly in-browser.
  */
 export async function recompileUniversalGitHubRepo(
   appId: string,
@@ -104,26 +124,18 @@ export async function recompileUniversalGitHubRepo(
 
   const rawBase = `https://raw.githubusercontent.com/${repo}/${encodeURIComponent(branch)}/`;
 
-  // Auto-discover AndroidManifest.xml + res/values/*.xml string resources
+  // Auto-discover AndroidManifest.xml + res/values/*.xml string/plural resources
   const manifestPath = blobs.find((b) => b.path.endsWith('AndroidManifest.xml'))?.path;
   const stringPaths = blobs
     .filter((b) => /res\/values\/[^/]+\.xml$/.test(b.path))
     .map((b) => b.path)
-    .slice(0, 12);
+    .slice(0, 16);
 
-  // Auto-discover UI / Activity / Screen / Theme `.kt` files (zero hardcoded paths!)
+  // Auto-discover ALL non-test Kotlin/Java source files (zero hardcoded paths or class names!)
   const ktPaths = blobs
-    .filter((b) => b.path.endsWith('.kt') && !/\/(test|androidTest)\//.test(b.path))
-    .filter((b) => !/\/(service|receiver|provider|worker|jni|overlay)\//i.test(b.path))
-    .sort((a, b) => {
-      const rank = (p: string) =>
-        (p.includes('Activity.kt') ? 100 : 0) +
-        (p.includes('App.kt') || p.includes('Screen.kt') ? 60 : 0) +
-        (p.includes('/ui/') || p.includes('/app/') ? 40 : 0) +
-        (p.includes('/theme/') || p.includes('/kit/') || p.includes('/catalog/') ? 25 : 0);
-      return rank(b.path) - rank(a.path) || a.path.localeCompare(b.path);
-    })
-    .slice(0, 32)
+    .filter((b) => (b.path.endsWith('.kt') || b.path.endsWith('.java')) && !/\/(test|androidTest)\//.test(b.path))
+    .sort((a, b) => a.path.localeCompare(b.path))
+    .slice(0, 120)
     .map((b) => b.path);
 
   const [manifestXml, stringXmls, ktFiles] = await Promise.all([
@@ -150,12 +162,12 @@ export async function recompileUniversalGitHubRepo(
     while ((m = drawRe.exec(kf.content)) !== null) wantedDrawables.add(m[1]);
   }
   const drawablePaths = blobs
-    .filter((b) => /res\/drawable\/[^/]+\.xml$/.test(b.path))
+    .filter((b) => /res\/drawable[^/]*\/[^/]+\.xml$/.test(b.path))
     .filter((b) => {
       const name = b.path.slice(b.path.lastIndexOf('/') + 1, -4);
-      return wantedDrawables.has(name);
+      return wantedDrawables.size === 0 || wantedDrawables.has(name);
     })
-    .slice(0, 24)
+    .slice(0, 64)
     .map((b) => b.path);
 
   const vectors: Record<string, CompiledVectorDrawable> = {};

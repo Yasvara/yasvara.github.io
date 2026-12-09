@@ -1,4 +1,12 @@
-import { ComposeVMResult, executeUniversalComposeApp } from '../compose/ComposeIRRuntime';
+import {
+  ComposeVMResult,
+  executeUniversalComposeApp,
+  getAppWasmRuntime,
+} from '../compose/ComposeIRRuntime';
+import {
+  type ComposeScrollPhysicsState,
+  type KotlinWasmRuntime,
+} from '../compose/kotlinWasmCompiler';
 import { ComposeRenderContext, ComposeWebGLSurface } from '../compose/ComposeSurface';
 import { recompileLiveFromGitHub } from '../compose/liveRecompiler';
 import { Rect } from '../engine/layout';
@@ -48,6 +56,27 @@ export class SandboxOverlayRenderer {
   private hoveredId = '';
   private maxScrollY = 0;
   private recompiling = false;
+  private phoneScreenRect: Rect | null = null;
+  private phoneScaleY = 1;
+  private lastWasmRuntime: KotlinWasmRuntime | null = null;
+  private lastAppScreenKey = '';
+  private readonly scrollPhys: ComposeScrollPhysicsState = {
+    scrollY: 0,
+    sheetScrollY: 0,
+    scrollVel: 0,
+    sheetScrollVel: 0,
+    pullOffset: 0,
+    sheetDrag: 0,
+    pagerDrag: 0,
+  };
+  private isTouchDragging = false;
+  private dragStartX = 0;
+  private dragStartY = 0;
+  private dragLastY = 0;
+  private dragLastTimeMs = 0;
+  private dragVelocityDpPerSec = 0;
+  private dragMoved = false;
+  private pendingTapHit: SandboxHitControl | null = null;
   private lastVmResult: ComposeVMResult = {
     maxScrollY: 0,
     rootComposable: 'Entry',
@@ -55,6 +84,19 @@ export class SandboxOverlayRenderer {
     activeScreenId: '',
     liveSlots: [],
   };
+
+  public resetScrollPhysics(): void {
+    this.scrollPhys.scrollY = 0;
+    this.scrollPhys.scrollVel = 0;
+    this.scrollPhys.sheetScrollY = 0;
+    this.scrollPhys.sheetScrollVel = 0;
+    this.scrollPhys.pullOffset = 0;
+    this.scrollPhys.sheetDrag = 0;
+    this.scrollPhys.pagerDrag = 0;
+    this.isTouchDragging = false;
+    this.pendingTapHit = null;
+    this.dragMoved = false;
+  }
 
   public hitTest(x: number, y: number): SandboxHitControl | null {
     for (let i = this.controls.length - 1; i >= 0; i--) {
@@ -66,18 +108,85 @@ export class SandboxOverlayRenderer {
     return null;
   }
 
-  public handleWheel(deltaY: number, state: SandboxState): boolean {
-    if (this.maxScrollY <= 0) return false;
-    const next = clamp(state.scrollY + deltaY * 0.65, 0, this.maxScrollY);
-    if (next === state.scrollY) return false;
-    state.scrollY = next;
-    return true;
+  private isInsidePhoneScreen(x: number, y: number): boolean {
+    const r = this.phoneScreenRect;
+    return Boolean(r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
   }
 
-  public handlePointerMove(x: number, y: number): { cursor: string; changed: boolean } {
+  public handleWheel(deltaY: number, state: SandboxState): boolean {
+    if (this.maxScrollY <= 0) return false;
+    const prevY = state.scrollY;
+    this.scrollPhys.scrollY = prevY;
+    // Instant tactile displacement + smooth WASM SIMD64x2 velocity impulse for 120 FPS easing
+    const immediate = clamp(prevY + deltaY * 0.14, 0, this.maxScrollY);
+    this.scrollPhys.scrollY = immediate;
+    state.scrollY = immediate;
+    this.scrollPhys.scrollVel = clamp(this.scrollPhys.scrollVel + deltaY * 6.2, -5200, 5200);
+    return immediate !== prevY || Math.abs(this.scrollPhys.scrollVel) > 4;
+  }
+
+  public step(dtSec: number, state: SandboxState): boolean {
+    const appScreenKey = `${state.activeAppId}:${state.activeScreenId}`;
+    if (appScreenKey !== this.lastAppScreenKey) {
+      this.lastAppScreenKey = appScreenKey;
+      this.resetScrollPhysics();
+      this.scrollPhys.scrollY = state.scrollY;
+    }
+
+    let scrollActive = false;
+    if (!this.isTouchDragging && this.maxScrollY > 0) {
+      this.scrollPhys.scrollY = state.scrollY;
+      if (this.lastWasmRuntime) {
+        scrollActive = this.lastWasmRuntime.stepScrollPhysicsF64x2(
+          this.scrollPhys,
+          dtSec,
+          this.maxScrollY,
+          0,
+          false,
+        );
+      } else if (Math.abs(this.scrollPhys.scrollVel) > 4) {
+        const dt = Math.max(0.001, Math.min(0.05, dtSec));
+        this.scrollPhys.scrollY = clamp(
+          this.scrollPhys.scrollY + this.scrollPhys.scrollVel * dt,
+          0,
+          this.maxScrollY,
+        );
+        this.scrollPhys.scrollVel *= Math.exp(-5.4 * dt);
+        if (Math.abs(this.scrollPhys.scrollVel) <= 4) this.scrollPhys.scrollVel = 0;
+        scrollActive = this.scrollPhys.scrollVel !== 0;
+      }
+      state.scrollY = this.scrollPhys.scrollY;
+    }
+
+    const animActive = (this.lastVmResult.activeAnimCount ?? 0) > 0;
+    return scrollActive || animActive || this.isTouchDragging;
+  }
+
+  public handlePointerMove(x: number, y: number, state?: SandboxState): { cursor: string; changed: boolean } {
     if (this.activeSliderControl?.onDrag) {
       this.activeSliderControl.onDrag(x);
       return { cursor: 'ew-resize', changed: true };
+    }
+    if (this.isTouchDragging && state) {
+      const now = performance.now();
+      const totalDist = Math.hypot(x - this.dragStartX, y - this.dragStartY);
+      if (totalDist > 6) {
+        this.dragMoved = true;
+        this.pendingTapHit = null;
+      }
+      if (this.dragMoved && this.maxScrollY > 0) {
+        const dyPx = y - this.dragLastY;
+        const dyDp = dyPx / Math.max(0.1, this.phoneScaleY);
+        const dtSec = Math.max(0.004, (now - this.dragLastTimeMs) / 1000);
+        const instVel = -dyDp / dtSec;
+        this.dragVelocityDpPerSec = this.dragVelocityDpPerSec * 0.45 + instVel * 0.55;
+        const nextY = clamp(state.scrollY - dyDp, 0, this.maxScrollY);
+        state.scrollY = nextY;
+        this.scrollPhys.scrollY = nextY;
+      }
+      this.dragLastY = y;
+      this.dragLastTimeMs = now;
+      return { cursor: this.dragMoved ? 'grabbing' : 'pointer', changed: this.dragMoved };
     }
     const hit = this.hitTest(x, y);
     const nextId = hit?.id ?? '';
@@ -86,20 +195,48 @@ export class SandboxOverlayRenderer {
     return { cursor: hit ? (hit.onDrag ? 'ew-resize' : 'pointer') : 'default', changed };
   }
 
-  public handlePointerDown(x: number, y: number): boolean {
+  public handlePointerDown(x: number, y: number, state?: SandboxState): boolean {
     const hit = this.hitTest(x, y);
-    if (!hit) return false;
-    if (hit.onDrag) {
+    if (hit?.onDrag) {
       this.activeSliderControl = hit;
       hit.onDrag(x);
       return true;
     }
+    if (state && this.isInsidePhoneScreen(x, y) && this.maxScrollY > 0) {
+      this.isTouchDragging = true;
+      this.dragStartX = x;
+      this.dragStartY = y;
+      this.dragLastY = y;
+      this.dragLastTimeMs = performance.now();
+      this.dragVelocityDpPerSec = 0;
+      this.dragMoved = false;
+      this.pendingTapHit = hit;
+      this.scrollPhys.scrollVel = 0;
+      this.scrollPhys.scrollY = state.scrollY;
+      return true;
+    }
+    if (!hit) return false;
     hit.action();
     return true;
   }
 
-  public handlePointerUp(): void {
+  public handlePointerUp(): boolean {
     this.activeSliderControl = null;
+    if (this.isTouchDragging) {
+      this.isTouchDragging = false;
+      let woke = false;
+      if (!this.dragMoved && this.pendingTapHit) {
+        this.pendingTapHit.action();
+        woke = true;
+      } else if (this.dragMoved && Math.abs(this.dragVelocityDpPerSec) > 35) {
+        this.scrollPhys.scrollVel = clamp(this.dragVelocityDpPerSec, -5200, 5200);
+        woke = true;
+      }
+      this.pendingTapHit = null;
+      this.dragMoved = false;
+      return woke;
+    }
+    return false;
   }
 
   public getControlRects(): Record<string, Rect> {
@@ -124,6 +261,7 @@ export class SandboxOverlayRenderer {
     text: TextEngine,
     composeSurface: ComposeWebGLSurface,
     cb: SandboxCallbacks,
+    dtSec = 1 / 60,
   ): number {
     this.controls = [];
     this.maxScrollY = 0;
@@ -174,6 +312,7 @@ export class SandboxOverlayRenderer {
         id: `sb-app-${app.appId}`,
         rect: { x: bx, y: by, w: tabW, h: bh },
         action: () => {
+          this.resetScrollPhysics();
           selectSandboxApp(state, app.appId);
           cb.onWake();
         },
@@ -182,7 +321,8 @@ export class SandboxOverlayRenderer {
 
     if (isDesktop) {
       const b = state.bundle;
-      const meta = `Universal Kotlin VM · ${b.totalComposables} @Composables · ${b.totalAstNodes} AST · ${b.totalVectors} XML Vectors`;
+      const simdTag = this.lastVmResult.wasmInfo?.simdEnabled ? 'WASM SIMD64x2' : 'WASM';
+      const meta = `Universal Kotlin ${simdTag} · ${b.totalComposables} @Composables · ${b.totalAstNodes} AST · ${b.totalVectors} XML Vectors`;
       const metaLeft = segX + segW + 20;
       const metaRight = viewportW - padX - 246;
       if (metaRight - metaLeft > 180) {
@@ -309,6 +449,7 @@ export class SandboxOverlayRenderer {
       h: phoneH - bezel * 2,
     };
     const portraitInnerRadius = outerR - bezel;
+    this.phoneScreenRect = portraitScreenRect;
 
     // 4. Execute Universal Kotlin + Jetpack Compose VM BEFORE drawing inspector
     //    so the right-hand inspector displays the exact live execution trace for this frame!
@@ -317,7 +458,9 @@ export class SandboxOverlayRenderer {
       const logicalH = Math.round((portraitScreenRect.h / Math.max(1, portraitScreenRect.w)) * logicalW);
       const scaleX = portraitScreenRect.w / logicalW;
       const scaleY = portraitScreenRect.h / logicalH;
-      const ctx = composeSurface.beginFrame(logicalW, logicalH, 2);
+      this.phoneScaleY = scaleY;
+      this.lastWasmRuntime = getAppWasmRuntime(activeApp);
+      const { ctx, resized } = composeSurface.prepareContext(logicalW, logicalH, 2);
 
       const rc: ComposeRenderContext = {
         ctx,
@@ -325,6 +468,7 @@ export class SandboxOverlayRenderer {
         heightDp: logicalH,
         screenRect: portraitScreenRect,
         hoveredId: this.hoveredId,
+        allowPixelReuse: !resized,
         registerHit: (id, xDp, yDp, wDp, hDp, action, onDrag) => {
           this.controls.push({
             id,
@@ -355,10 +499,12 @@ export class SandboxOverlayRenderer {
               s.id === targetClass.toLowerCase().replace(/activity$/, ''),
           );
           if (matched) {
+            this.resetScrollPhysics();
             selectSandboxScreen(state, matched.id);
           }
           cb.onWake();
         },
+        dtSec,
       );
       this.maxScrollY = this.lastVmResult.maxScrollY;
     }
@@ -378,6 +524,7 @@ export class SandboxOverlayRenderer {
         portraitInnerRadius,
         viewportW,
         viewportH,
+        !this.lastVmResult.reusedPixelFrame,
       );
     }
 

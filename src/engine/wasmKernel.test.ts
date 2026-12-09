@@ -82,6 +82,27 @@ test('WAT step_scroll eases smoothly and decays overshoot to zero', () => {
   assert.equal(k.scrollMem[3], 0);
 });
 
+test('WAT SIMD64x2 step_scroll_f64x2 eases 64-bit scroll and overshoot in parallel', () => {
+  const k = new YasvaraWasmKernel();
+  assert.equal(k.simdEnabled, true);
+  k.scrollMemF64[0] = 0;    // renderY
+  k.scrollMemF64[1] = 48;   // overshoot
+  k.scrollMemF64[2] = 1280; // targetY
+  k.scrollMemF64[3] = 0;    // overshootTarget
+  k.scrollMemF64[4] = 0;    // velocity
+
+  let active = true;
+  let steps = 0;
+  while (active && steps < 480) {
+    active = k.stepScrollF64x2(1 / 120, 13.5, false);
+    steps++;
+  }
+  assert.equal(active, false, 'SIMD64x2 scroll should settle cleanly');
+  assert.equal(k.scrollMemF64[0], 1280);
+  assert.equal(k.scrollMemF64[1], 0);
+  assert.equal(k.scrollMemF64[4], 0);
+});
+
 test('WAT scalar hit_test returns top-most overlapping rect index or -1', () => {
   const k = new YasvaraWasmKernel();
   // Rect 0: [10, 10, 100, 100], Rect 1: [50, 50, 100, 100]

@@ -71,6 +71,7 @@ export type KStmt =
 
 export interface KParamDef {
   readonly name: string;
+  readonly typeName?: string;
   readonly defaultExpr?: KExpr;
 }
 
@@ -108,6 +109,7 @@ export interface KDataClassDef {
   readonly name: string;
   readonly sourceFile: string;
   readonly params: readonly KParamDef[];
+  readonly supertypes?: readonly string[];
 }
 
 export interface KObjectDef {
@@ -115,12 +117,14 @@ export interface KObjectDef {
   readonly sourceFile: string;
   readonly props: Readonly<Record<string, KPropDef>>;
   readonly methods: Readonly<Record<string, KFunDef>>;
+  readonly supertypes?: readonly string[];
 }
 
 export interface KActivityDef {
   readonly className: string;
   readonly sourceFile: string;
   readonly isLauncher: boolean;
+  readonly isOverlay?: boolean;
   readonly setContent: readonly KStmt[];
 }
 
@@ -130,6 +134,10 @@ export interface CompiledVectorPath {
   readonly stroke?: string;
   readonly strokeWidth?: number;
   readonly alpha?: number;
+  readonly strokeAlpha?: number;
+  readonly fillRule?: 'evenodd' | 'nonzero';
+  readonly strokeCap?: 'round' | 'butt' | 'square';
+  readonly strokeJoin?: 'round' | 'bevel' | 'miter';
 }
 
 export interface CompiledVectorDrawable {

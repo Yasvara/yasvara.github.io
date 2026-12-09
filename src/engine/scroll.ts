@@ -201,18 +201,31 @@ export class ScrollController {
   public step(rawDt: number, reducedMotion = false): boolean {
     if (this.isTouchDragging) return true;
     const kernel = getYasvaraWasmKernel();
-    const sm = kernel.scrollMem;
-    sm[0] = this.y;
-    sm[1] = this.targetY;
-    sm[2] = this.velocity;
-    sm[3] = this.overshoot;
-
     const stiffness = this.programmaticTarget !== null ? 9.5 : 13.5;
-    const active = kernel.stepScroll(rawDt, stiffness, reducedMotion);
 
-    this.y = sm[0];
-    this.velocity = sm[2];
-    this.overshoot = sm[3];
+    let active: boolean;
+    if (kernel.simdEnabled) {
+      const s64 = kernel.scrollMemF64;
+      s64[0] = this.y;
+      s64[1] = this.overshoot;
+      s64[2] = this.targetY;
+      s64[3] = 0;
+      s64[4] = this.velocity;
+      active = kernel.stepScrollF64x2(rawDt, stiffness, reducedMotion);
+      this.y = s64[0];
+      this.overshoot = s64[1];
+      this.velocity = s64[4];
+    } else {
+      const sm = kernel.scrollMem;
+      sm[0] = this.y;
+      sm[1] = this.targetY;
+      sm[2] = this.velocity;
+      sm[3] = this.overshoot;
+      active = kernel.stepScroll(rawDt, stiffness, reducedMotion);
+      this.y = sm[0];
+      this.velocity = sm[2];
+      this.overshoot = sm[3];
+    }
     if (!active) {
       this.programmaticTarget = null;
     }

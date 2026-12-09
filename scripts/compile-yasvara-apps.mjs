@@ -102,6 +102,43 @@ function parseStringsXml(xmlText, out) {
   while ((m = re.exec(xmlText)) !== null) {
     out[m[1]] = unescapeAndroidXml(m[2]);
   }
+  // Universally parse <plurals name="..."> (<item quantity="one|other|zero|...">)
+  const pluralsRe = /<plurals\b[^>]*\bname="([^"]+)"[^>]*>([\s\S]*?)<\/plurals>/g;
+  let pm;
+  while ((pm = pluralsRe.exec(xmlText)) !== null) {
+    const pName = pm[1];
+    const body = pm[2];
+    const itemRe = /<item\b[^>]*\bquantity="([^"]+)"[^>]*>([\s\S]*?)<\/item>/g;
+    let im;
+    let firstVal;
+    while ((im = itemRe.exec(body)) !== null) {
+      const qty = im[1];
+      const text = unescapeAndroidXml(im[2]);
+      if (firstVal === undefined) firstVal = text;
+      out[`${pName}#${qty}`] = text;
+      if (qty === 'other') out[pName] = text;
+    }
+    if (out[pName] === undefined && firstVal !== undefined) out[pName] = firstVal;
+  }
+  // Universally parse <string-array name="...">
+  const arrRe = /<string-array\b[^>]*\bname="([^"]+)"[^>]*>([\s\S]*?)<\/string-array>/g;
+  let am;
+  while ((am = arrRe.exec(xmlText)) !== null) {
+    const items = [];
+    const itemRe = /<item\b[^>]*>([\s\S]*?)<\/item>/g;
+    let im;
+    while ((im = itemRe.exec(am[2])) !== null) items.push(unescapeAndroidXml(im[1]));
+    if (items.length > 0) out[am[1]] = items.join('|');
+  }
+}
+
+function resolveAndroidXmlColor(raw) {
+  if (!raw) return undefined;
+  const s = raw.trim();
+  if (s === '@android:color/white') return '#FFFFFF';
+  if (s === '@android:color/black') return '#000000';
+  if (s === '@android:color/transparent') return '#00000000';
+  return s;
 }
 
 function parseVectorDrawableXml(xml) {
@@ -121,12 +158,20 @@ function parseVectorDrawableXml(xml) {
     const strokeM = /android:strokeColor="([^"]+)"/.exec(attrs);
     const swM = /android:strokeWidth="([\d.]+)"/.exec(attrs);
     const alphaM = /android:fillAlpha="([\d.]+)"/.exec(attrs);
+    const strokeAlphaM = /android:strokeAlpha="([\d.]+)"/.exec(attrs);
+    const fillTypeM = /android:fillType="([^"]+)"/.exec(attrs);
+    const capM = /android:strokeLineCap="([^"]+)"/.exec(attrs);
+    const joinM = /android:strokeLineJoin="([^"]+)"/.exec(attrs);
     paths.push({
       d: dM[1].replace(/\s+/g, ' ').trim(),
-      ...(fillM ? { fill: fillM[1] } : {}),
-      ...(strokeM ? { stroke: strokeM[1] } : {}),
+      ...(fillM ? { fill: resolveAndroidXmlColor(fillM[1]) } : {}),
+      ...(strokeM ? { stroke: resolveAndroidXmlColor(strokeM[1]) } : {}),
       ...(swM ? { strokeWidth: Number(swM[1]) } : {}),
       ...(alphaM ? { alpha: Number(alphaM[1]) } : {}),
+      ...(strokeAlphaM ? { strokeAlpha: Number(strokeAlphaM[1]) } : {}),
+      ...(fillTypeM && fillTypeM[1].toLowerCase() === 'evenodd' ? { fillRule: 'evenodd' } : {}),
+      ...(capM ? { strokeCap: capM[1].toLowerCase() } : {}),
+      ...(joinM ? { strokeJoin: joinM[1].toLowerCase() } : {}),
     });
   }
   return paths.length > 0 ? { viewportW, viewportH, paths } : null;
@@ -147,7 +192,7 @@ async function discoverUiKotlinFiles(repoDir, allKtPaths, manifestXml) {
       const pkg = pkgM ? pkgM[1] : '';
       const decls = new Set();
       const declRe =
-        /(?:^|\n)\s*(?:(?:public|private|protected|internal|open|sealed|data|enum|abstract|inline|suspend|const|override)\s+)*(?:class|interface|object|fun|val)\s+(?:<[^>]+>\s*)?(?:[A-Za-z0-9_<>]+\.)?([A-Za-z0-9_]+)/g;
+        /(?:^|\n)\s*(?:(?:public|private|protected|internal|open|sealed|data|enum|abstract|inline|suspend|const|override|static|final)\s+)*(?:class|interface|object|fun|val|enum)\s+(?:<[^>]+>\s*)?(?:[A-Za-z0-9_<>]+\.)?([A-Za-z0-9_]+)/g;
       let dm;
       while ((dm = declRe.exec(content)) !== null) {
         decls.add(dm[1]);
@@ -179,17 +224,19 @@ async function discoverUiKotlinFiles(repoDir, allKtPaths, manifestXml) {
     queue.push(f);
   };
 
+  // Purely language-driven relevance: NEVER filter by app-specific folder or file names!
+  // Include any file defining @Composable, ComposeView/setContent, enum, sealed, data class, object, or constants.
   const isUiRelevant = (f) => {
-    if (/\/(service|receiver|provider|worker|jni|overlay|debug|test|androidTest)\//i.test(f.relPath)) return false;
-    if (f.content.includes('@Composable')) return true;
-    if (/\/(data|repo|repository|network|db|database|ml|onnx|gl|audio|ipc|bridge)\//i.test(f.relPath)) return false;
-    if (/(ViewModel|Repository|Service|Receiver|Client|Bridge|Jni|Renderer|SurfaceView|Provider|Manager)\.kt$/i.test(f.relPath)) {
-      return false;
+    if (/\/(test|androidTest)\//i.test(f.relPath)) return false;
+    if (f.content.includes('@Composable') || /\bsetContent\s*[({]/.test(f.content) || /\bComposeView\b/.test(f.content)) {
+      return true;
     }
-    return /(?:enum\s+class|sealed\s+|object\s+|data\s+class)/.test(f.content);
+    return /\b(?:enum\s+class|sealed\s+(?:class|interface)|data\s+class|object\s+[A-Z]|const\s+val|class\s+[A-Z]|enum\s+[A-Z])\b/.test(
+      f.content,
+    );
   };
 
-  const importRe = /^import\s+([A-Za-z0-9_.]+)(?:\.\*)?\s*$/gm;
+  const importRe = /^import\s+([A-Za-z0-9_.]+)(?:\.\*)?\s*;?\s*$/gm;
   const expandNode = (cur, d, maxPerNode) => {
     const lastImportIdx = cur.content.lastIndexOf('\nimport ');
     const bodyStart = lastImportIdx >= 0 ? cur.content.indexOf('\n', lastImportIdx + 1) : 0;
@@ -233,20 +280,12 @@ async function discoverUiKotlinFiles(repoDir, allKtPaths, manifestXml) {
     }
   };
 
-  // Phase 1: Launcher Activity + its full UI widget/screen dependency closure (up to depth 4)
+  // Phase 1: Launcher Activity seed
   if (launcherActivity && byShort.has(launcherActivity)) {
     for (const f of byShort.get(launcherActivity)) enqueue(f, 0);
   }
-  let head = 0;
-  while (head < queue.length && dist.size < 120) {
-    const cur = queue[head++];
-    const d = dist.get(cur.relPath);
-    if (d >= 4) continue;
-    expandNode(cur, d, 24);
-  }
 
-  // Phase 2: Secondary Manifest Activities + their direct UI components
-  const phase2Start = queue.length;
+  // Phase 2: Secondary Manifest Activities with setContent
   const manifestActs = [...manifestXml.matchAll(/<activity\b[^>]*android:name="([^"]+)"/g)].map((m) => {
     const raw = m[1];
     return raw.includes('.') ? raw.slice(raw.lastIndexOf('.') + 1) : raw;
@@ -258,20 +297,30 @@ async function discoverUiKotlinFiles(repoDir, allKtPaths, manifestXml) {
       }
     }
   }
-  head = phase2Start;
-  const MAX_FILES = 145;
+
+  // Phase 3: Universal Compose Host / UI roots (purely language-driven: @Composable, ComposeView, setContent)
+  for (const f of loaded) {
+    if (dist.has(f.relPath) || !isUiRelevant(f)) continue;
+    if (f.content.includes('@Composable') || /\bComposeView\b/.test(f.content) || /\bsetContent\s*[({]/.test(f.content)) {
+      enqueue(f, 0);
+    }
+  }
+
+  // Unified BFS expansion from ALL seeds (never leaves any queued UI file unexpanded!)
+  const MAX_FILES = 480;
+  let head = 0;
   while (head < queue.length && dist.size < MAX_FILES) {
     const cur = queue[head++];
     const d = dist.get(cur.relPath);
-    if (d >= 2) continue;
-    expandNode(cur, d, 12);
+    if (d >= 4) continue;
+    expandNode(cur, d, 48);
   }
 
   // Fallback for repos without AndroidManifest Activities (pure Compose libraries)
   if (queue.length === 0) {
     for (const f of loaded) {
       if (isUiRelevant(f)) enqueue(f, 0);
-      if (queue.length >= 24) break;
+      if (queue.length >= 64) break;
     }
   }
 
@@ -289,7 +338,7 @@ async function compileUniversalAndroidRepo(cfg) {
   const manifests = await listFilesRecursive(dir, (_full, name) => name === 'AndroidManifest.xml');
   const manifestXml = manifests.length > 0 ? await readFile(manifests[0], 'utf8') : '';
 
-  // 2. Discover ALL res/values/*.xml string resources (default locale)
+  // 2. Discover ALL res/values/*.xml string & plural resources (default locale)
   const stringFiles = await listFilesRecursive(
     dir,
     (full, name) => /[\\/]res[\\/]values[\\/][^\\/]+\.xml$/.test(full) && name.endsWith('.xml'),
@@ -299,30 +348,22 @@ async function compileUniversalAndroidRepo(cfg) {
     parseStringsXml(await readFile(sf, 'utf8'), strings);
   }
 
-  // 3. Discover ALL non-test .kt files and select UI-reachable closure via BFS
+  // 3. Discover ALL non-test .kt and .java files and select reachable closure via BFS
   const allKtPaths = await listFilesRecursive(
     dir,
-    (full, name) => name.endsWith('.kt') && !/[\\/](test|androidTest)[\\/]/.test(full),
+    (full, name) => (name.endsWith('.kt') || name.endsWith('.java')) && !/[\\/](test|androidTest)[\\/]/.test(full),
   );
   const uiSources = await discoverUiKotlinFiles(dir, allKtPaths, manifestXml);
 
-  // 4. Auto-discover ALL referenced R.drawable.* VectorDrawables from compiled .kt sources!
-  const referencedDrawables = new Set();
-  const drawRe = /R\.drawable\.([A-Za-z0-9_]+)/g;
-  for (const s of uiSources) {
-    let m;
-    while ((m = drawRe.exec(s.content)) !== null) {
-      referencedDrawables.add(m[1]);
-    }
-  }
+  // 4. Auto-discover ALL res/drawable*/*.xml VectorDrawables (never drop icons referenced via wrappers/SymId!)
   const drawableXmls = await listFilesRecursive(
     dir,
-    (full, name) => /[\\/]res[\\/]drawable[\\/][^\\/]+\.xml$/.test(full) && name.endsWith('.xml'),
+    (full, name) => /[\\/]res[\\/]drawable[^\\/]*[\\/][^\\/]+\.xml$/.test(full) && name.endsWith('.xml'),
   );
   const vectors = {};
-  for (const df of drawableXmls) {
+  for (const df of drawableXmls.sort()) {
     const resName = path.basename(df, '.xml');
-    if (referencedDrawables.size > 0 && !referencedDrawables.has(resName)) continue;
+    if (vectors[resName]) continue;
     const parsed = parseVectorDrawableXml(await readFile(df, 'utf8'));
     if (parsed) vectors[resName] = parsed;
   }

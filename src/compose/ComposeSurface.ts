@@ -163,6 +163,53 @@ export function drawCookie9Sided(
 }
 
 /**
+ * O(1) LRU cache for Canvas2D `measureText` keyed by `(font, text)`.
+ * Eliminates repeated HarfBuzz/Pango text-shaping calls during 120 FPS scrolling.
+ */
+const textWidthCache = new Map<string, number>();
+const TEXT_WIDTH_CACHE_MAX = 4096;
+
+export function measureTextCached(
+  ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D,
+  text: string,
+): number {
+  if (!text) return 0;
+  const key = `${ctx.font}\u0000${text}`;
+  const cached = textWidthCache.get(key);
+  if (cached !== undefined) return cached;
+  const w = ctx.measureText(text).width;
+  if (textWidthCache.size >= TEXT_WIDTH_CACHE_MAX) {
+    // Evict oldest 1024 entries in a single amortized sweep
+    let drop = 1024;
+    for (const k of textWidthCache.keys()) {
+      textWidthCache.delete(k);
+      if (--drop <= 0) break;
+    }
+  }
+  textWidthCache.set(key, w);
+  return w;
+}
+
+function truncateEllipsisCached(
+  ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+): string {
+  if (measureTextCached(ctx, text) <= maxWidth) return text;
+  let lo = 1;
+  let hi = text.length;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >>> 1;
+    if (measureTextCached(ctx, `${text.slice(0, mid)}…`) <= maxWidth) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return `${text.slice(0, lo)}…`;
+}
+
+/**
  * Truncates text cleanly with ellipsis to fit maxWidth (matching TextOverflow.Ellipsis).
  */
 export function drawComposeText(
@@ -189,15 +236,10 @@ export function drawComposeText(
   ctx.textAlign = opts.align ?? 'left';
   ctx.textBaseline = opts.baseline ?? 'top';
 
-  let out = text;
-  if (opts.maxWidth !== undefined && opts.maxWidth > 4) {
-    if (ctx.measureText(out).width > opts.maxWidth) {
-      while (out.length > 1 && ctx.measureText(`${out}…`).width > opts.maxWidth) {
-        out = out.slice(0, -1);
-      }
-      out = `${out}…`;
-    }
-  }
+  const out =
+    opts.maxWidth !== undefined && opts.maxWidth > 4
+      ? truncateEllipsisCached(ctx, text, opts.maxWidth)
+      : text;
   ctx.fillText(out, x, y);
 }
 
@@ -230,7 +272,7 @@ export function drawWrappedComposeText(
   let cur = '';
   for (const w of words) {
     const test = cur ? `${cur} ${w}` : w;
-    if (ctx.measureText(test).width <= maxWidth || !cur) {
+    if (measureTextCached(ctx, test) <= maxWidth || !cur) {
       cur = test;
     } else {
       lines.push(cur);
@@ -242,11 +284,7 @@ export function drawWrappedComposeText(
   const maxLines = opts.maxLines ?? 4;
   const shown = lines.slice(0, maxLines);
   if (lines.length > maxLines && shown.length > 0) {
-    let last = shown[shown.length - 1];
-    while (last.length > 1 && ctx.measureText(`${last}…`).width > maxWidth) {
-      last = last.slice(0, -1);
-    }
-    shown[shown.length - 1] = `${last}…`;
+    shown[shown.length - 1] = truncateEllipsisCached(ctx, shown[shown.length - 1], maxWidth);
   }
 
   const lh = opts.lineHeight ?? opts.size * 1.38;
@@ -393,6 +431,8 @@ export class ComposeWebGLSurface {
   private ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
   private pixelW = 0;
   private pixelH = 0;
+  private texAllocW = 0;
+  private texAllocH = 0;
 
   constructor(gl: WebGL2RenderingContext) {
     this.gl = gl;
@@ -430,37 +470,66 @@ export class ComposeWebGLSurface {
   }
 
   /**
-   * Prepares the logical Compose dp canvas (`logicalW × logicalH` dp at `scale` pixel density)
-   * and returns the 2D context already scaled to logical `dp` coordinates.
+   * Ensures logical backing store size & dp transform WITHOUT clearing pixels
+   * so static frames can skip repaint and GPU texture upload completely.
    */
-  public beginFrame(logicalW: number, logicalH: number, scale = 2): OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D {
+  public prepareContext(
+    logicalW: number,
+    logicalH: number,
+    scale = 2,
+  ): { ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D; resized: boolean } {
     const pw = Math.max(64, Math.round(logicalW * scale));
     const ph = Math.max(64, Math.round(logicalH * scale));
+    let resized = false;
     if (pw !== this.pixelW || ph !== this.pixelH) {
       this.pixelW = pw;
       this.pixelH = ph;
       this.canvas.width = pw;
       this.canvas.height = ph;
+      resized = true;
     }
     this.ctx.setTransform(scale, 0, 0, scale, 0, 0);
-    this.ctx.clearRect(0, 0, logicalW, logicalH);
-    return this.ctx;
+    return { ctx: this.ctx, resized };
   }
 
-  /** Uploads the rasterized Compose frame to GPU texture and draws it inside `screenRect`. */
+  /**
+   * Prepares the logical Compose dp canvas (`logicalW × logicalH` dp at `scale` pixel density)
+   * and returns the 2D context already scaled to logical `dp` coordinates.
+   */
+  public beginFrame(logicalW: number, logicalH: number, scale = 2): OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D {
+    const { ctx } = this.prepareContext(logicalW, logicalH, scale);
+    ctx.clearRect(0, 0, logicalW, logicalH);
+    return ctx;
+  }
+
+  /**
+   * Composites the rasterized Compose frame inside `screenRect`.
+   * Uses zero-reallocation `gl.texSubImage2D` once allocated, and skips GPU upload
+   * completely when `uploadTexture === false` (static pixel reuse).
+   */
   public compositeToScreen(
     screenRect: Rect,
     cornerRadius: number,
     viewportW: number,
     viewportH: number,
+    uploadTexture = true,
   ): number {
     const gl = this.gl;
     gl.useProgram(this.prog);
     gl.bindVertexArray(this.vao);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.tex);
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.canvas);
+
+    if (uploadTexture || this.texAllocW !== this.pixelW || this.texAllocH !== this.pixelH) {
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
+      if (this.texAllocW !== this.pixelW || this.texAllocH !== this.pixelH) {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.canvas);
+        this.texAllocW = this.pixelW;
+        this.texAllocH = this.pixelH;
+      } else {
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, this.canvas);
+      }
+    }
 
     gl.uniform1i(this.uTex, 0);
     gl.uniform4f(this.uRect, screenRect.x, screenRect.y, screenRect.w, screenRect.h);
@@ -480,6 +549,7 @@ export interface ComposeRenderContext {
   readonly heightDp: number;
   readonly screenRect: Rect;
   readonly hoveredId: string;
+  readonly allowPixelReuse?: boolean;
   readonly registerHit: (
     id: string,
     xDp: number,
