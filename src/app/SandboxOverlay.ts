@@ -1,5 +1,6 @@
 import {
   ComposeVMResult,
+  dispatchComposeKeyDown,
   executeUniversalComposeApp,
   getAppWasmRuntime,
 } from '../compose/ComposeIRRuntime';
@@ -27,6 +28,7 @@ export interface SandboxHitControl {
   readonly rect: Rect;
   readonly action: () => void;
   readonly onDrag?: (clientX: number) => void;
+  readonly onPressChange?: (pressed: boolean) => void;
 }
 
 export interface SandboxCallbacks {
@@ -53,6 +55,7 @@ const FONT_MONO_BOLD: TextStyle = { family: 'mono', weight: 600, size: 11.5 };
 export class SandboxOverlayRenderer {
   private controls: SandboxHitControl[] = [];
   private activeSliderControl: SandboxHitControl | null = null;
+  private activePressedControl: SandboxHitControl | null = null;
   private hoveredId = '';
   private maxScrollY = 0;
   private recompiling = false;
@@ -111,6 +114,11 @@ export class SandboxOverlayRenderer {
   private isInsidePhoneScreen(x: number, y: number): boolean {
     const r = this.phoneScreenRect;
     return Boolean(r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
+  }
+
+  public handleKeyDown(key: string, shiftKey: boolean, state: SandboxState): boolean {
+    if (!state.activeAppId) return false;
+    return dispatchComposeKeyDown(state.activeAppId, state.activeScreenId, key, shiftKey);
   }
 
   public handleWheel(deltaY: number, state: SandboxState): boolean {
@@ -173,6 +181,10 @@ export class SandboxOverlayRenderer {
       if (totalDist > 6) {
         this.dragMoved = true;
         this.pendingTapHit = null;
+        if (this.activePressedControl) {
+          this.activePressedControl.onPressChange?.(false);
+          this.activePressedControl = null;
+        }
       }
       if (this.dragMoved && this.maxScrollY > 0) {
         const dyPx = y - this.dragLastY;
@@ -197,6 +209,10 @@ export class SandboxOverlayRenderer {
 
   public handlePointerDown(x: number, y: number, state?: SandboxState): boolean {
     const hit = this.hitTest(x, y);
+    if (hit?.onPressChange) {
+      this.activePressedControl = hit;
+      hit.onPressChange(true);
+    }
     if (hit?.onDrag) {
       this.activeSliderControl = hit;
       hit.onDrag(x);
@@ -222,9 +238,14 @@ export class SandboxOverlayRenderer {
 
   public handlePointerUp(): boolean {
     this.activeSliderControl = null;
+    let woke = false;
+    if (this.activePressedControl) {
+      this.activePressedControl.onPressChange?.(false);
+      this.activePressedControl = null;
+      woke = true;
+    }
     if (this.isTouchDragging) {
       this.isTouchDragging = false;
-      let woke = false;
       if (!this.dragMoved && this.pendingTapHit) {
         this.pendingTapHit.action();
         woke = true;
@@ -236,7 +257,7 @@ export class SandboxOverlayRenderer {
       this.dragMoved = false;
       return woke;
     }
-    return false;
+    return woke;
   }
 
   public getControlRects(): Record<string, Rect> {
@@ -469,7 +490,7 @@ export class SandboxOverlayRenderer {
         screenRect: portraitScreenRect,
         hoveredId: this.hoveredId,
         allowPixelReuse: !resized,
-        registerHit: (id, xDp, yDp, wDp, hDp, action, onDrag) => {
+        registerHit: (id, xDp, yDp, wDp, hDp, action, onDrag, onPressChange) => {
           this.controls.push({
             id,
             rect: {
@@ -480,6 +501,7 @@ export class SandboxOverlayRenderer {
             },
             action,
             onDrag,
+            onPressChange,
           });
         },
       };
@@ -506,6 +528,10 @@ export class SandboxOverlayRenderer {
         },
         dtSec,
       );
+      if (this.lastVmResult.routeChanged) {
+        this.resetScrollPhysics();
+        state.scrollY = 0;
+      }
       this.maxScrollY = this.lastVmResult.maxScrollY;
     }
 

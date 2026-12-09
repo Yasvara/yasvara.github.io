@@ -25,11 +25,10 @@ interface GitHubTreeResponse {
 }
 
 function parseStringsXmlBrowser(xmlText: string, out: Record<string, string>): void {
-  const re = /<string\b[^>]*\bname="([^"]+)"[^>]*>([\s\S]*?)<\/string>/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(xmlText)) !== null) {
-    out[m[1]] = m[2]
+  const unescapeXml = (raw: string): string =>
+    raw
       .replace(/<\/?xliff:g\b[^>]*>/g, '')
+      .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
       .replace(/\\'/g, "'")
       .replace(/\\"/g, '"')
       .replace(/\\n/g, ' ')
@@ -38,6 +37,11 @@ function parseStringsXmlBrowser(xmlText: string, out: Record<string, string>): v
       .replace(/&gt;/g, '>')
       .replace(/\s+/g, ' ')
       .trim();
+
+  const re = /<string\b[^>]*\bname="([^"]+)"[^>]*>([\s\S]*?)<\/string>/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(xmlText)) !== null) {
+    out[m[1]] = unescapeXml(m[2]);
   }
   const pluralsRe = /<plurals\b[^>]*\bname="([^"]+)"[^>]*>([\s\S]*?)<\/plurals>/g;
   let pm: RegExpExecArray | null;
@@ -47,12 +51,7 @@ function parseStringsXmlBrowser(xmlText: string, out: Record<string, string>): v
     let im: RegExpExecArray | null;
     let firstVal: string | undefined;
     while ((im = itemRe.exec(pm[2])) !== null) {
-      const text = im[2]
-        .replace(/<\/?xliff:g\b[^>]*>/g, '')
-        .replace(/\\'/g, "'")
-        .replace(/\\"/g, '"')
-        .replace(/\s+/g, ' ')
-        .trim();
+      const text = unescapeXml(im[2]);
       if (firstVal === undefined) firstVal = text;
       out[`${pName}#${im[1]}`] = text;
       if (im[1] === 'other') out[pName] = text;

@@ -24,6 +24,7 @@ import {
   roundRectPath,
   strokeRoundRect,
 } from './ComposeSurface';
+import { ANIM_MODE_SPRING } from './kotlinWasmCompiler';
 import { drawMaterialSymbol } from './materialIcons';
 import {
   isTagged,
@@ -32,7 +33,9 @@ import {
   type KPainterVal,
   type KProxyVal,
   type KSizeVal,
+  type KStateSlot,
   type KVectorIconVal,
+  numVal,
   type VNode,
 } from './runtimeTypes';
 
@@ -46,7 +49,7 @@ export function measureComposeTree(
   const { ctx, widthDp, heightDp } = rc;
   const contentH = heightDp - STATUS_BAR_H;
   measureNode(host, ctx, root, widthDp, contentH);
-  return Math.max(0, computeScrollableHeight(root) - contentH + 24);
+  return computeMaxScroll(root, contentH);
 }
 
 export function paintMeasuredTree(
@@ -86,12 +89,46 @@ export function measureAndPaintTree(
 }
 
 export function computeScrollableHeight(node: VNode): number {
-  if (node.kind === 'lazyColumn' || node.kind === 'lazyGrid') {
-    return node.mh;
+  if (node.kind === 'lazyColumn' || node.kind === 'lazyGrid' || (node.kind === 'column' && node.mod.verticalScroll)) {
+    return node.scrollContentH ?? node.mh;
   }
   let best = node.mh;
   for (const c of node.children) {
     best = Math.max(best, computeScrollableHeight(c));
+  }
+  return best;
+}
+
+export function computeMaxScroll(node: VNode, availH: number): number {
+  const m = node.mod;
+  const innerAvailH = Math.max(
+    0,
+    (m.heightDp !== undefined ? Math.min(availH, m.heightDp) : availH) -
+      m.marginTop -
+      m.marginBottom -
+      m.padTop -
+      m.padBottom,
+  );
+
+  if (node.kind === 'scaffold') {
+    const topH = node.topBar ? node.topBar.mh : 0;
+    const botH = node.bottomBar ? node.bottomBar.mh : 0;
+    const bodyAvailH = Math.max(0, innerAvailH - topH - botH);
+    let best = 0;
+    for (const c of node.children) {
+      best = Math.max(best, computeMaxScroll(c, bodyAvailH));
+    }
+    return best;
+  }
+
+  if (node.kind === 'lazyColumn' || node.kind === 'lazyGrid' || (node.kind === 'column' && m.verticalScroll)) {
+    const fullH = node.scrollContentH ?? node.mh;
+    return Math.max(0, fullH - availH + 32);
+  }
+
+  let best = 0;
+  for (const c of node.children) {
+    best = Math.max(best, computeMaxScroll(c, innerAvailH));
   }
   return best;
 }
@@ -255,10 +292,17 @@ function measureNode(
       let fixedW = 0;
       let totalWeight = 0;
       const weighted: VNode[] = [];
+      const deferredFillH: VNode[] = [];
       for (const ch of node.children) {
         if (ch.mod.weight && ch.mod.weight > 0) {
           totalWeight += ch.mod.weight;
           weighted.push(ch);
+        } else if (ch.mod.fillMaxHeight && ch.mod.heightDp === undefined) {
+          // Defer fillMaxHeight children (e.g. VerticalDivider / trailing Switch Box inside IntrinsicSize.Min Row)
+          // so they don't explode the row height to full screen height!
+          const r = measureNode(host, ctx, ch, Math.max(0, innerMaxW - fixedW - totalGap), 0);
+          fixedW += r.w;
+          deferredFillH.push(ch);
         } else {
           const r = measureNode(host, ctx, ch, Math.max(0, innerMaxW - fixedW - totalGap), boxAvailH);
           fixedW += r.w;
@@ -271,8 +315,17 @@ function measureNode(
           const wShare = totalWeight > 0 ? (remW * ch.mod.weight) / totalWeight : 0;
           measureNode(host, ctx, ch, wShare, boxAvailH);
           ch.mw = wShare;
+          maxH = Math.max(maxH, ch.mh);
+        } else if (!deferredFillH.includes(ch)) {
+          maxH = Math.max(maxH, ch.mh);
         }
-        maxH = Math.max(maxH, ch.mh);
+      }
+      if (deferredFillH.length > 0) {
+        const targetH = maxH > 0 ? maxH : boxAvailH;
+        for (const ch of deferredFillH) {
+          measureNode(host, ctx, ch, ch.mw > 0 ? ch.mw : remW, targetH);
+          maxH = Math.max(maxH, ch.mh);
+        }
       }
       const sumW = node.children.reduce((acc, c) => acc + c.mw, 0) + totalGap;
       innerW = m.fillMaxWidth || m.widthDp !== undefined || weighted.length > 0 ? innerMaxW : Math.min(innerMaxW, sumW);
@@ -386,6 +439,11 @@ function measureNode(
     visualH = visualW / m.aspectRatio;
   }
 
+  // Record true scrollable content height before fillMaxHeight clamps visualH to viewport height
+  if (node.kind === 'lazyColumn' || node.kind === 'lazyGrid' || (node.kind === 'column' && m.verticalScroll)) {
+    node.scrollContentH = Math.max(0, innerH + padY + marginY);
+  }
+
   node.mw = Math.max(0, visualW + marginX);
   node.mh = Math.max(0, visualH + marginY);
   return { w: node.mw, h: node.mh };
@@ -403,17 +461,60 @@ function paintNode(
 ): void {
   const { ctx } = rc;
   const m = node.mod;
+  // Evaluate draw-phase Modifier.graphicsLayer { ... } lambdas live against native WASM animations
+  let alpha = m.alpha;
+  let scaleX = m.scaleX;
+  let scaleY = m.scaleY;
+  let glTx = 0;
+  let glTy = 0;
+  let rotZ = 0;
+  if (m.graphicsLayerLambdas && m.graphicsLayerLambdas.length > 0) {
+    for (const glFn of m.graphicsLayerLambdas) {
+      const gl: KProxyVal = {
+        __k: 'proxy',
+        kind: 'GraphicsLayerScope',
+        data: { alpha: 1, scaleX: 1, scaleY: 1, translationX: 0, translationY: 0, rotationZ: 0 },
+      };
+      try {
+        host.invokeClosure(glFn, [], gl);
+      } catch {
+        // ignore partial graphicsLayer errors
+      }
+      alpha *= clamp(numVal(gl.data.alpha, 1), 0, 1);
+      scaleX *= numVal(gl.data.scaleX, 1);
+      scaleY *= numVal(gl.data.scaleY, 1);
+      glTx += numVal(gl.data.translationX, 0);
+      glTy += numVal(gl.data.translationY, 0);
+      rotZ += numVal(gl.data.rotationZ, 0);
+    }
+  }
+
+  let dynOffX = 0;
+  let dynOffY = 0;
+  if (m.offsetLambda) {
+    try {
+      const offRes = host.invokeClosure(m.offsetLambda, []);
+      if (isTagged(offRes, 'offset')) {
+        dynOffX = (offRes as KOffsetVal).x;
+        dynOffY = (offRes as KOffsetVal).y;
+      }
+    } catch {
+      // ignore partial offset lambda errors
+    }
+  }
+
   // Apply outside-in outer margin before painting visual box (background/border/clip/content)
-  const px = x + m.marginStart + m.offsetX;
-  const py = y + m.marginTop + m.offsetY;
+  const px = x + m.marginStart + m.offsetX + glTx + dynOffX;
+  const py = y + m.marginTop + m.offsetY + glTy + dynOffY;
   const bw = Math.max(0, w - m.marginStart - m.marginEnd);
   const bh = Math.max(0, h - m.marginTop - m.marginBottom);
 
   ctx.save();
-  if (m.alpha < 1) ctx.globalAlpha *= m.alpha;
-  if (m.scaleX !== 1 || m.scaleY !== 1) {
+  if (alpha < 1) ctx.globalAlpha *= alpha;
+  if (scaleX !== 1 || scaleY !== 1 || rotZ !== 0) {
     ctx.translate(px + bw * 0.5, py + bh * 0.5);
-    ctx.scale(m.scaleX, m.scaleY);
+    if (rotZ !== 0) ctx.rotate((rotZ * Math.PI) / 180);
+    if (scaleX !== 1 || scaleY !== 1) ctx.scale(scaleX, scaleY);
     ctx.translate(-(px + bw * 0.5), -(py + bh * 0.5));
   }
 
@@ -471,18 +572,47 @@ function paintNode(
     strokeRoundRect(ctx, px, py, bw, bh, radii, rgbaCss(m.borderColor, 1), m.borderWidth);
   }
 
-  // 2. Register real Kotlin onClick closure hit target
-  if (m.onClick && bw > 2 && bh > 2) {
+  // 2. Register real Kotlin onClick closure & MutableInteractionSource press state
+  if ((m.onClick || m.interactionSource) && bw > 2 && bh > 2) {
     const handler = m.onClick;
+    const interaction = m.interactionSource;
     const hitId = `vm-hit-${host.nextHitId()}`;
-    rc.registerHit(hitId, px, py, bw, bh, () => {
-      try {
-        host.invokeClosure(handler, []);
-      } catch {
-        // ignore runtime click errors
-      }
-      host.cb?.onWake();
-    });
+    const pressSlotKey = `m3press:${hitId}`;
+    const pressAmt = clamp(host.wasm.getExistingAnimValue(pressSlotKey), 0, 1);
+
+    // Subtle Material 3 state-layer highlight driven natively by WASM spring physics
+    if (pressAmt > 0.01) {
+      const radii: number | CornerRadii = shape?.circle ? Math.min(bw, bh) * 0.5 : shape?.radii ?? 12;
+      fillRoundRect(ctx, px, py, bw, bh, radii, rgbaCss(host.colorScheme.onSurface.rgba, 0.1 * pressAmt));
+    }
+
+    rc.registerHit(
+      hitId,
+      px,
+      py,
+      bw,
+      bh,
+      () => {
+        if (handler) {
+          try {
+            host.invokeClosure(handler, []);
+          } catch {
+            // ignore runtime click errors
+          }
+        }
+        host.cb?.onWake();
+      },
+      undefined,
+      (pressed: boolean) => {
+        if (interaction && isTagged(interaction.data.pressedSlot, 'state')) {
+          (interaction.data.pressedSlot as KStateSlot).value = pressed;
+        }
+        const idx = host.wasm.ensureAnimSlot(pressSlotKey, pressed ? 1 : 0, ANIM_MODE_SPRING, 1400, 67, 0.16);
+        host.wasm.setAnimTarget(idx, pressed ? 1 : 0, ANIM_MODE_SPRING, 1400, 67, 0.16);
+        host.markStateMutated();
+        host.cb?.onWake();
+      },
+    );
   }
 
   // Clip children if clipShape set
@@ -715,7 +845,7 @@ function paintNode(
 
     case 'column':
     case 'lazyColumn': {
-      const isScrollable = node.kind === 'lazyColumn';
+      const isScrollable = node.kind === 'lazyColumn' || Boolean(m.verticalScroll);
       const cp = node.contentPadding;
       const cx = ix + (cp?.start ?? 0);
       let cy = iy + (cp?.top ?? 0) - (isScrollable ? scrollY : 0);
@@ -728,7 +858,7 @@ function paintNode(
         let childX = cx;
         if (node.hAlign === 'center') childX = cx + (contentW - cw) * 0.5;
         else if (node.hAlign === 'end') childX = cx + (contentW - cw);
-        if (cy + ch.mh >= py - 80 && cy <= py + bh + 80) {
+        if (!isScrollable || (cy + ch.mh >= py - 80 && cy <= py + bh + 80)) {
           paintNode(host, rc, ch, childX, cy, cw, ch.mh, 0);
         }
         cy += ch.mh + gap;
@@ -804,13 +934,13 @@ function paintNode(
             curCol = 0;
             rowMaxH = 0;
           }
-          if (gy + ch.mh >= py - 80 && gy <= py + bh + 80) {
+          if (gy + ch.mh >= py - 12 && gy <= py + bh + 12) {
             paintNode(host, rc, ch, gx, gy, contentW, ch.mh, 0);
           }
           gy += ch.mh + gap;
         } else {
           const cellX = gx + curCol * (cellW + gap);
-          if (gy + ch.mh >= py - 80 && gy <= py + bh + 80) {
+          if (gy + ch.mh >= py - 12 && gy <= py + bh + 12) {
             paintNode(host, rc, ch, cellX, gy, cellW, ch.mh, 0);
           }
           rowMaxH = Math.max(rowMaxH, ch.mh);
@@ -828,10 +958,25 @@ function paintNode(
     case 'box':
     case 'surface':
     case 'badge': {
+      // Official Jetpack Compose Material 3 Surface uses Box(propagateMinConstraints = true)
+      const propMinW =
+        node.kind === 'surface' &&
+        (m.widthDp !== undefined || m.minWidthDp !== undefined || m.fillMaxWidth || (m.weight !== undefined && m.weight > 0));
+      const propMinH =
+        node.kind === 'surface' &&
+        (m.heightDp !== undefined || m.minHeightDp !== undefined || m.fillMaxHeight);
       for (const ch of node.children) {
         const al = ch.mod.align ?? node.contentAlign ?? { __k: 'alignment', h: 'start', v: 'top' };
-        const cw = ch.mod.fillMaxWidth ? iw * (ch.mod.fillWidthFrac ?? 1) : ch.mw;
-        const chH = ch.mod.fillMaxHeight ? ih : ch.mh;
+        const cw = ch.mod.fillMaxWidth
+          ? iw * (ch.mod.fillWidthFrac ?? 1)
+          : propMinW
+            ? Math.max(ch.mw, iw)
+            : ch.mw;
+        const chH = ch.mod.fillMaxHeight
+          ? ih
+          : propMinH
+            ? Math.max(ch.mh, ih)
+            : ch.mh;
         let cx = ix;
         let cy = iy;
         if (al.h === 'center') cx = ix + (iw - cw) * 0.5;

@@ -35,6 +35,36 @@ const SCROLL_KEYS = new Set([
   'Escape',
 ]);
 
+const PREFS_STORAGE_PREFIX = 'yasvara_vm_prefs_v1:';
+
+function readAllPersistedVmPrefs(): Record<string, Record<string, unknown>> {
+  const out: Record<string, Record<string, unknown>> = {};
+  try {
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i);
+      if (!k || !k.startsWith(PREFS_STORAGE_PREFIX)) continue;
+      const appId = k.slice(PREFS_STORAGE_PREFIX.length);
+      const raw = window.localStorage.getItem(k);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      if (parsed && typeof parsed === 'object') {
+        out[appId] = parsed;
+      }
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return out;
+}
+
+function savePersistedVmPrefs(appId: string, entries: Record<string, unknown>): void {
+  try {
+    window.localStorage.setItem(`${PREFS_STORAGE_PREFIX}${appId}`, JSON.stringify(entries));
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
 function applyThemeColor(rgb: string): void {
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) metaTheme.setAttribute('content', rgb);
@@ -173,6 +203,9 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
             mirroredState = msg.state;
             applyDataset(canvas, msg.dataset);
             break;
+          case 'persistPrefs':
+            savePersistedVmPrefs(msg.appId, msg.entries);
+            break;
           case 'error':
             console.error('[Yasvara Worker]', msg.message);
             break;
@@ -188,6 +221,7 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
           reducedMotion,
           autostart,
           baseUrl,
+          initialPrefs: readAllPersistedVmPrefs(),
         } satisfies MainToWorkerMsg,
         [offscreen],
       );
@@ -264,7 +298,7 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
   };
 
   const onKeyDown = (e: KeyboardEvent): void => {
-    if (SCROLL_KEYS.has(e.key)) {
+    if (SCROLL_KEYS.has(e.key) || (e.key === 'Backspace' && canvas.dataset.sandbox === 'open')) {
       e.preventDefault();
     }
     dispatch({ type: 'keydown', key: e.key, shiftKey: e.shiftKey });

@@ -22,7 +22,7 @@ export interface KWhenBranch {
 }
 
 export type KExpr =
-  | { readonly k: 'lit'; readonly v: string | number | boolean | null }
+  | { readonly k: 'lit'; readonly v: string | number | boolean | null; readonly float?: boolean }
   | { readonly k: 'unit'; readonly v: number; readonly u: 'dp' | 'sp' }
   | { readonly k: 'ident'; readonly name: string }
   | { readonly k: 'template'; readonly parts: readonly KExpr[] }
@@ -168,6 +168,9 @@ export interface UniversalComposeAppIR {
   readonly extFunctions: Readonly<Record<string, Readonly<Record<string, KFunDef>>>>; // receiver -> name -> def
   readonly properties: Readonly<Record<string, KPropDef>>;
   readonly extProperties: Readonly<Record<string, Readonly<Record<string, KPropDef>>>>; // receiver -> name -> def
+  readonly scopedComposables?: Readonly<Record<string, Readonly<Record<string, KFunDef>>>>; // sourceFile -> name -> def
+  readonly scopedFunctions?: Readonly<Record<string, Readonly<Record<string, KFunDef>>>>; // sourceFile -> name -> def
+  readonly scopedProperties?: Readonly<Record<string, Readonly<Record<string, KPropDef>>>>; // sourceFile -> name -> def
   readonly enums: Readonly<Record<string, KEnumDef>>;
   readonly dataClasses: Readonly<Record<string, KDataClassDef>>;
   readonly objects: Readonly<Record<string, KObjectDef>>;

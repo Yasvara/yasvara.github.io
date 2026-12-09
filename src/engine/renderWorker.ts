@@ -1,5 +1,9 @@
 import { YasvaraApp } from '../app/YasvaraApp';
 import type { SandboxAppId } from '../app/sandboxState';
+import {
+  hydrateComposeVMStorage,
+  setComposeVMStorageListener,
+} from '../compose/ComposeIRRuntime';
 import { SeedId, ThemeMode } from './m3Color';
 
 export type MainToWorkerMsg =
@@ -12,6 +16,7 @@ export type MainToWorkerMsg =
       reducedMotion: boolean;
       autostart: boolean;
       baseUrl: string;
+      initialPrefs?: Record<string, Record<string, unknown>>;
     }
   | { type: 'resize'; viewportW: number; viewportH: number; dpr: number }
   | { type: 'visibility'; hidden: boolean }
@@ -38,6 +43,7 @@ export type WorkerToMainMsg =
   | { type: 'copyText'; text: string }
   | { type: 'themeColor'; rgb: string }
   | { type: 'state'; dataset: Record<string, string>; state: Record<string, unknown> }
+  | { type: 'persistPrefs'; appId: string; entries: Record<string, unknown> }
   | { type: 'error'; message: string };
 
 let app: YasvaraApp | null = null;
@@ -53,6 +59,12 @@ self.onmessage = (e: MessageEvent<MainToWorkerMsg>) => {
   try {
     switch (msg.type) {
       case 'init': {
+        if (msg.initialPrefs) {
+          hydrateComposeVMStorage(msg.initialPrefs);
+        }
+        setComposeVMStorageListener((appId, entries) => {
+          post({ type: 'persistPrefs', appId, entries });
+        });
         app = new YasvaraApp({
           canvas: msg.canvas,
           viewportW: msg.viewportW,

@@ -23,6 +23,7 @@ export interface ComposeVMResult {
   readonly activeAnimCount?: number;
   readonly reusedCachedTree?: boolean;
   readonly reusedPixelFrame?: boolean;
+  readonly routeChanged?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -88,6 +89,8 @@ export interface KMatrixVal {
 export interface KAnimatableVal {
   readonly __k: 'animatable';
   value: unknown;
+  targetValue?: unknown;
+  wasmSlot?: number;
 }
 export interface KPathMeasureVal {
   readonly __k: 'pathMeasure';
@@ -150,6 +153,11 @@ export interface KNativeFn {
   readonly name: string;
   readonly fn: (pos: unknown[], named: Record<string, unknown>, lambda?: KClosureVal, receiver?: unknown) => unknown;
 }
+export type KCallableVal = KClosureVal | KNativeFn;
+export interface KMapVal {
+  readonly __k: 'map';
+  entries: Array<[unknown, unknown]>;
+}
 export interface KPaddingVal {
   readonly __k: 'padding';
   readonly start: number;
@@ -194,6 +202,9 @@ export interface KModifierVal {
   readonly borderColor?: RGBA;
   readonly borderShape?: KShapeVal;
   readonly drawBehind?: KClosureVal;
+  readonly graphicsLayerLambdas?: readonly KClosureVal[];
+  readonly offsetLambda?: KClosureVal;
+  readonly verticalScroll?: boolean;
   readonly align?: KAlignmentVal;
   readonly offsetX: number;
   readonly offsetY: number;
@@ -201,6 +212,7 @@ export interface KModifierVal {
   readonly scaleX: number;
   readonly scaleY: number;
   readonly onClick?: KClosureVal;
+  readonly interactionSource?: KProxyVal;
 }
 export interface KIntentVal {
   readonly __k: 'intent';
@@ -215,6 +227,102 @@ export interface KProxyVal {
 
 export function isTagged(v: unknown, tag: string): boolean {
   return typeof v === 'object' && v !== null && (v as { __k?: string }).__k === tag;
+}
+
+export function isCallable(v: unknown): v is KCallableVal {
+  return isTagged(v, 'closure') || isTagged(v, 'nativeFn');
+}
+
+export function kotlinStructuralEquals(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (isTagged(a, 'state')) return kotlinStructuralEquals((a as KStateSlot).value, b);
+  if (isTagged(b, 'state')) return kotlinStructuralEquals(a, (b as KStateSlot).value);
+  if (a === null || a === undefined) return b === null || b === undefined;
+  if (b === null || b === undefined) return false;
+  if (typeof a !== 'object' || typeof b !== 'object') return false;
+
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!kotlinStructuralEquals(a[i], b[i])) return false;
+    }
+    return true;
+  }
+
+  const ka = (a as { __k?: string }).__k;
+  const kb = (b as { __k?: string }).__k;
+  if (ka !== kb) return false;
+
+  if (ka === 'dp' || ka === 'sp') {
+    return (a as KUnitVal).v === (b as KUnitVal).v;
+  }
+  if (ka === 'enum') {
+    const ea = a as KEnumVal;
+    const eb = b as KEnumVal;
+    return ea.enumName === eb.enumName && ea.name === eb.name;
+  }
+  if (ka === 'pair') {
+    const pa = a as KPairVal;
+    const pb = b as KPairVal;
+    return kotlinStructuralEquals(pa.first, pb.first) && kotlinStructuralEquals(pa.second, pb.second);
+  }
+  if (ka === 'obj') {
+    const oa = a as KObjVal;
+    const ob = b as KObjVal;
+    if (oa.typeName !== ob.typeName) return false;
+    const keysA = Object.keys(oa.fields);
+    const keysB = Object.keys(ob.fields);
+    if (keysA.length !== keysB.length) return false;
+    for (const k of keysA) {
+      if (!(k in ob.fields) || !kotlinStructuralEquals(oa.fields[k], ob.fields[k])) return false;
+    }
+    return true;
+  }
+  if (ka === 'map') {
+    const ma = a as KMapVal;
+    const mb = b as KMapVal;
+    if (ma.entries.length !== mb.entries.length) return false;
+    for (const [k, v] of ma.entries) {
+      if (!kMapHas(mb, k) || !kotlinStructuralEquals(v, kMapGet(mb, k))) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+export function kMapGet(map: KMapVal, key: unknown): unknown {
+  for (const [k, v] of map.entries) {
+    if (kotlinStructuralEquals(k, key)) return v;
+  }
+  return undefined;
+}
+
+export function kMapHas(map: KMapVal, key: unknown): boolean {
+  for (const [k] of map.entries) {
+    if (kotlinStructuralEquals(k, key)) return true;
+  }
+  return false;
+}
+
+export function kMapSet(map: KMapVal, key: unknown, value: unknown): void {
+  for (let i = 0; i < map.entries.length; i++) {
+    if (kotlinStructuralEquals(map.entries[i][0], key)) {
+      map.entries[i][1] = value;
+      return;
+    }
+  }
+  map.entries.push([key, value]);
+}
+
+export function kMapDelete(map: KMapVal, key: unknown): unknown {
+  for (let i = 0; i < map.entries.length; i++) {
+    if (kotlinStructuralEquals(map.entries[i][0], key)) {
+      const removed = map.entries[i][1];
+      map.entries.splice(i, 1);
+      return removed;
+    }
+  }
+  return null;
 }
 
 export function numVal(v: unknown, fallback = 0): number {
@@ -343,6 +451,12 @@ export function mergeModifier(a: KModifierVal, b: KModifierVal): KModifierVal {
     borderColor: b.borderColor ?? base.borderColor,
     borderShape: b.borderShape ?? base.borderShape,
     drawBehind: b.drawBehind ?? base.drawBehind,
+    graphicsLayerLambdas:
+      base.graphicsLayerLambdas || b.graphicsLayerLambdas
+        ? [...(base.graphicsLayerLambdas ?? []), ...(b.graphicsLayerLambdas ?? [])]
+        : undefined,
+    offsetLambda: b.offsetLambda ?? base.offsetLambda,
+    verticalScroll: base.verticalScroll || b.verticalScroll,
     align: b.align ?? base.align,
     offsetX: base.offsetX + b.offsetX,
     offsetY: base.offsetY + b.offsetY,
@@ -350,6 +464,7 @@ export function mergeModifier(a: KModifierVal, b: KModifierVal): KModifierVal {
     scaleX: base.scaleX * b.scaleX,
     scaleY: base.scaleY * b.scaleY,
     onClick: b.onClick ?? base.onClick,
+    interactionSource: b.interactionSource ?? base.interactionSource,
   };
 }
 
@@ -425,6 +540,7 @@ export interface VNode {
   // Measured box
   mw: number;
   mh: number;
+  scrollContentH?: number;
 }
 
 export function makeNode(kind: VNodeKind, mod: KModifierVal = emptyModifier()): VNode {
@@ -436,7 +552,7 @@ export function makeNode(kind: VNodeKind, mod: KModifierVal = emptyModifier()): 
 // ---------------------------------------------------------------------------
 
 export class Scope {
-  public readonly vars = new Map<string, { value: unknown; delegated?: boolean }>();
+  public readonly vars = new Map<string, { value: unknown; delegated?: boolean; isInt?: boolean }>();
   public readonly parent: Scope | null;
   public readonly thisVal?: unknown;
 
@@ -445,8 +561,15 @@ export class Scope {
     this.thisVal = thisVal;
   }
 
-  public define(name: string, value: unknown, delegated = false): void {
-    this.vars.set(name, { value, delegated });
+  public define(name: string, value: unknown, delegated = false, isInt = false): void {
+    this.vars.set(name, { value, delegated, isInt });
+  }
+
+  public isIntVar(name: string): boolean {
+    const slot = this.vars.get(name);
+    if (slot) return Boolean(slot.isInt);
+    if (this.parent) return this.parent.isIntVar(name);
+    return false;
   }
 
   public get(name: string): { found: boolean; value: unknown } {
@@ -479,6 +602,38 @@ export class Scope {
     if (this.thisVal !== undefined) return this.thisVal;
     return this.parent?.getThis();
   }
+}
+
+/**
+ * Extracts a deterministic virtual-storage key from ANY compiled Kotlin
+ * preference / setting descriptor object (`Pref<T>`, `SettingKey`, enum, or string).
+ */
+export function extractPrefKey(pref: unknown): string {
+  if (typeof pref === 'string') return pref;
+  if (isTagged(pref, 'obj')) {
+    const f = (pref as KObjVal).fields;
+    if (typeof f.key === 'string' && f.key.length > 0) return f.key;
+    if (typeof f.name === 'string' && f.name.length > 0) return f.name;
+    if (typeof f.id === 'string' && f.id.length > 0) return f.id;
+    return `${(pref as KObjVal).typeName}:${JSON.stringify(Object.values(f).slice(0, 3))}`;
+  }
+  if (isTagged(pref, 'enum')) {
+    return `${(pref as KEnumVal).enumName}.${(pref as KEnumVal).name}`;
+  }
+  return strVal(pref);
+}
+
+/**
+ * Reads the compiled Kotlin `default` field from a preference descriptor object,
+ * falling back safely to `false` when unspecified.
+ */
+export function extractPrefDefault(pref: unknown): unknown {
+  if (isTagged(pref, 'obj')) {
+    const f = (pref as KObjVal).fields;
+    if ('default' in f) return f.default;
+    if ('defaultValue' in f) return f.defaultValue;
+  }
+  return false;
 }
 
 export class ReturnSignal {

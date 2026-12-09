@@ -56,9 +56,21 @@ interface ModuleAccumulator {
   extFunctions: Record<string, Record<string, KFunDef>>;
   properties: Record<string, KPropDef>;
   extProperties: Record<string, Record<string, KPropDef>>;
+  scopedComposables: Record<string, Record<string, KFunDef>>;
+  scopedFunctions: Record<string, Record<string, KFunDef>>;
+  scopedProperties: Record<string, Record<string, KPropDef>>;
   enums: Record<string, KEnumDef>;
   dataClasses: Record<string, KDataClassDef>;
   objects: Record<string, KObjectDef>;
+}
+
+function recordScoped<T extends { readonly sourceFile?: string; readonly name: string }>(
+  scoped: Record<string, Record<string, T>>,
+  item: T,
+): void {
+  if (!item.sourceFile) return;
+  if (!scoped[item.sourceFile]) scoped[item.sourceFile] = {};
+  scoped[item.sourceFile][item.name] = item;
 }
 
 function registerFun(acc: ModuleAccumulator, fn: KFunDef): void {
@@ -71,13 +83,20 @@ function registerFun(acc: ModuleAccumulator, fn: KFunDef): void {
     return;
   }
   if (fn.composable) {
-    // Prefer non-private or longer composable if name collides across files
     const existing = acc.composables[fn.name];
+    if (existing && existing.sourceFile !== fn.sourceFile) {
+      recordScoped(acc.scopedComposables, existing);
+      recordScoped(acc.scopedComposables, fn);
+    }
     if (!existing || fn.body.length >= existing.body.length) {
       acc.composables[fn.name] = fn;
     }
   } else {
     const existing = acc.functions[fn.name];
+    if (existing && existing.sourceFile !== fn.sourceFile) {
+      recordScoped(acc.scopedFunctions, existing);
+      recordScoped(acc.scopedFunctions, fn);
+    }
     if (!existing || fn.body.length >= existing.body.length) {
       acc.functions[fn.name] = fn;
     }
@@ -89,6 +108,11 @@ function registerProp(acc: ModuleAccumulator, prop: KPropDef): void {
     if (!acc.extProperties[prop.receiver]) acc.extProperties[prop.receiver] = {};
     acc.extProperties[prop.receiver][prop.name] = prop;
   } else {
+    const existing = acc.properties[prop.name];
+    if (existing && existing.sourceFile !== prop.sourceFile) {
+      recordScoped(acc.scopedProperties, existing);
+      recordScoped(acc.scopedProperties, prop);
+    }
     acc.properties[prop.name] = prop;
   }
 }
@@ -482,6 +506,9 @@ export function compileUniversalComposeApp(
     extFunctions: {},
     properties: {},
     extProperties: {},
+    scopedComposables: {},
+    scopedFunctions: {},
+    scopedProperties: {},
     enums: {},
     dataClasses: {},
     objects: {},
@@ -597,6 +624,9 @@ export function compileUniversalComposeApp(
     extFunctions: acc.extFunctions,
     properties: acc.properties,
     extProperties: acc.extProperties,
+    scopedComposables: acc.scopedComposables,
+    scopedFunctions: acc.scopedFunctions,
+    scopedProperties: acc.scopedProperties,
     enums: acc.enums,
     dataClasses: acc.dataClasses,
     objects: acc.objects,

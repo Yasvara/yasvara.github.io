@@ -12,6 +12,7 @@ export interface Tok {
   readonly v: string;
   readonly nl: boolean; // newline occurred before this token
   readonly raw?: boolean;
+  readonly flt?: boolean; // float/double literal (., e/E, or f/F suffix)
 }
 
 const TWO_CHAR_OPS = new Set([
@@ -202,8 +203,12 @@ export function tokenizeKotlin(src: string): Tok[] {
         }
       }
       // Consume numeric suffixes: f, F, L, u, U, uL
-      while (i < n && /[fFlLuU]/.test(src[i])) i++;
-      out.push({ k: 'num', v: num, nl });
+      let isFloat = !num.startsWith('0x') && !num.startsWith('0X') && !num.startsWith('0b') && !num.startsWith('0B') && /[.eE]/.test(num);
+      while (i < n && /[fFlLuU]/.test(src[i])) {
+        if (src[i] === 'f' || src[i] === 'F') isFloat = true;
+        i++;
+      }
+      out.push(isFloat ? { k: 'num', v: num, nl, flt: true } : { k: 'num', v: num, nl });
       nl = false;
       continue;
     }

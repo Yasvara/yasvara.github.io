@@ -3,6 +3,7 @@
  * -------------------------------------------------------
  */
 
+import type { RGBA } from '../engine/m3Color';
 import { clamp } from '../engine/spring';
 import { mixColor, type CornerRadii } from './ComposeSurface';
 import type { ComposeVMHost } from './composeVMHost';
@@ -80,6 +81,15 @@ export function tryInvokeComposeStdlib(
     case 'mutableStateListOf':
     case 'setOf':
     case 'arrayListOf':
+    case 'arrayOf':
+    case 'intArrayOf':
+    case 'floatArrayOf':
+    case 'doubleArrayOf':
+    case 'longArrayOf':
+    case 'booleanArrayOf':
+    case 'charArrayOf':
+    case 'byteArrayOf':
+    case 'shortArrayOf':
       return { handled: true, value: [...pos] };
     case 'staticCompositionLocalOf':
     case 'compositionLocalOf':
@@ -139,6 +149,7 @@ export function tryInvokeComposeStdlib(
           }
         }
         if (!matched) matched = entries.values().next().value;
+        vm.activeRouteKey = `${curKey}#${stack.length}`;
         if (matched) {
           vm.invokeClosure(matched, [current]);
         }
@@ -167,6 +178,7 @@ export function tryInvokeComposeStdlib(
         } satisfies KNativeFn);
         vm.execStmts(lambda.body, nhScope);
       }
+      vm.activeRouteKey = activeDest;
       const target = routes.get(activeDest) ?? routes.get(startDest) ?? routes.values().next().value;
       if (target) vm.invokeClosure(target, []);
       return { handled: true, value: null };
@@ -179,6 +191,7 @@ export function tryInvokeComposeStdlib(
     }
     case 'emptyList':
     case 'emptySet':
+    case 'emptyArray':
       return { handled: true, value: [] };
     case 'mapOf': {
       const m: Record<string, unknown> = {};
@@ -220,17 +233,46 @@ export function tryInvokeComposeStdlib(
         value: { __k: 'brush', colors: [colorVal(pos[0], [1, 1, 1, 1])], vertical: true } satisfies KBrushVal,
       };
     case 'lerp': {
-      const t = clamp(numVal(pos[2], 0.5), 0, 1);
-      if (isTagged(pos[0], 'color') || isTagged(pos[1], 'color')) {
+      const a = named.start ?? pos[0];
+      const b = named.stop ?? pos[1];
+      const t = clamp(numVal(named.fraction ?? pos[2], 0.5), 0, 1);
+      if (isTagged(a, 'color') || isTagged(b, 'color')) {
         return {
           handled: true,
           value: {
             __k: 'color',
-            rgba: mixColor(colorVal(pos[0], [0, 0, 0, 1]), colorVal(pos[1], [1, 1, 1, 1]), t),
+            rgba: mixColor(colorVal(a, [0, 0, 0, 1]), colorVal(b, [1, 1, 1, 1]), t),
           } satisfies KColorVal,
         };
       }
-      return { handled: true, value: numVal(pos[0]) + (numVal(pos[1]) - numVal(pos[0])) * t };
+      if (isTagged(a, 'offset') || isTagged(b, 'offset')) {
+        const oa = isTagged(a, 'offset') ? (a as KOffsetVal) : { __k: 'offset', x: 0, y: 0 };
+        const ob = isTagged(b, 'offset') ? (b as KOffsetVal) : { __k: 'offset', x: 0, y: 0 };
+        return {
+          handled: true,
+          value: {
+            __k: 'offset',
+            x: oa.x + (ob.x - oa.x) * t,
+            y: oa.y + (ob.y - oa.y) * t,
+          } satisfies KOffsetVal,
+        };
+      }
+      if (isTagged(a, 'size') || isTagged(b, 'size')) {
+        const sa = isTagged(a, 'size') ? (a as KSizeVal) : { __k: 'size', width: 0, height: 0 };
+        const sb = isTagged(b, 'size') ? (b as KSizeVal) : { __k: 'size', width: 0, height: 0 };
+        return {
+          handled: true,
+          value: {
+            __k: 'size',
+            width: sa.width + (sb.width - sa.width) * t,
+            height: sa.height + (sb.height - sa.height) * t,
+          } satisfies KSizeVal,
+        };
+      }
+      if (isTagged(a, 'dp') || isTagged(b, 'dp')) {
+        return { handled: true, value: { __k: 'dp', v: numVal(a) + (numVal(b) - numVal(a)) * t } };
+      }
+      return { handled: true, value: numVal(a) + (numVal(b) - numVal(a)) * t };
     }
     case 'RoundedCornerShape': {
       let radii: CornerRadii;
@@ -361,8 +403,21 @@ export function tryInvokeComposeStdlib(
       return { handled: true, value: { __k: 'pathMeasure', pts: [], length: 0 } satisfies KPathMeasureVal };
     case 'Matrix':
       return { handled: true, value: { __k: 'matrix', sx: 1, sy: 1, tx: 0, ty: 0, rotDeg: 0 } satisfies KMatrixVal };
-    case 'Animatable':
-      return { handled: true, value: { __k: 'animatable', value: named.initialValue ?? pos[0] ?? 0 } satisfies KAnimatableVal };
+    case 'Animatable': {
+      const initRaw = named.initialValue ?? pos[0] ?? 0;
+      const initNum = numVal(initRaw, 0);
+      const slotKey = vm.nextSlotKey('animatable');
+      const wasmSlot = vm.wasm.ensureAnimSlot(slotKey, initNum, ANIM_MODE_SPRING, 380, 28, 0.32);
+      return {
+        handled: true,
+        value: {
+          __k: 'animatable',
+          value: vm.wasm.getAnimValue(wasmSlot),
+          targetValue: initRaw,
+          wasmSlot,
+        } satisfies KAnimatableVal,
+      };
+    }
     case 'Pair':
       return { handled: true, value: { __k: 'pair', first: pos[0], second: pos[1] } satisfies KPairVal };
     case 'Triple':
@@ -371,28 +426,67 @@ export function tryInvokeComposeStdlib(
         value: { __k: 'obj', typeName: 'Triple', fields: { first: pos[0], second: pos[1], third: pos[2] } } satisfies KObjVal,
       };
     case 'FloatArray':
+    case 'DoubleArray':
     case 'IntArray':
+    case 'LongArray':
     case 'BooleanArray':
+    case 'Array':
     case 'List': {
-      const len = Math.min(200, Math.max(0, Math.trunc(numVal(pos[0], 0))));
+      const len = Math.min(256, Math.max(0, Math.trunc(numVal(pos[0], 0))));
+      const initFn = lambda ?? (isTagged(pos[1], 'closure') ? (pos[1] as KClosureVal) : undefined);
       const arr: unknown[] = [];
       for (let i = 0; i < len; i++) {
-        if (lambda) arr.push(vm.invokeClosure(lambda, [i]));
+        if (initFn) arr.push(vm.invokeClosure(initFn, [i]));
         else arr.push(name === 'BooleanArray' ? false : 0);
       }
       return { handled: true, value: arr };
     }
     case 'tween':
+      return {
+        handled: true,
+        value: {
+          __k: 'proxy',
+          kind: 'tween',
+          data: {
+            durationMillis: numVal(named.durationMillis ?? pos[0], 300),
+            delayMillis: numVal(named.delayMillis ?? pos[1], 0),
+          },
+        } satisfies KProxyVal,
+      };
     case 'spring':
+      return {
+        handled: true,
+        value: {
+          __k: 'proxy',
+          kind: 'spring',
+          data: {
+            dampingRatio: numVal(named.dampingRatio ?? pos[0], 0.85),
+            stiffness: numVal(named.stiffness ?? pos[1], 400),
+          },
+        } satisfies KProxyVal,
+      };
     case 'snap':
+      return { handled: true, value: { __k: 'proxy', kind: 'snap', data: {} } satisfies KProxyVal };
     case 'fadeIn':
     case 'fadeOut':
     case 'scaleIn':
     case 'scaleOut':
-    case 'MutableInteractionSource':
     case 'FocusRequester':
     case 'SnackbarHostState':
       return { handled: true, value: { __k: 'proxy', kind: name, data: {} } satisfies KProxyVal };
+    case 'MutableInteractionSource': {
+      const baseKey = vm.nextSlotKey('interaction');
+      const pressedSlot: KStateSlot = { __k: 'state', key: `${baseKey}:pressed`, value: false };
+      const hoveredSlot: KStateSlot = { __k: 'state', key: `${baseKey}:hovered`, value: false };
+      return {
+        handled: true,
+        value: {
+          __k: 'proxy',
+          kind: 'MutableInteractionSource',
+          data: { pressedSlot, hoveredSlot },
+        } satisfies KProxyVal,
+      };
+    }
     case 'GridItemSpan':
       return { handled: true, value: { __k: 'obj', typeName: 'GridItemSpan', fields: { full: true } } };
     case 'Intent': {
@@ -413,36 +507,94 @@ export function tryInvokeComposeStdlib(
     }
     case 'painterResource':
       return { handled: true, value: { __k: 'painter', resName: strVal(pos[0]) } satisfies KPainterVal };
+    case 'animateIntAsState':
     case 'animateDpAsState':
     case 'animateFloatAsState': {
       const targetRaw = named.targetValue ?? pos[0];
       const targetNum = numVal(targetRaw, 0);
+      const specRaw = named.animationSpec ?? pos[1];
+      let mode = ANIM_MODE_SPRING;
+      let stiffness = 480;
+      let damping = 36;
+      let durationSec = 0.28;
+      if (isTagged(specRaw, 'proxy')) {
+        const sp = specRaw as KProxyVal;
+        if (sp.kind === 'spring') {
+          mode = ANIM_MODE_SPRING;
+          stiffness = clamp(numVal(sp.data.stiffness, 700), 60, 4000);
+          const dr = clamp(numVal(sp.data.dampingRatio, 0.9), 0.2, 2.0);
+          damping = 2 * dr * Math.sqrt(stiffness);
+        } else if (sp.kind === 'tween') {
+          mode = ANIM_MODE_TWEEN;
+          durationSec = clamp(numVal(sp.data.durationMillis, 260) / 1000, 0.02, 5.0);
+        } else if (sp.kind === 'snap') {
+          mode = ANIM_MODE_TWEEN;
+          durationSec = 0.001;
+        }
+      }
       const slotKey = vm.nextSlotKey(name);
-      const idx = vm.wasm.ensureAnimSlot(slotKey, targetNum, ANIM_MODE_SPRING, 380, 28, 0.28);
-      vm.wasm.setAnimTarget(idx, targetNum, ANIM_MODE_SPRING, 380, 28, 0.28);
+      const idx = vm.wasm.ensureAnimSlot(slotKey, targetNum, mode, stiffness, damping, durationSec);
+      vm.wasm.setAnimTarget(idx, targetNum, mode, stiffness, damping, durationSec);
       const curVal = vm.wasm.getAnimValue(idx);
-      const out = name === 'animateDpAsState' ? { __k: 'dp', v: curVal } : curVal;
+      if (Math.abs(curVal - targetNum) > 1e-4) {
+        vm.noteFiniteAnimReadInComposition();
+      }
+      const out =
+        name === 'animateDpAsState'
+          ? { __k: 'dp', v: curVal }
+          : name === 'animateIntAsState'
+            ? Math.round(curVal)
+            : curVal;
       return { handled: true, value: { __k: 'state', key: slotKey, value: out } satisfies KStateSlot };
     }
     case 'animateColorAsState': {
-      const targetCol = colorVal(named.targetValue ?? pos[0], vm.colorScheme.primary.rgba);
+      const targetArg = named.targetValue ?? pos[0];
+      const specRaw = named.animationSpec ?? pos[1];
+      let mode = ANIM_MODE_TWEEN;
+      let stiffness = 1400;
+      let damping = 74;
+      let durationSec = 0.24;
+      if (isTagged(specRaw, 'proxy')) {
+        const sp = specRaw as KProxyVal;
+        if (sp.kind === 'spring') {
+          mode = ANIM_MODE_SPRING;
+          stiffness = clamp(numVal(sp.data.stiffness, 1600), 60, 4000);
+          const dr = clamp(numVal(sp.data.dampingRatio, 1.0), 0.3, 2.0);
+          damping = 2 * dr * Math.sqrt(stiffness);
+        } else if (sp.kind === 'tween') {
+          mode = ANIM_MODE_TWEEN;
+          durationSec = clamp(numVal(sp.data.durationMillis, 240) / 1000, 0.02, 5.0);
+        } else if (sp.kind === 'snap') {
+          mode = ANIM_MODE_TWEEN;
+          durationSec = 0.001;
+        }
+      }
+      const fallbackBg = vm.colorScheme.surfaceContainerHighest.rgba;
+      const targetCol = targetArg != null ? colorVal(targetArg, fallbackBg) : fallbackBg;
       const slotKey = vm.nextSlotKey('animColor');
-      const rIdx = vm.wasm.ensureAnimSlot(`${slotKey}:r`, targetCol[0], ANIM_MODE_TWEEN, 380, 28, 0.24);
-      const gIdx = vm.wasm.ensureAnimSlot(`${slotKey}:g`, targetCol[1], ANIM_MODE_TWEEN, 380, 28, 0.24);
-      const bIdx = vm.wasm.ensureAnimSlot(`${slotKey}:b`, targetCol[2], ANIM_MODE_TWEEN, 380, 28, 0.24);
-      const aIdx = vm.wasm.ensureAnimSlot(`${slotKey}:a`, targetCol[3], ANIM_MODE_TWEEN, 380, 28, 0.24);
-      vm.wasm.setAnimTarget(rIdx, targetCol[0], ANIM_MODE_TWEEN, 380, 28, 0.24);
-      vm.wasm.setAnimTarget(gIdx, targetCol[1], ANIM_MODE_TWEEN, 380, 28, 0.24);
-      vm.wasm.setAnimTarget(bIdx, targetCol[2], ANIM_MODE_TWEEN, 380, 28, 0.24);
-      vm.wasm.setAnimTarget(aIdx, targetCol[3], ANIM_MODE_TWEEN, 380, 28, 0.24);
+      const rIdx = vm.wasm.ensureAnimSlot(`${slotKey}:r`, targetCol[0], mode, stiffness, damping, durationSec);
+      const gIdx = vm.wasm.ensureAnimSlot(`${slotKey}:g`, targetCol[1], mode, stiffness, damping, durationSec);
+      const bIdx = vm.wasm.ensureAnimSlot(`${slotKey}:b`, targetCol[2], mode, stiffness, damping, durationSec);
+      const aIdx = vm.wasm.ensureAnimSlot(`${slotKey}:a`, targetCol[3], mode, stiffness, damping, durationSec);
+      vm.wasm.setAnimTarget(rIdx, targetCol[0], mode, stiffness, damping, durationSec);
+      vm.wasm.setAnimTarget(gIdx, targetCol[1], mode, stiffness, damping, durationSec);
+      vm.wasm.setAnimTarget(bIdx, targetCol[2], mode, stiffness, damping, durationSec);
+      vm.wasm.setAnimTarget(aIdx, targetCol[3], mode, stiffness, damping, durationSec);
+      const rVal = clamp(vm.wasm.getAnimValue(rIdx), 0, 1);
+      const gVal = clamp(vm.wasm.getAnimValue(gIdx), 0, 1);
+      const bVal = clamp(vm.wasm.getAnimValue(bIdx), 0, 1);
+      const aVal = clamp(vm.wasm.getAnimValue(aIdx), 0, 1);
+      if (
+        Math.abs(rVal - targetCol[0]) > 1e-4 ||
+        Math.abs(gVal - targetCol[1]) > 1e-4 ||
+        Math.abs(bVal - targetCol[2]) > 1e-4 ||
+        Math.abs(aVal - targetCol[3]) > 1e-4
+      ) {
+        vm.noteFiniteAnimReadInComposition();
+      }
       const curColor: KColorVal = {
         __k: 'color',
-        rgba: [
-          clamp(vm.wasm.getAnimValue(rIdx), 0, 1),
-          clamp(vm.wasm.getAnimValue(gIdx), 0, 1),
-          clamp(vm.wasm.getAnimValue(bIdx), 0, 1),
-          clamp(vm.wasm.getAnimValue(aIdx), 0, 1),
-        ],
+        rgba: [rVal, gVal, bVal, aVal],
       };
       return { handled: true, value: { __k: 'state', key: slotKey, value: curColor } satisfies KStateSlot };
     }
@@ -472,8 +624,52 @@ export function tryInvokeComposeStdlib(
     case 'rememberCoroutineScope':
     case 'rememberPagerState':
     case 'rememberAppIconCache':
-    case 'viewModel':
       return { handled: true, value: { __k: 'proxy', kind: name, data: { state: { __k: 'state', key: name, value: {} }, _httpReady: Boolean(getOrFetchUniversalHttp) } } satisfies KProxyVal };
+    case 'viewModel': {
+      const slotKey = vm.nextSlotKey('viewModel');
+      const vmTypeName = typeof named.__typeArg === 'string' ? named.__typeArg : undefined;
+      let stateSlot = vm.mem.slots.get(slotKey);
+      if (!stateSlot) {
+        let initVal: unknown = {};
+        const srcFile = vm.currentSourceFile;
+        if (srcFile) {
+          const dir = srcFile.slice(0, srcFile.lastIndexOf('/') + 1);
+          const candidate =
+            Object.values(vm.ir.dataClasses).find(
+              (dc) => dc.sourceFile?.startsWith(dir) && /UiState$|State$/.test(dc.name),
+            ) ??
+            Object.values(vm.ir.dataClasses).find(
+              (dc) => dc.sourceFile === srcFile && /State$/.test(dc.name),
+            );
+          if (candidate) {
+            try {
+              initVal = vm.instantiateDataClass(candidate, [], {}, scope);
+            } catch {
+              initVal = {};
+            }
+          }
+        }
+        stateSlot = { __k: 'state', key: slotKey, value: initVal };
+        vm.mem.slots.set(slotKey, stateSlot);
+      }
+      const prefsProxy: KProxyVal = { __k: 'proxy', kind: 'AppSettingsProxy', data: {} };
+      const prefsSlot: KStateSlot = { __k: 'state', key: `${slotKey}:prefs`, value: prefsProxy };
+      return {
+        handled: true,
+        value: {
+          __k: 'proxy',
+          kind: 'viewModel',
+          data: {
+            state: stateSlot,
+            uiState: stateSlot,
+            prefs: prefsSlot,
+            settings: prefsSlot,
+            vmTypeName,
+            _httpReady: Boolean(getOrFetchUniversalHttp),
+          },
+        } satisfies KProxyVal,
+      };
+    }
   }
 
   // --- Official Jetpack Compose UI Primitives ---
@@ -559,9 +755,15 @@ export function tryInvokeComposeStdlib(
     case 'OutlinedCard': {
       const baseMod = promotePaddingToMargin(mod);
       const shape = isTagged(named.shape, 'shape') ? (named.shape as KShapeVal) : ({ __k: 'shape', radii: [24, 24, 24, 24] } as KShapeVal);
-      const bg = named.color !== undefined ? colorVal(named.color, vm.colorScheme.surfaceContainer.rgba) : undefined;
+      const colorsObj = isTagged(named.colors, 'obj') ? (named.colors as KObjVal).fields : undefined;
+      const bgArg = named.color ?? colorsObj?.containerColor;
+      const bg = bgArg !== undefined ? colorVal(bgArg, vm.colorScheme.surfaceContainer.rgba) : undefined;
       const onClick = isTagged(named.onClick, 'closure') ? (named.onClick as KClosureVal) : baseMod.onClick;
+      const interactionSource = isTagged(named.interactionSource, 'proxy')
+        ? (named.interactionSource as KProxyVal)
+        : baseMod.interactionSource;
       const borderArg = isTagged(named.border, 'borderStroke') ? (named.border as KBorderStrokeVal) : undefined;
+      const resolvedBg = bg ?? (Array.isArray(baseMod.background) ? (baseMod.background as RGBA) : undefined) ?? vm.colorScheme.surfaceContainer.rgba;
       const smod: KModifierVal = {
         ...baseMod,
         clipShape: shape,
@@ -571,16 +773,25 @@ export function tryInvokeComposeStdlib(
         borderColor: borderArg?.color ?? baseMod.borderColor ?? (name === 'OutlinedCard' ? vm.colorScheme.outlineVariant.rgba : undefined),
         borderShape: shape,
         onClick,
+        interactionSource,
       };
-      const node = makeNode('surface', smod);
+      // Official Material 3: Surface is Box(propagateMinConstraints = true); Card/ElevatedCard/OutlinedCard are ColumnScope!
+      const node = makeNode(name === 'Surface' ? 'surface' : 'column', smod);
       vm.emitNode(node);
       if (lambda) {
-        const hasCC = named.contentColor !== undefined;
-        if (hasCC) vm.contentColorStack.push(colorVal(named.contentColor, vm.colorScheme.onSurface.rgba));
+        const explicitCC = named.contentColor ?? colorsObj?.contentColor;
+        let pushedCC = false;
+        if (explicitCC !== undefined) {
+          vm.contentColorStack.push(colorVal(explicitCC, vm.colorScheme.onSurface.rgba));
+          pushedCC = true;
+        } else if (bg !== undefined && bg[3] > 0.5) {
+          vm.contentColorStack.push(contentColorForRgba(vm, resolvedBg));
+          pushedCC = true;
+        }
         vm.containerStack.push(node);
         vm.invokeClosure(lambda, []);
         vm.containerStack.pop();
-        if (hasCC) vm.contentColorStack.pop();
+        if (pushedCC) vm.contentColorStack.pop();
       }
       return { handled: true, value: null };
     }
@@ -751,33 +962,61 @@ export function tryInvokeComposeStdlib(
     }
 
     case 'IconButton':
+    case 'FilledIconButton':
     case 'FilledTonalIconButton':
+    case 'OutlinedIconButton':
     case 'FilledIconToggleButton': {
       const baseMod = promotePaddingToMargin(mod);
       const onClick = (isTagged(named.onClick, 'closure') ? (named.onClick as KClosureVal) : isTagged(pos[0], 'closure') ? (pos[0] as KClosureVal) : undefined);
-      const filled = name === 'FilledTonalIconButton' || name === 'FilledIconToggleButton';
+      const interactionSource = isTagged(named.interactionSource, 'proxy')
+        ? (named.interactionSource as KProxyVal)
+        : baseMod.interactionSource;
+      const colorsObj = isTagged(named.colors, 'obj') ? (named.colors as KObjVal).fields : undefined;
+      const shape: KShapeVal = isTagged(named.shape, 'shape')
+        ? (named.shape as KShapeVal)
+        : { __k: 'shape', radii: [999, 999, 999, 999], circle: true };
+      const filled = name === 'FilledTonalIconButton' || name === 'FilledIconToggleButton' || name === 'FilledIconButton';
+      const defaultBg =
+        name === 'FilledIconButton'
+          ? vm.colorScheme.primary.rgba
+          : filled
+            ? vm.colorScheme.surfaceContainerHigh.rgba
+            : baseMod.background;
       const btnMod: KModifierVal = {
         ...baseMod,
         widthDp: baseMod.widthDp ?? 40,
         heightDp: baseMod.heightDp ?? 40,
-        clipShape: { __k: 'shape', radii: [999, 999, 999, 999], circle: true },
-        bgShape: { __k: 'shape', radii: [999, 999, 999, 999], circle: true },
-        background: filled ? vm.colorScheme.surfaceContainerHigh.rgba : baseMod.background,
+        clipShape: shape,
+        bgShape: shape,
+        background: colorsObj?.containerColor !== undefined ? colorVal(colorsObj.containerColor, vm.colorScheme.surfaceContainerHigh.rgba) : defaultBg,
+        borderWidth: name === 'OutlinedIconButton' ? 1 : baseMod.borderWidth,
+        borderColor: name === 'OutlinedIconButton' ? vm.colorScheme.outline.rgba : baseMod.borderColor,
         onClick,
+        interactionSource,
       };
       const node = makeNode('box', btnMod);
       node.contentAlign = { __k: 'alignment', h: 'center', v: 'center' };
       vm.emitNode(node);
       if (lambda) {
+        const hasCC = colorsObj?.contentColor !== undefined || name === 'FilledIconButton';
+        if (hasCC) {
+          vm.contentColorStack.push(
+            colorsObj?.contentColor !== undefined
+              ? colorVal(colorsObj.contentColor, vm.colorScheme.onSurface.rgba)
+              : vm.colorScheme.onPrimary.rgba,
+          );
+        }
         vm.containerStack.push(node);
         vm.invokeClosure(lambda, []);
         vm.containerStack.pop();
+        if (hasCC) vm.contentColorStack.pop();
       }
       return { handled: true, value: null };
     }
 
     case 'Button':
     case 'FilledTonalButton':
+    case 'ElevatedButton':
     case 'OutlinedButton':
     case 'TextButton':
     case 'FloatingActionButton':
@@ -785,35 +1024,60 @@ export function tryInvokeComposeStdlib(
     case 'SmallFloatingActionButton': {
       const baseMod = promotePaddingToMargin(mod);
       const onClick = (isTagged(named.onClick, 'closure') ? (named.onClick as KClosureVal) : isTagged(pos[0], 'closure') ? (pos[0] as KClosureVal) : undefined);
+      const interactionSource = isTagged(named.interactionSource, 'proxy')
+        ? (named.interactionSource as KProxyVal)
+        : baseMod.interactionSource;
+      const colorsObj = isTagged(named.colors, 'obj') ? (named.colors as KObjVal).fields : undefined;
       const isPrimary = name === 'Button' || name.includes('FloatingActionButton');
       const isTonal = name === 'FilledTonalButton';
+      const isElevated = name === 'ElevatedButton';
       const isOutlined = name === 'OutlinedButton';
+      const shape: KShapeVal = isTagged(named.shape, 'shape')
+        ? (named.shape as KShapeVal)
+        : name.includes('FloatingActionButton')
+          ? { __k: 'shape', radii: [16, 16, 16, 16] }
+          : { __k: 'shape', radii: [999, 999, 999, 999], circle: true };
+      const defaultBg = isPrimary
+        ? vm.colorScheme.primary.rgba
+        : isTonal
+          ? vm.colorScheme.primaryContainer.rgba
+          : isElevated
+            ? vm.colorScheme.surfaceContainerLow.rgba
+            : undefined;
+      const bg =
+        colorsObj?.containerColor !== undefined
+          ? colorVal(colorsObj.containerColor, vm.colorScheme.primary.rgba)
+          : named.containerColor !== undefined
+            ? colorVal(named.containerColor, vm.colorScheme.primary.rgba)
+            : defaultBg;
       const btnMod: KModifierVal = {
         ...baseMod,
         heightDp: baseMod.heightDp ?? (name === 'FloatingActionButton' ? 56 : 40),
         widthDp: baseMod.widthDp ?? (name === 'FloatingActionButton' ? 56 : name === 'SmallFloatingActionButton' ? 40 : undefined),
         padStart: baseMod.padStart || (name === 'FloatingActionButton' ? 0 : 16),
         padEnd: baseMod.padEnd || (name === 'FloatingActionButton' ? 0 : 16),
-        clipShape: { __k: 'shape', radii: [999, 999, 999, 999], circle: true },
-        bgShape: { __k: 'shape', radii: [999, 999, 999, 999], circle: true },
-        background: isPrimary
-          ? vm.colorScheme.primary.rgba
-          : isTonal
-            ? vm.colorScheme.primaryContainer.rgba
-            : undefined,
+        clipShape: shape,
+        bgShape: shape,
+        background: bg,
         borderWidth: isOutlined ? 1 : baseMod.borderWidth,
         borderColor: isOutlined ? vm.colorScheme.outline.rgba : baseMod.borderColor,
         onClick,
+        interactionSource,
       };
       const node = makeNode('button', btnMod);
       node.arrangement = { __k: 'arrangement', kind: 'center', spaceDp: 6 };
       node.vAlign = 'center';
       vm.emitNode(node);
-      const cc = isPrimary
-        ? vm.colorScheme.onPrimary.rgba
-        : isTonal
-          ? vm.colorScheme.onPrimaryContainer.rgba
-          : vm.colorScheme.primary.rgba;
+      const cc =
+        colorsObj?.contentColor !== undefined
+          ? colorVal(colorsObj.contentColor, vm.colorScheme.onPrimary.rgba)
+          : named.contentColor !== undefined
+            ? colorVal(named.contentColor, vm.colorScheme.onPrimary.rgba)
+            : isPrimary
+              ? vm.colorScheme.onPrimary.rgba
+              : isTonal
+                ? vm.colorScheme.onPrimaryContainer.rgba
+                : vm.colorScheme.primary.rgba;
       vm.contentColorStack.push(cc);
       vm.containerStack.push(node);
       if (isTagged(named.icon, 'closure')) vm.invokeClosure(named.icon as KClosureVal, []);
@@ -830,16 +1094,23 @@ export function tryInvokeComposeStdlib(
       const baseMod = promotePaddingToMargin(mod);
       const selected = boolVal(named.selected ?? named.checked ?? pos[0]);
       const onClick = isTagged(named.onClick, 'closure') ? (named.onClick as KClosureVal) : undefined;
+      const interactionSource = isTagged(named.interactionSource, 'proxy')
+        ? (named.interactionSource as KProxyVal)
+        : baseMod.interactionSource;
+      const shape = isTagged(named.shape, 'shape')
+        ? (named.shape as KShapeVal)
+        : { __k: 'shape' as const, radii: [999, 999, 999, 999] as [number, number, number, number], circle: true };
       const segMod: KModifierVal = {
         ...baseMod,
         weight: baseMod.weight ?? 1,
         heightDp: baseMod.heightDp ?? 38,
         padStart: 12,
         padEnd: 12,
-        clipShape: { __k: 'shape', radii: [999, 999, 999, 999], circle: true },
-        bgShape: { __k: 'shape', radii: [999, 999, 999, 999], circle: true },
+        clipShape: shape,
+        bgShape: shape,
         background: selected ? vm.colorScheme.primaryContainer.rgba : vm.colorScheme.surfaceContainerHigh.rgba,
         onClick,
+        interactionSource,
       };
       const node = makeNode('button', segMod);
       node.arrangement = { __k: 'arrangement', kind: 'center', spaceDp: 6 };
@@ -859,7 +1130,10 @@ export function tryInvokeComposeStdlib(
     case 'NavigationBarItem': {
       const selected = boolVal(named.selected ?? pos[0]);
       const onClick = isTagged(named.onClick, 'closure') ? (named.onClick as KClosureVal) : undefined;
-      const node = makeNode('column', { ...promotePaddingToMargin(mod), weight: 1, padTop: 6, padBottom: 6, onClick });
+      const interactionSource = isTagged(named.interactionSource, 'proxy')
+        ? (named.interactionSource as KProxyVal)
+        : mod.interactionSource;
+      const node = makeNode('column', { ...promotePaddingToMargin(mod), weight: 1, padTop: 6, padBottom: 6, onClick, interactionSource });
       node.hAlign = 'center';
       node.arrangement = { __k: 'arrangement', kind: 'spacedBy', spaceDp: 3 };
       vm.emitNode(node);
@@ -1076,13 +1350,34 @@ export function tryInvokeComposeStdlib(
     case 'OutlinedTextField':
     case 'TextField': {
       const baseMod = promotePaddingToMargin(mod);
+      const tfId = vm.nextSlotKey('tf');
       const val = strVal(named.value ?? pos[0]);
+      const onValChange = isTagged(named.onValueChange ?? pos[1], 'closure')
+        ? ((named.onValueChange ?? pos[1]) as KClosureVal)
+        : undefined;
+      const isFocused = vm.mem.focusedInput?.id === tfId;
+      if (isFocused && onValChange) {
+        vm.mem.focusedInput = {
+          id: tfId,
+          value: val,
+          onValueChange: (next: string) => {
+            vm.invokeClosure(onValChange, [next]);
+            vm.markStateMutated();
+            vm.cb?.onWake();
+          },
+        };
+      }
       const isOutlined = name === 'OutlinedTextField';
       const isBasic = name === 'BasicTextField';
       const colorsObj = isTagged(named.colors, 'obj') ? (named.colors as KObjVal).fields : undefined;
       const containerBg =
         colorsObj && (colorsObj.unfocusedContainerColor !== undefined || colorsObj.focusedContainerColor !== undefined)
-          ? colorVal(colorsObj.unfocusedContainerColor ?? colorsObj.focusedContainerColor, vm.colorScheme.surfaceContainerHigh.rgba)
+          ? colorVal(
+              isFocused
+                ? (colorsObj.focusedContainerColor ?? colorsObj.unfocusedContainerColor)
+                : (colorsObj.unfocusedContainerColor ?? colorsObj.focusedContainerColor),
+              vm.colorScheme.surfaceContainerHigh.rgba,
+            )
           : isBasic || isOutlined
             ? undefined
             : vm.colorScheme.surfaceContainerHigh.rgba;
@@ -1091,6 +1386,35 @@ export function tryInvokeComposeStdlib(
         : isOutlined
           ? { __k: 'shape', radii: [14, 14, 14, 14] }
           : { __k: 'shape', radii: [28, 28, 28, 28] };
+      const focusAction: KClosureVal | undefined = onValChange
+        ? {
+            __k: 'closure',
+            params: [],
+            body: [{ k: 'expr', expr: { k: 'call', callee: { k: 'ident', name: '__focus_tf__' }, args: [] } }],
+            env: (() => {
+              const s = new Scope(null);
+              s.define('__focus_tf__', {
+                __k: 'nativeFn',
+                name: '__focus_tf__',
+                fn: () => {
+                  vm.mem.focusedInput = {
+                    id: tfId,
+                    value: val,
+                    onValueChange: (next: string) => {
+                      vm.invokeClosure(onValChange, [next]);
+                      vm.markStateMutated();
+                      vm.cb?.onWake();
+                    },
+                  };
+                  vm.markStateMutated();
+                  vm.cb?.onWake();
+                  return null;
+                },
+              } satisfies KNativeFn);
+              return s;
+            })(),
+          }
+        : undefined;
       const tfMod: KModifierVal = {
         ...baseMod,
         fillMaxWidth: baseMod.widthDp === undefined ? true : baseMod.fillMaxWidth,
@@ -1102,8 +1426,13 @@ export function tryInvokeComposeStdlib(
         clipShape: isBasic ? baseMod.clipShape : shape,
         bgShape: isBasic ? baseMod.bgShape : shape,
         background: containerBg ?? baseMod.background,
-        borderWidth: isOutlined ? 1 : baseMod.borderWidth,
-        borderColor: isOutlined ? vm.colorScheme.outline.rgba : baseMod.borderColor,
+        borderWidth: isFocused ? 1.5 : isOutlined ? 1 : baseMod.borderWidth,
+        borderColor: isFocused
+          ? vm.colorScheme.primary.rgba
+          : isOutlined
+            ? vm.colorScheme.outline.rgba
+            : baseMod.borderColor,
+        onClick: focusAction ?? baseMod.onClick,
       };
       const row = makeNode('row', tfMod);
       row.vAlign = 'center';
@@ -1112,7 +1441,7 @@ export function tryInvokeComposeStdlib(
       vm.containerStack.push(row);
 
       if (isTagged(named.leadingIcon, 'closure')) {
-        vm.contentColorStack.push(vm.colorScheme.onSurfaceVariant.rgba);
+        vm.contentColorStack.push(isFocused ? vm.colorScheme.primary.rgba : vm.colorScheme.onSurfaceVariant.rgba);
         vm.invokeClosure(named.leadingIcon as KClosureVal, []);
         vm.contentColorStack.pop();
       }
@@ -1121,9 +1450,9 @@ export function tryInvokeComposeStdlib(
       textWrap.contentAlign = { __k: 'alignment', h: 'start', v: 'center' };
       vm.emitNode(textWrap);
       vm.containerStack.push(textWrap);
-      if (val) {
+      if (val || isFocused) {
         const tNode = makeNode('text', emptyModifier());
-        tNode.text = val;
+        tNode.text = isFocused ? `${val}|` : val;
         tNode.textStyle = { __k: 'textStyle', fontSize: 15, fontWeight: 400 };
         tNode.textColor = vm.colorScheme.onSurface.rgba;
         tNode.maxLines = 1;
@@ -1180,7 +1509,7 @@ export function invokeLazyScopeMethod(
   const spanFull = 'span' in named;
 
   if (method === 'item') {
-    const wrap = makeNode('box', { ...emptyModifier(), fillMaxWidth: true });
+    const wrap = makeNode('column', { ...emptyModifier(), fillMaxWidth: true });
     wrap.spanFull = spanFull;
     vm.containerStack.push(wrap);
     vm.invokeClosure(lambda, []);
@@ -1199,7 +1528,7 @@ export function invokeLazyScopeMethod(
           : [];
     for (let i = 0; i < list.length; i++) {
       if (--vm.stepBudget <= 0) break;
-      const wrap = makeNode('box', { ...emptyModifier(), fillMaxWidth: true });
+      const wrap = makeNode('column', { ...emptyModifier(), fillMaxWidth: true });
       wrap.spanFull = spanFull;
       vm.containerStack.push(wrap);
       if (method === 'itemsIndexed') vm.invokeClosure(lambda, [i, list[i]]);
@@ -1210,6 +1539,26 @@ export function invokeLazyScopeMethod(
     return null;
   }
   return null;
+}
+
+function rgbaClose(a: RGBA, b: RGBA): boolean {
+  return Math.abs(a[0] - b[0]) < 0.03 && Math.abs(a[1] - b[1]) < 0.03 && Math.abs(a[2] - b[2]) < 0.03;
+}
+
+function contentColorForRgba(vm: ComposeVMHost, bg: RGBA): RGBA {
+  const cs = vm.colorScheme;
+  if (rgbaClose(bg, cs.primary.rgba)) return cs.onPrimary.rgba;
+  if (rgbaClose(bg, cs.primaryContainer.rgba)) return cs.onPrimaryContainer.rgba;
+  if (rgbaClose(bg, cs.secondary.rgba)) return cs.onSecondary.rgba;
+  if (rgbaClose(bg, cs.secondaryContainer.rgba)) return cs.onSecondaryContainer.rgba;
+  if (rgbaClose(bg, cs.tertiary.rgba)) return cs.onTertiary.rgba;
+  if (rgbaClose(bg, cs.tertiaryContainer.rgba)) return cs.onTertiaryContainer.rgba;
+  if (rgbaClose(bg, cs.error.rgba)) return cs.onError.rgba;
+  if (rgbaClose(bg, cs.errorContainer.rgba)) return cs.onErrorContainer.rgba;
+  if (rgbaClose(bg, cs.inverseSurface.rgba)) return cs.inverseOnSurface.rgba;
+  // Relative luminance contrast fallback
+  const lum = 0.2126 * bg[0] + 0.7152 * bg[1] + 0.0722 * bg[2];
+  return lum < 0.34 ? [0.97, 0.98, 0.97, 1] : cs.onSurface.rgba;
 }
 
 // -------------------------------------------------------------------------

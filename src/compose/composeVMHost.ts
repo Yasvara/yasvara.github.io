@@ -35,6 +35,13 @@ export interface CachedHitEntry {
   readonly hDp: number;
   readonly action: () => void;
   readonly onDrag?: (clientX: number) => void;
+  readonly onPressChange?: (pressed: boolean) => void;
+}
+
+export interface FocusedTextInputState {
+  readonly id: string;
+  value: string;
+  onValueChange: (next: string) => void;
 }
 
 export interface AppRuntimeMemory {
@@ -46,6 +53,8 @@ export interface AppRuntimeMemory {
   timeSec: number;
   stateEpoch: number;
   frameCache?: unknown;
+  focusedInput?: FocusedTextInputState;
+  lastRouteKey?: string;
 }
 
 export interface ComposeLayoutHost {
@@ -65,9 +74,14 @@ export interface ComposeVMHost extends ComposeLayoutHost {
   readonly onNavigateActivity?: (className: string) => void;
   readonly containerStack: VNode[];
   readonly contentColorStack: RGBA[];
+  readonly currentSourceFile?: string;
+  activeRouteKey?: string;
   stepBudget: number;
 
   nextSlotKey(tag: string): string;
+  pushSlotFrame(label: string): void;
+  popSlotFrame(): void;
+  noteFiniteAnimReadInComposition(): void;
   currentParent(): VNode;
   emitNode(node: VNode): void;
   execStmts(stmts: readonly KStmt[], scope: Scope): unknown;

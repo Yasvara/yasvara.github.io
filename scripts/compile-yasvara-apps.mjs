@@ -84,6 +84,7 @@ async function listFilesRecursive(dir, predicate, out = []) {
 function unescapeAndroidXml(s) {
   return s
     .replace(/<\/?xliff:g\b[^>]*>/g, '')
+    .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
     .replace(/\\'/g, "'")
     .replace(/\\"/g, '"')
     .replace(/\\n/g, ' ')

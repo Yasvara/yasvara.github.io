@@ -52,6 +52,9 @@ export const DRAW_SCOPE_METHODS = new Set([
   'clipRect',
   'clipPath',
   'withTransform',
+  'onDrawBehind',
+  'onDrawWithContent',
+  'drawContent',
 ]);
 
 export function traceManualPath(ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D, cmds: readonly PathCmd[]): void {
@@ -170,6 +173,16 @@ export function invokeDrawScopeMethod(
   const oy = pr.data.oy as number;
   const w = pr.data.w as number;
   const h = pr.data.h as number;
+
+  // CacheDrawScope callbacks (`onDrawBehind`, `onDrawWithContent`, `drawContent`)
+  if (method === 'onDrawBehind' || method === 'onDrawWithContent') {
+    const fn = lambda ?? (isTagged(named.block ?? pos[0], 'closure') ? ((named.block ?? pos[0]) as KClosureVal) : undefined);
+    if (fn) vm.invokeClosure(fn, [], pr);
+    return null;
+  }
+  if (method === 'drawContent') {
+    return null;
+  }
 
   // Transform & clipping scoped blocks (`rotate`, `translate`, `scale`, `inset`, `clipRect`, `clipPath`, `withTransform`)
   if (method === 'rotate') {

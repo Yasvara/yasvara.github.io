@@ -7,16 +7,19 @@ import type { RGBA } from '../engine/m3Color';
 import { clamp } from '../engine/spring';
 import type { ComposeVMHost } from './composeVMHost';
 import {
+  boolVal,
   colorVal,
   isTagged,
   mergeModifier,
   numVal,
   promotePaddingToMargin,
+  Scope,
   type KAlignmentVal,
   type KBorderStrokeVal,
   type KBrushVal,
   type KClosureVal,
   type KModifierVal,
+  type KNativeFn,
   type KPaddingVal,
   type KProxyVal,
   type KShapeVal,
@@ -38,13 +41,19 @@ export function applyModifierMethod(
     case 'fillMaxSize':
       return { ...mod, fillMaxWidth: true, fillMaxHeight: true };
     case 'width': {
+      const arg = pos[0];
+      if (typeof arg !== 'number' && !isTagged(arg, 'dp')) return mod;
       const base = promotePaddingToMargin(mod);
-      return { ...base, widthDp: numVal(pos[0]) };
+      return { ...base, widthDp: numVal(arg) };
     }
     case 'height': {
+      const arg = pos[0];
+      if (typeof arg !== 'number' && !isTagged(arg, 'dp')) return mod;
       const base = promotePaddingToMargin(mod);
-      return { ...base, heightDp: numVal(pos[0]) };
+      return { ...base, heightDp: numVal(arg) };
     }
+    case 'verticalScroll':
+      return { ...mod, verticalScroll: true };
     case 'heightIn':
       return { ...mod, minHeightDp: numVal(named.min ?? pos[0]) };
     case 'widthIn':
@@ -121,35 +130,18 @@ export function applyModifierMethod(
       return { ...base, borderWidth: bw, borderColor: bc, borderShape: bs };
     }
     case 'drawBehind':
-    case 'drawWithContent': {
+    case 'drawWithContent':
+    case 'drawWithCache': {
       const base = promotePaddingToMargin(mod);
-      const fn = (isTagged(named.onDraw, 'closure') ? (named.onDraw as KClosureVal) : lambda) ?? base.drawBehind;
+      const argFn = named.onDraw ?? named.onBuildDrawCache;
+      const fn = (isTagged(argFn, 'closure') ? (argFn as KClosureVal) : lambda) ?? base.drawBehind;
       return { ...base, drawBehind: fn };
     }
     case 'graphicsLayer': {
       if (lambda) {
-        const gl: KProxyVal = {
-          __k: 'proxy',
-          kind: 'GraphicsLayerScope',
-          data: { alpha: 1, scaleX: 1, scaleY: 1, translationX: 0, translationY: 0, rotationZ: 0 },
-        };
-        try {
-          vm.invokeClosure(lambda, [], gl);
-        } catch {
-          // ignore partial graphicsLayer errors
-        }
-        const a = clamp(numVal(gl.data.alpha, 1), 0, 1);
-        const sx = numVal(gl.data.scaleX, 1);
-        const sy = numVal(gl.data.scaleY, 1);
-        const tx = numVal(gl.data.translationX, 0);
-        const ty = numVal(gl.data.translationY, 0);
         return {
           ...mod,
-          alpha: mod.alpha * a,
-          scaleX: mod.scaleX * sx,
-          scaleY: mod.scaleY * sy,
-          offsetX: mod.offsetX + tx,
-          offsetY: mod.offsetY + ty,
+          graphicsLayerLambdas: [...(mod.graphicsLayerLambdas ?? []), lambda],
         };
       }
       return mod;
@@ -159,15 +151,66 @@ export function applyModifierMethod(
       return { ...mod, align: al };
     }
     case 'offset': {
+      if (lambda) {
+        return { ...mod, offsetLambda: lambda };
+      }
       const ox = numVal(named.x ?? pos[0], 0);
       const oy = numVal(named.y ?? pos[1], 0);
       return { ...mod, offsetX: mod.offsetX + ox, offsetY: mod.offsetY + oy };
     }
     case 'alpha':
       return { ...mod, alpha: mod.alpha * clamp(numVal(pos[0], 1), 0, 1) };
-    case 'clickable': {
+    case 'clickable':
+    case 'combinedClickable':
+    case 'selectable': {
       const onClick = (isTagged(named.onClick, 'closure') ? (named.onClick as KClosureVal) : lambda) ?? mod.onClick;
-      return { ...mod, onClick };
+      const interactionSource = isTagged(named.interactionSource, 'proxy')
+        ? (named.interactionSource as KProxyVal)
+        : mod.interactionSource;
+      return { ...mod, onClick, interactionSource };
+    }
+    case 'toggleable': {
+      const curVal = boolVal(named.value ?? pos[0]);
+      const cb = isTagged(named.onValueChange, 'closure') ? (named.onValueChange as KClosureVal) : lambda;
+      const interactionSource = isTagged(named.interactionSource, 'proxy')
+        ? (named.interactionSource as KProxyVal)
+        : mod.interactionSource;
+      if (cb) {
+        const toggleClosure: KClosureVal = {
+          __k: 'closure',
+          params: [],
+          body: [{ k: 'expr', expr: { k: 'call', callee: { k: 'ident', name: '__toggle_cb__' }, args: [{ value: { k: 'lit', v: !curVal } }] } }],
+          env: (() => {
+            const s = new Scope(cb.env);
+            s.define('__toggle_cb__', cb);
+            return s;
+          })(),
+        };
+        return { ...mod, onClick: toggleClosure, interactionSource };
+      }
+      return { ...mod, interactionSource };
+    }
+    case 'semantics': {
+      if (lambda && !mod.onClick) {
+        let capturedClick: KClosureVal | undefined;
+        const semScope = new Scope(lambda.env);
+        semScope.define('onClick', {
+          __k: 'nativeFn',
+          name: 'onClick',
+          fn: (_p, n, l) => {
+            const act = l ?? (isTagged(n.action, 'closure') ? (n.action as KClosureVal) : undefined);
+            if (act) capturedClick = act;
+            return null;
+          },
+        } satisfies KNativeFn);
+        try {
+          vm.execStmts(lambda.body, semScope);
+        } catch {
+          // ignore partial semantics evaluation
+        }
+        if (capturedClick) return { ...mod, onClick: capturedClick };
+      }
+      return mod;
     }
     case 'then':
       return isTagged(pos[0], 'modifier') ? mergeModifier(mod, pos[0] as KModifierVal) : mod;

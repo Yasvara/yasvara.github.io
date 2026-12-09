@@ -512,6 +512,11 @@ export class KotlinWasmRuntime {
     return this.animMem[idx * WASM_ANIM_STRIDE_FLOATS];
   }
 
+  public getExistingAnimValue(key: string): number {
+    const idx = this.slotKeyToIdx.get(key);
+    return idx === undefined ? 0 : this.animMem[idx * WASM_ANIM_STRIDE_FLOATS];
+  }
+
   public stepAnimations(dtSec: number): number {
     const count = Math.min(this.nextSlotIdx, WASM_ANIM_MAX_SLOTS);
     if (count === 0) return 0;

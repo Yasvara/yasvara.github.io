@@ -45,6 +45,7 @@ import {
 } from './composeDrawScope';
 import { applyModifierMethod as applyModifierMethodImpl } from './composeModifiers';
 import { invokeMethod as invokeMethodImpl } from './kotlinMethodDispatch';
+import { resolveMapMember } from './kotlinCollections';
 import {
   AsyncNetworkPendingSignal,
   getOrFetchUniversalHttp,
@@ -60,10 +61,16 @@ import type {
 } from './composeVMHost';
 import {
   boolVal,
+  colorVal,
   emptyModifier,
+  extractPrefDefault,
+  extractPrefKey,
   isTagged,
+  kMapGet,
+  kMapSet,
   makeNode,
   numVal,
+  promotePaddingToMargin,
   ReturnSignal,
   Scope,
   strVal,
@@ -74,6 +81,7 @@ import {
   type KClosureVal,
   type KColorVal,
   type KEnumVal,
+  type KMapVal,
   type KModifierVal,
   type KNativeFn,
   type KObjVal,
@@ -109,14 +117,78 @@ interface CachedComposeFrame {
   readonly activeScreenId: string;
   readonly vm: UniversalComposeVM;
   readonly maxScrollY: number;
+  readonly readFiniteAnimInComposition: boolean;
+  readonly hadActiveFiniteAnimInComp: boolean;
   lastScrollY: number;
   hits: CachedHitEntry[];
 }
 
 const appMemories = new Map<string, AppRuntimeMemory>();
+const appSettingsStores = new Map<string, Map<string, unknown>>();
 const appWasmCache = new Map<string, { fingerprint: string; runtime: KotlinWasmRuntime }>();
+let storagePersistListener: ((appId: string, entries: Record<string, unknown>) => void) | null = null;
 let lastRenderedSurfaceKey = '';
 let lastRenderedCtx: unknown = null;
+
+const PREFS_STORAGE_PREFIX = 'yasvara_vm_prefs_v1:';
+
+export function setComposeVMStorageListener(
+  fn: ((appId: string, entries: Record<string, unknown>) => void) | null,
+): void {
+  storagePersistListener = fn;
+}
+
+export function hydrateComposeVMStorage(allApps: Record<string, Record<string, unknown>>): void {
+  for (const [appId, entries] of Object.entries(allApps)) {
+    const store = getAppSettingsStore(appId);
+    for (const [k, v] of Object.entries(entries)) {
+      store.set(k, v);
+    }
+  }
+}
+
+function getAppSettingsStore(appId: string): Map<string, unknown> {
+  let store = appSettingsStores.get(appId);
+  if (!store) {
+    store = new Map();
+    if (typeof globalThis.localStorage !== 'undefined') {
+      try {
+        const raw = globalThis.localStorage.getItem(`${PREFS_STORAGE_PREFIX}${appId}`);
+        if (raw) {
+          const parsed = JSON.parse(raw) as Record<string, unknown>;
+          if (parsed && typeof parsed === 'object') {
+            for (const [k, v] of Object.entries(parsed)) {
+              store.set(k, v);
+            }
+          }
+        }
+      } catch {
+        // Ignore storage read errors in restricted sandboxes
+      }
+    }
+    appSettingsStores.set(appId, store);
+  }
+  return store;
+}
+
+function persistAppSettingsStore(appId: string, store: Map<string, unknown>): void {
+  const plain: Record<string, unknown> = {};
+  for (const [k, v] of store.entries()) {
+    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' || v === null) {
+      plain[k] = v;
+    } else if (Array.isArray(v)) {
+      plain[k] = v.filter((x) => typeof x === 'string' || typeof x === 'number' || typeof x === 'boolean');
+    }
+  }
+  if (typeof globalThis.localStorage !== 'undefined') {
+    try {
+      globalThis.localStorage.setItem(`${PREFS_STORAGE_PREFIX}${appId}`, JSON.stringify(plain));
+    } catch {
+      // Ignore quota / sandbox errors
+    }
+  }
+  storagePersistListener?.(appId, plain);
+}
 
 export function getAppWasmRuntime(appIR: UniversalComposeAppIR): KotlinWasmRuntime {
   const fp = `${appIR.appId}@${appIR.commit}:${appIR.totalAstNodes}:${Object.keys(appIR.functions).length}`;
@@ -130,11 +202,12 @@ export function getAppWasmRuntime(appIR: UniversalComposeAppIR): KotlinWasmRunti
 function getAppMemory(memoryKey: string): AppRuntimeMemory {
   let m = appMemories.get(memoryKey);
   if (!m) {
+    const appId = memoryKey.split(':')[0] || memoryKey;
     m = {
       slots: new Map(),
       effectsRan: new Set(),
       effectKeys: new Map(),
-      settings: new Map(),
+      settings: getAppSettingsStore(appId),
       hostInstances: new Map(),
       timeSec: 0,
       stateEpoch: 1,
@@ -149,8 +222,10 @@ export function resetComposeVMMemory(appId?: string): void {
   lastRenderedCtx = null;
   if (!appId) {
     appMemories.clear();
+    appSettingsStores.clear();
     return;
   }
+  appSettingsStores.delete(appId);
   for (const k of Array.from(appMemories.keys())) {
     if (k.startsWith(`${appId}:`)) appMemories.delete(k);
   }
@@ -170,16 +245,30 @@ export class UniversalComposeVM implements ComposeVMHost {
   public readonly onNavigateActivity?: (className: string) => void;
 
   private readonly enumCache = new Map<string, Record<string, KEnumVal>>();
+  private readonly dynamicEnumRegistry = new Map<string, Map<string, KEnumVal>>();
   private readonly propCache = new Map<string, unknown>();
   public readonly executedComposables: string[] = [];
 
   public containerStack: VNode[] = [];
   public contentColorStack: RGBA[] = [];
+  private readonly sourceFileStack: string[] = [];
+  public get currentSourceFile(): string | undefined {
+    return this.sourceFileStack[this.sourceFileStack.length - 1];
+  }
   private slotPath: string[] = [];
   private slotCounterStack: number[] = [0];
   private callDepth = 0;
   public stepBudget = 36000;
   private hitCounter = 0;
+  private inDrawPhase = false;
+  public readFiniteAnimInComposition = false;
+  public activeRouteKey?: string;
+
+  public noteFiniteAnimReadInComposition(): void {
+    if (!this.inDrawPhase) {
+      this.readFiniteAnimInComposition = true;
+    }
+  }
 
   public readonly colorScheme: Record<string, KColorVal>;
   private readonly typography: Record<string, KTextStyleVal>;
@@ -214,6 +303,9 @@ export class UniversalComposeVM implements ComposeVMHost {
 
   public markStateMutated(): void {
     this.mem.stateEpoch++;
+    if (this.mem.settings.size > 0) {
+      persistAppSettingsStore(this.ir.appId, this.mem.settings);
+    }
   }
 
   public nextSlotKey(tag: string): string {
@@ -221,12 +313,13 @@ export class UniversalComposeVM implements ComposeVMHost {
     return `${this.slotPath.join('/')}/${tag}#${idx}`;
   }
 
-  private pushSlotFrame(label: string): void {
-    this.slotPath.push(label);
+  public pushSlotFrame(label: string): void {
+    const callIdx = this.slotCounterStack[this.slotCounterStack.length - 1]++;
+    this.slotPath.push(`${label}@${callIdx}`);
     this.slotCounterStack.push(0);
   }
 
-  private popSlotFrame(): void {
+  public popSlotFrame(): void {
     this.slotPath.pop();
     this.slotCounterStack.pop();
   }
@@ -291,10 +384,14 @@ export class UniversalComposeVM implements ComposeVMHost {
     return { root, rootComposable: screen.rootComposable, activeScreenId: screen.id };
   }
 
+  private cachedGlobalScope?: Scope;
+
   private createGlobalScope(): Scope {
+    if (this.cachedGlobalScope) return this.cachedGlobalScope;
     const s = new Scope(null);
     s.define('Modifier', emptyModifier());
     s.define('Unit', null);
+    this.cachedGlobalScope = s;
     return s;
   }
 
@@ -355,24 +452,62 @@ export class UniversalComposeVM implements ComposeVMHost {
     return map;
   }
 
-  private evalObjectProp(objName: string, propName: string, scope: Scope): { found: boolean; value: unknown } {
+  private evalObjectProp(objName: string, propName: string, _scope: Scope): { found: boolean; value: unknown } {
     const def = this.ir.objects[objName];
     if (!def) return { found: false, value: undefined };
     const prop = def.props[propName];
     if (!prop) return { found: false, value: undefined };
 
+    const objReceiver: KProxyVal = { __k: 'proxy', kind: 'ObjectClass', data: { name: objName } };
+    const objScope = new Scope(this.createGlobalScope(), objReceiver);
     if (prop.getter) {
-      const val = this.execFunBody(prop.getter, new Scope(scope));
+      const val = this.execFunBody(prop.getter, objScope);
       return { found: true, value: val };
     }
     if (prop.init) {
       const cacheKey = `${objName}.${propName}`;
       if (this.propCache.has(cacheKey)) return { found: true, value: this.propCache.get(cacheKey) };
-      const val = this.evalExpr(prop.init, scope);
+      const val = this.evalExpr(prop.init, objScope);
       this.propCache.set(cacheKey, val);
       return { found: true, value: val };
     }
     return { found: true, value: null };
+  }
+
+  private isIntExpr(expr: KExpr, evaluatedVal: unknown, scope: Scope): boolean {
+    if (typeof evaluatedVal !== 'number' || !Number.isInteger(evaluatedVal)) return false;
+    switch (expr.k) {
+      case 'lit':
+        return typeof expr.v === 'number' && !expr.float;
+      case 'ident':
+        return scope.isIntVar(expr.name);
+      case 'index':
+        return true;
+      case 'member':
+        return (
+          expr.prop === 'size' ||
+          expr.prop === 'length' ||
+          expr.prop === 'ordinal' ||
+          expr.prop === 'lastIndex' ||
+          expr.prop === 'toInt' ||
+          expr.prop === 'toLong'
+        );
+      case 'call':
+        return (
+          expr.callee.k === 'member' &&
+          (expr.callee.prop === 'toInt' || expr.callee.prop === 'toLong' || expr.callee.prop === 'roundToInt')
+        );
+      case 'unary':
+        return this.isIntExpr(expr.arg, evaluatedVal, scope);
+      case 'bin':
+        return (
+          (expr.op === '+' || expr.op === '-' || expr.op === '*' || expr.op === '/' || expr.op === '%') &&
+          this.isIntExpr(expr.l, 0, scope) &&
+          this.isIntExpr(expr.r, 0, scope)
+        );
+      default:
+        return false;
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -410,7 +545,7 @@ export class UniversalComposeVM implements ComposeVMHost {
               : { __k: 'state', key: this.nextSlotKey(`del:${name}`), value: val };
             scope.define(name, stateSlot, true);
           } else {
-            scope.define(name, val, false);
+            scope.define(name, val, false, this.isIntExpr(stmt.init, val, scope));
           }
         } else if (stmt.names.length > 1) {
           if (isTagged(val, 'pair')) {
@@ -443,7 +578,14 @@ export class UniversalComposeVM implements ComposeVMHost {
               : stmt.op === '-='
                 ? numVal(cur) - numVal(rhs)
                 : rhs;
-          scope.set(stmt.target.name, next);
+          if (!scope.set(stmt.target.name, next)) {
+            const thisVal = scope.getThis();
+            if (isTagged(thisVal, 'proxy')) {
+              (thisVal as KProxyVal).data[stmt.target.name] = next;
+            } else if (isTagged(thisVal, 'obj')) {
+              (thisVal as KObjVal).fields[stmt.target.name] = next;
+            }
+          }
           return next;
         }
         if (stmt.target.k === 'member') {
@@ -454,6 +596,21 @@ export class UniversalComposeVM implements ComposeVMHost {
             (obj as KObjVal).fields[stmt.target.prop] = rhs;
           } else if (isTagged(obj, 'proxy')) {
             (obj as KProxyVal).data[stmt.target.prop] = rhs;
+          }
+        }
+        if (stmt.target.k === 'index') {
+          const obj = this.evalExpr(stmt.target.obj, scope);
+          const idx = this.evalExpr(stmt.target.idx, scope);
+          if (Array.isArray(obj)) {
+            obj[Math.trunc(numVal(idx))] = rhs;
+          } else if (isTagged(obj, 'map')) {
+            kMapSet(obj as KMapVal, idx, rhs);
+          } else if (isTagged(obj, 'proxy')) {
+            const k = extractPrefKey(idx);
+            this.mem.settings.set(k, rhs);
+            this.markStateMutated();
+          } else if (obj && typeof obj === 'object') {
+            (obj as Record<string, unknown>)[strVal(idx)] = rhs;
           }
         }
         return rhs;
@@ -476,6 +633,10 @@ export class UniversalComposeVM implements ComposeVMHost {
         const iter = this.evalExpr(stmt.iter, scope);
         const list = Array.isArray(iter) ? iter : [];
         const vars = stmt.itemVar.split(',').map((s) => s.trim());
+        const isIntIter =
+          (stmt.iter.k === 'bin' &&
+            (stmt.iter.op === '..' || stmt.iter.op === 'until' || stmt.iter.op === '..<')) ||
+          (stmt.iter.k === 'member' && stmt.iter.prop === 'indices');
         for (let i = 0; i < list.length; i++) {
           if (--this.stepBudget <= 0) break;
           const loopScope = new Scope(scope);
@@ -485,10 +646,15 @@ export class UniversalComposeVM implements ComposeVMHost {
             loopScope.define(vars[1], (item as KPairVal).second);
           } else if (vars.length === 2 && isTagged(item, 'obj')) {
             const f = (item as KObjVal).fields;
-            loopScope.define(vars[0], f.index ?? i);
+            loopScope.define(vars[0], f.index ?? i, false, true);
             loopScope.define(vars[1], f.value ?? item);
           } else {
-            loopScope.define(vars[0], item);
+            loopScope.define(
+              vars[0],
+              item,
+              false,
+              isIntIter && typeof item === 'number' && Number.isInteger(item),
+            );
           }
           this.execStmts(stmt.body, loopScope);
         }
@@ -611,16 +777,40 @@ export class UniversalComposeVM implements ComposeVMHost {
           case '+':
             if (typeof lv === 'string' || typeof rv === 'string') return strVal(lv) + strVal(rv);
             if (Array.isArray(lv) && Array.isArray(rv)) return [...lv, ...rv];
+            if (isTagged(lv, 'offset') && isTagged(rv, 'offset')) {
+              return { __k: 'offset', x: (lv as KOffsetVal).x + (rv as KOffsetVal).x, y: (lv as KOffsetVal).y + (rv as KOffsetVal).y } satisfies KOffsetVal;
+            }
             if (isTagged(lv, 'dp') || isTagged(rv, 'dp')) return { __k: 'dp', v: numVal(lv) + numVal(rv) };
             return numVal(lv) + numVal(rv);
           case '-':
+            if (isTagged(lv, 'offset') && isTagged(rv, 'offset')) {
+              return { __k: 'offset', x: (lv as KOffsetVal).x - (rv as KOffsetVal).x, y: (lv as KOffsetVal).y - (rv as KOffsetVal).y } satisfies KOffsetVal;
+            }
             if (isTagged(lv, 'dp') || isTagged(rv, 'dp')) return { __k: 'dp', v: numVal(lv) - numVal(rv) };
             return numVal(lv) - numVal(rv);
           case '*':
+            if (isTagged(lv, 'offset')) {
+              const f = numVal(rv, 1);
+              return { __k: 'offset', x: (lv as KOffsetVal).x * f, y: (lv as KOffsetVal).y * f } satisfies KOffsetVal;
+            }
             if (isTagged(lv, 'dp')) return { __k: 'dp', v: numVal(lv) * numVal(rv) };
             return numVal(lv) * numVal(rv);
           case '/': {
             const d = numVal(rv, 1);
+            if (isTagged(lv, 'offset')) {
+              return d === 0
+                ? { __k: 'offset', x: 0, y: 0 }
+                : { __k: 'offset', x: (lv as KOffsetVal).x / d, y: (lv as KOffsetVal).y / d };
+            }
+            if (
+              d !== 0 &&
+              !isTagged(lv, 'dp') &&
+              !isTagged(rv, 'dp') &&
+              this.isIntExpr(expr.l, lv, scope) &&
+              this.isIntExpr(expr.r, rv, scope)
+            ) {
+              return Math.trunc(numVal(lv) / d);
+            }
             const res = d === 0 ? 0 : numVal(lv) / d;
             return isTagged(lv, 'dp') ? { __k: 'dp', v: res } : res;
           }
@@ -690,9 +880,12 @@ export class UniversalComposeVM implements ComposeVMHost {
         const idx = this.evalExpr(expr.idx, scope);
         if (Array.isArray(obj)) return obj[Math.trunc(numVal(idx))];
         if (typeof obj === 'string') return obj[Math.trunc(numVal(idx))] ?? '';
+        if (isTagged(obj, 'map')) return kMapGet(obj as KMapVal, idx);
         if (isTagged(obj, 'proxy')) {
-          const k = strVal(idx);
-          return this.mem.settings.get(k) ?? (obj as KProxyVal).data[k] ?? false;
+          const k = extractPrefKey(idx);
+          if (this.mem.settings.has(k)) return this.mem.settings.get(k);
+          if (k in (obj as KProxyVal).data) return (obj as KProxyVal).data[k];
+          return extractPrefDefault(idx);
         }
         if (obj && typeof obj === 'object') return (obj as Record<string, unknown>)[strVal(idx)];
         return null;
@@ -739,18 +932,25 @@ export class UniversalComposeVM implements ComposeVMHost {
         if (name in o.fields) return o.fields[name];
       } else if (isTagged(thisVal, 'proxy')) {
         const pr = thisVal as KProxyVal;
+        if (pr.kind === 'ObjectClass') {
+          const ev = this.evalObjectProp(strVal(pr.data.name), name, scope);
+          if (ev.found) return ev.value;
+        }
         if (name in pr.data) return pr.data[name];
       }
     }
 
-    // 3. Compiled top-level property
-    const topProp = this.ir.properties[name];
+    // 3. Compiled top-level property (file-scoped first to prevent cross-file private collisions!)
+    const curFile = this.currentSourceFile;
+    const scopedProp = curFile ? this.ir.scopedProperties?.[curFile]?.[name] : undefined;
+    const topProp = scopedProp ?? this.ir.properties[name];
     if (topProp) {
+      const cacheKey = scopedProp && curFile ? `${curFile}::${name}` : name;
       if (topProp.getter) return this.execFunBody(topProp.getter, new Scope(this.createGlobalScope()));
       if (topProp.init) {
-        if (this.propCache.has(name)) return this.propCache.get(name);
+        if (this.propCache.has(cacheKey)) return this.propCache.get(cacheKey);
         const v = this.evalExpr(topProp.init, this.createGlobalScope());
-        this.propCache.set(name, v);
+        this.propCache.set(cacheKey, v);
         return v;
       }
     }
@@ -875,8 +1075,16 @@ export class UniversalComposeVM implements ComposeVMHost {
     }
 
     if (isTagged(obj, 'animatable')) {
-      if (prop === 'value' || prop === 'targetValue') return (obj as KAnimatableVal).value;
-      return this.resolveMember((obj as KAnimatableVal).value, prop, scope);
+      const anim = obj as KAnimatableVal;
+      if (anim.wasmSlot !== undefined) {
+        anim.value = this.wasm.getAnimValue(anim.wasmSlot);
+      }
+      if (prop === 'value') {
+        this.noteFiniteAnimReadInComposition();
+        return anim.value;
+      }
+      if (prop === 'targetValue') return anim.targetValue ?? anim.value;
+      return this.resolveMember(anim.value, prop, scope);
     }
     if (isTagged(obj, 'pathMeasure')) {
       if (prop === 'length') return (obj as KPathMeasureVal).length;
@@ -926,6 +1134,11 @@ export class UniversalComposeVM implements ComposeVMHost {
       if (prop === 'indices') return Array.from({ length: obj.length }, (_, i) => i);
       if (prop === 'lastIndex') return obj.length - 1;
       return null;
+    }
+
+    // Kotlin Map (`KMapVal`) members
+    if (isTagged(obj, 'map')) {
+      return resolveMapMember(obj as KMapVal, prop);
     }
 
     // Pair
@@ -1005,6 +1218,7 @@ export class UniversalComposeVM implements ComposeVMHost {
           if (prop === 'colorScheme') return { __k: 'proxy', kind: 'ColorScheme', data: this.colorScheme };
           if (prop === 'typography') return { __k: 'proxy', kind: 'Typography', data: this.typography };
           if (prop === 'shapes') return { __k: 'proxy', kind: 'Shapes', data: this.m3Shapes };
+          if (prop === 'motionScheme') return { __k: 'proxy', kind: 'MotionScheme', data: {} };
           return null;
         case 'ColorScheme':
           return pr.data[prop] ?? this.colorScheme.primary;
@@ -1156,6 +1370,13 @@ export class UniversalComposeVM implements ComposeVMHost {
         }
         case 'Namespace': {
           const nsName = strVal(pr.data.name);
+          if (nsName === 'Offset') {
+            if (prop === 'Zero' || prop === 'Unspecified') return { __k: 'offset', x: 0, y: 0 } satisfies KOffsetVal;
+            if (prop === 'Infinite') return { __k: 'offset', x: 1e6, y: 1e6 } satisfies KOffsetVal;
+          }
+          if (nsName === 'Size') {
+            if (prop === 'Zero' || prop === 'Unspecified') return { __k: 'size', width: 0, height: 0 } satisfies KSizeVal;
+          }
           if (
             prop === 'Build' ||
             prop === 'Settings' ||
@@ -1165,6 +1386,20 @@ export class UniversalComposeVM implements ComposeVMHost {
             prop === 'System'
           ) {
             return this.resolveIdentifier(prop, scope);
+          }
+          // Cross-module Kotlin enum constants (ALL_CAPS on a top-level type name, e.g. `Tier.BASIC`)
+          if (/^[A-Z][A-Z0-9_]*$/.test(prop) && /^[A-Z]/.test(nsName) && !nsName.includes('.')) {
+            let reg = this.dynamicEnumRegistry.get(nsName);
+            if (!reg) {
+              reg = new Map();
+              this.dynamicEnumRegistry.set(nsName, reg);
+            }
+            let ev = reg.get(prop);
+            if (!ev) {
+              ev = { __k: 'enum', enumName: nsName, name: prop, ordinal: reg.size, fields: {} };
+              reg.set(prop, ev);
+            }
+            return ev;
           }
           return { __k: 'proxy', kind: 'Namespace', data: { name: `${nsName}.${prop}` } };
         }
@@ -1233,7 +1468,19 @@ export class UniversalComposeVM implements ComposeVMHost {
         const slotKey = this.nextSlotKey(`${name}(${keySig})`);
         const existing = this.mem.slots.get(slotKey);
         if (existing) return existing.value;
-        const val = lambda ? this.invokeClosure(lambda, []) : pos[0] ?? null;
+        let val: unknown;
+        if (lambda) {
+          this.slotPath.push(slotKey);
+          this.slotCounterStack.push(0);
+          try {
+            val = this.invokeClosure(lambda, []);
+          } finally {
+            this.slotPath.pop();
+            this.slotCounterStack.pop();
+          }
+        } else {
+          val = pos[0] ?? null;
+        }
         this.mem.slots.set(slotKey, { __k: 'state', key: slotKey, value: val });
         return val;
       }
@@ -1260,13 +1507,18 @@ export class UniversalComposeVM implements ComposeVMHost {
           slot = { __k: 'state', key: slotKey, value: initial };
           this.mem.slots.set(slotKey, slot);
           if (lambda) {
-            // Execute producer block with `value` bound to the state slot
-            const prodScope = new Scope(lambda.env, slot);
-            prodScope.define('value', slot, true);
+            this.slotPath.push(slotKey);
+            this.slotCounterStack.push(0);
             try {
+              // Execute producer block with `value` bound to the state slot
+              const prodScope = new Scope(lambda.env, slot);
+              prodScope.define('value', slot, true);
               this.execStmts(lambda.body, prodScope);
             } catch {
               // ignore non-critical producer errors
+            } finally {
+              this.slotPath.pop();
+              this.slotCounterStack.pop();
             }
           }
         }
@@ -1274,15 +1526,21 @@ export class UniversalComposeVM implements ComposeVMHost {
       }
       if (name === 'LaunchedEffect') {
         const { pos } = this.evalArgs(rawArgs, scope);
-        const effKey = `${this.slotPath.join('/')}/effect:${pos.map((x) => strVal(x)).join('|')}`;
+        const effSlot = this.nextSlotKey('effect');
+        const effKey = `${effSlot}:${pos.map((x) => strVal(x)).join('|')}`;
         if (!this.mem.effectsRan.has(effKey) && lambda) {
           this.mem.effectsRan.add(effKey);
+          this.slotPath.push(effSlot);
+          this.slotCounterStack.push(0);
           try {
             this.invokeClosure(lambda, []);
           } catch (err) {
             if (err instanceof AsyncNetworkPendingSignal) {
               this.mem.effectsRan.delete(effKey);
             }
+          } finally {
+            this.slotPath.pop();
+            this.slotCounterStack.pop();
           }
         }
         return null;
@@ -1386,12 +1644,13 @@ export class UniversalComposeVM implements ComposeVMHost {
       const std = this.tryInvokeComposeStdlib(name, pos, named, lambda, scope);
       if (std.handled) return std.value;
 
-      // 5. Compiled User `@Composable` function
-      const comp = this.ir.composables[name];
+      // 5. Compiled User `@Composable` function (file-scoped first to prevent cross-file private collisions!)
+      const srcFile = this.currentSourceFile;
+      const comp = (srcFile ? this.ir.scopedComposables?.[srcFile]?.[name] : undefined) ?? this.ir.composables[name];
       if (comp) return this.invokeUserFun(comp, pos, named, lambda, scope);
 
-      // 6. Compiled User helper `fun`
-      const userFn = this.ir.functions[name];
+      // 6. Compiled User helper `fun` (file-scoped first)
+      const userFn = (srcFile ? this.ir.scopedFunctions?.[srcFile]?.[name] : undefined) ?? this.ir.functions[name];
       if (userFn) return this.invokeUserFun(userFn, pos, named, lambda, scope);
 
       // 7. Compiled `data class` or standard `class` constructor
@@ -1410,10 +1669,55 @@ export class UniversalComposeVM implements ComposeVMHost {
         return inst;
       }
 
-      // 8. Generic Android / Compose wrappers (e.g. unknown Theme composable wrapping content!)
-      if (lambda && /^[A-Z]/.test(name)) {
-        this.invokeClosure(lambda, []);
-        return null;
+      // 8. Universal Dynamic Compose Component Reflector:
+      //    Automatically renders & animates ANY future Material You / AndroidX / 3rd-party
+      //    `@Composable` by reflecting standard Compose parameter contracts (`modifier`, `shape`,
+      //    `containerColor`/`color`, `contentColor`, `onClick`, `interactionSource`, slot lambdas)
+      //    with ZERO hardcoded component lists!
+      if (/^[A-Z]/.test(name)) {
+        const slotLambdas: KClosureVal[] = [];
+        for (const slotKey of ['leadingIcon', 'icon', 'headlineContent', 'title', 'text', 'label', 'supportingContent', 'subtitle', 'trailingIcon', 'trailingContent', 'content']) {
+          if (isTagged(named[slotKey], 'closure')) slotLambdas.push(named[slotKey] as KClosureVal);
+        }
+        if (lambda) slotLambdas.push(lambda);
+        const modArg = isTagged(named.modifier, 'modifier')
+          ? (named.modifier as KModifierVal)
+          : pos.find((a) => isTagged(a, 'modifier')) as KModifierVal | undefined;
+        const onClickArg = isTagged(named.onClick, 'closure') ? (named.onClick as KClosureVal) : undefined;
+        const interactionArg = isTagged(named.interactionSource, 'proxy') ? (named.interactionSource as KProxyVal) : undefined;
+        const shapeArg = isTagged(named.shape, 'shape') ? (named.shape as KShapeVal) : undefined;
+        const colorsObj = isTagged(named.colors, 'obj') ? (named.colors as KObjVal).fields : undefined;
+        const bgArg = named.containerColor ?? named.color ?? colorsObj?.containerColor;
+        const ccArg = named.contentColor ?? colorsObj?.contentColor;
+
+        if (modArg || onClickArg || interactionArg || shapeArg || bgArg !== undefined) {
+          const base = promotePaddingToMargin(modArg ?? emptyModifier());
+          const bg = bgArg !== undefined ? colorVal(bgArg, this.colorScheme.surfaceContainer.rgba) : base.background;
+          const node = makeNode(slotLambdas.length > 1 ? 'row' : 'box', {
+            ...base,
+            background: bg,
+            bgShape: shapeArg ?? base.bgShape,
+            clipShape: shapeArg ?? base.clipShape,
+            onClick: onClickArg ?? base.onClick,
+            interactionSource: interactionArg ?? base.interactionSource,
+          });
+          if (slotLambdas.length > 1) {
+            node.arrangement = { __k: 'arrangement', kind: 'spacedBy', spaceDp: 8 };
+            node.vAlign = 'center';
+          }
+          this.emitNode(node);
+          const pushedCC = ccArg !== undefined;
+          if (pushedCC) this.contentColorStack.push(colorVal(ccArg, this.colorScheme.onSurface.rgba));
+          this.containerStack.push(node);
+          for (const sl of slotLambdas) this.invokeClosure(sl, []);
+          this.containerStack.pop();
+          if (pushedCC) this.contentColorStack.pop();
+          return null;
+        }
+        if (slotLambdas.length > 0) {
+          for (const sl of slotLambdas) this.invokeClosure(sl, []);
+          return null;
+        }
       }
 
       return null;
@@ -1502,12 +1806,14 @@ export class UniversalComposeVM implements ComposeVMHost {
       this.executedComposables.push(fn.name);
     }
     this.pushSlotFrame(fn.name);
+    if (fn.sourceFile) this.sourceFileStack.push(fn.sourceFile);
     const fnScope = new Scope(this.createGlobalScope(), receiver);
     this.bindParams(fn.params, pos, named, lambda, callScope, fnScope);
     let res: unknown = undefined;
     try {
       res = this.execFunBody(fn.body, fnScope);
     } finally {
+      if (fn.sourceFile) this.sourceFileStack.pop();
       this.popSlotFrame();
       this.callDepth--;
     }
@@ -1604,7 +1910,13 @@ export class UniversalComposeVM implements ComposeVMHost {
     maxScroll: number,
   ): void {
     this.hitCounter = 0;
-    paintMeasuredTree(this, rc, root, scrollY, maxScroll);
+    this.stepBudget = 36000;
+    this.inDrawPhase = true;
+    try {
+      paintMeasuredTree(this, rc, root, scrollY, maxScroll);
+    } finally {
+      this.inDrawPhase = false;
+    }
   }
 
   public measureAndPaint(
@@ -1670,7 +1982,7 @@ export function executeUniversalComposeApp(
 
   const wrapHitRc = (outHits: CachedHitEntry[]): ComposeRenderContext => ({
     ...rc,
-    registerHit: (id, xDp, yDp, wDp, hDp, action, onDrag) => {
+    registerHit: (id, xDp, yDp, wDp, hDp, action, onDrag, onPressChange) => {
       const wrappedAction = () => {
         mem.stateEpoch++;
         action();
@@ -1681,13 +1993,22 @@ export function executeUniversalComposeApp(
             onDrag(clientX);
           }
         : undefined;
-      outHits.push({ id, xDp, yDp, wDp, hDp, action: wrappedAction, onDrag: wrappedDrag });
-      rc.registerHit(id, xDp, yDp, wDp, hDp, wrappedAction, wrappedDrag);
+      const wrappedPress = onPressChange
+        ? (pressed: boolean) => {
+            mem.stateEpoch++;
+            onPressChange(pressed);
+          }
+        : undefined;
+      outHits.push({ id, xDp, yDp, wDp, hDp, action: wrappedAction, onDrag: wrappedDrag, onPressChange: wrappedPress });
+      rc.registerHit(id, xDp, yDp, wDp, hDp, wrappedAction, wrappedDrag, wrappedPress);
     },
   });
 
   // --- JETPACK COMPOSE SNAPSHOT RECOMPOSITION-SKIP CACHE (120 FPS FAST PATHS) ---
   const cached = mem.frameCache as CachedComposeFrame | undefined;
+  const needsCompForAnims = cached
+    ? cached.hadActiveFiniteAnimInComp || (cached.readFiniteAnimInComposition && finiteAnimCount > 0)
+    : false;
   const treeValid =
     Boolean(cached) &&
     cached!.stateEpoch === mem.stateEpoch &&
@@ -1695,7 +2016,7 @@ export function executeUniversalComposeApp(
     cached!.paletteKey === paletteKey &&
     cached!.widthDp === rc.widthDp &&
     cached!.heightDp === rc.heightDp &&
-    finiteAnimCount === 0;
+    !needsCompForAnims;
 
   if (treeValid && cached) {
     // Fast Path 0: Pixel-identical static frame (0ms AST, 0ms Measure, 0ms Paint, 0 GPU uploads!)
@@ -1707,7 +2028,7 @@ export function executeUniversalComposeApp(
       Math.abs(cached.lastScrollY - scrollY) < 0.01
     ) {
       for (const h of cached.hits) {
-        rc.registerHit(h.id, h.xDp, h.yDp, h.wDp, h.hDp, h.action, h.onDrag);
+        rc.registerHit(h.id, h.xDp, h.yDp, h.wDp, h.hDp, h.action, h.onDrag, h.onPressChange);
       }
       return {
         maxScrollY: cached.maxScrollY,
@@ -1757,11 +2078,24 @@ export function executeUniversalComposeApp(
   });
 
   const { root, rootComposable, activeScreenId } = vm.executeScreen(screenId);
+  const routeChanged =
+    mem.lastRouteKey !== undefined &&
+    vm.activeRouteKey !== undefined &&
+    mem.lastRouteKey !== vm.activeRouteKey;
+  if (vm.activeRouteKey !== undefined) {
+    mem.lastRouteKey = vm.activeRouteKey;
+  }
+  if (routeChanged) {
+    mem.focusedInput = undefined;
+  }
+  const effectiveScrollY = routeChanged ? 0 : scrollY;
+
   const capturedHits: CachedHitEntry[] = [];
   const captureRc = wrapHitRc(capturedHits);
   const maxScrollY = vm.measureTree(captureRc, root);
-  vm.paintCachedTree(captureRc, root, scrollY, maxScrollY);
+  vm.paintCachedTree(captureRc, root, effectiveScrollY, maxScrollY);
 
+  const postCompFiniteAnims = wasm.getFiniteActiveAnimationCount();
   mem.frameCache = {
     stateEpoch: mem.stateEpoch,
     screenId,
@@ -1773,11 +2107,13 @@ export function executeUniversalComposeApp(
     activeScreenId,
     vm,
     maxScrollY,
-    lastScrollY: scrollY,
+    readFiniteAnimInComposition: vm.readFiniteAnimInComposition,
+    hadActiveFiniteAnimInComp: vm.readFiniteAnimInComposition && postCompFiniteAnims > 0,
+    lastScrollY: effectiveScrollY,
     hits: capturedHits,
   } satisfies CachedComposeFrame;
   lastRenderedCtx = rc.ctx;
-  lastRenderedSurfaceKey = surfaceKey;
+  lastRenderedSurfaceKey = `${memoryKey}|${mem.stateEpoch}|${paletteKey}|${rc.widthDp}x${rc.heightDp}|${effectiveScrollY.toFixed(2)}`;
 
   return {
     maxScrollY,
@@ -1789,5 +2125,49 @@ export function executeUniversalComposeApp(
     activeAnimCount: wasm.getActiveAnimationCount(),
     reusedCachedTree: false,
     reusedPixelFrame: false,
+    routeChanged,
   };
+}
+
+/**
+ * Dispatches real keyboard input into the currently focused Compose TextField /
+ * OutlinedTextField / BasicTextField, invoking its compiled Kotlin `onValueChange`
+ * lambda and triggering reactive recomposition.
+ */
+export function dispatchComposeKeyDown(
+  appId: string,
+  screenId: string,
+  key: string,
+  _shiftKey: boolean,
+): boolean {
+  const mem = appMemories.get(`${appId}:${screenId}`);
+  const input = mem?.focusedInput;
+  if (!mem || !input) return false;
+
+  if (key === 'Escape') {
+    mem.focusedInput = undefined;
+    mem.stateEpoch++;
+    return true;
+  }
+  if (key === 'Backspace') {
+    if (input.value.length > 0) {
+      const next = input.value.slice(0, -1);
+      input.value = next;
+      input.onValueChange(next);
+      mem.stateEpoch++;
+    }
+    return true;
+  }
+  if (key === 'Enter') {
+    mem.stateEpoch++;
+    return true;
+  }
+  if (key.length === 1) {
+    const next = input.value + key;
+    input.value = next;
+    input.onValueChange(next);
+    mem.stateEpoch++;
+    return true;
+  }
+  return false;
 }

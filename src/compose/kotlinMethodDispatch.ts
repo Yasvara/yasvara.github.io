@@ -10,17 +10,27 @@ import {
   samplePathCommands,
 } from './composeDrawScope';
 import type { ComposeVMHost } from './composeVMHost';
-import { ANIM_MODE_INFINITE_REVERSE } from './kotlinWasmCompiler';
+import { ANIM_MODE_INFINITE_REVERSE, ANIM_MODE_SPRING, ANIM_MODE_TWEEN } from './kotlinWasmCompiler';
 import {
   AsyncNetworkPendingSignal,
   getOrFetchUniversalHttp,
 } from './kotlinStdlibNetwork';
 import {
+  invokeArrayMethod,
+  invokeMapMethod,
+  invokeStringMethod,
+  type CollectionEvalHost,
+} from './kotlinCollections';
+import {
   boolVal,
   colorVal,
+  extractPrefDefault,
+  extractPrefKey,
   formatKotlinString,
   humanizeKey,
+  isCallable,
   isTagged,
+  kotlinStructuralEquals,
   numVal,
   strVal,
   type KAnimatableVal,
@@ -31,6 +41,7 @@ import {
   type KColorVal,
   type KEnumVal,
   type KIntentVal,
+  type KMapVal,
   type KMatrixVal,
   type KModifierVal,
   type KObjVal,
@@ -80,20 +91,64 @@ export function invokeMethod(
     return boolVal(vm.invokeClosure(lambda, [receiver])) ? receiver : null;
   }
   if (method === 'collectAsState' || method === 'collectAsStateWithLifecycle') {
-    const initial = named.initial ?? pos[0] ?? receiver ?? { __k: 'proxy', kind: 'AppSettingsProxy', data: {} };
+    const unwrapped = isTagged(receiver, 'state') ? (receiver as KStateSlot).value : receiver;
+    const initial = named.initial ?? pos[0] ?? unwrapped ?? { __k: 'proxy', kind: 'AppSettingsProxy', data: {} };
     return { __k: 'state', key: vm.nextSlotKey('flow'), value: initial } satisfies KStateSlot;
   }
   if (method === 'toString') return strVal(receiver);
 
-  // 1b. Compose Animatable (`animateTo`, `snapTo`, `stop`)
+  // 1b. Compose Animatable (`animateTo`, `snapTo`, `stop`) -> Native WASM Spring/Tween Kernel
   if (isTagged(receiver, 'animatable')) {
     const anim = receiver as KAnimatableVal;
-    if (method === 'animateTo' || method === 'snapTo') {
+    if (method === 'animateTo') {
       const target = named.targetValue ?? pos[0];
-      if (target !== undefined) anim.value = target;
+      if (target !== undefined) {
+        anim.targetValue = target;
+        if (anim.wasmSlot !== undefined) {
+          const spec = named.animationSpec ?? pos[1];
+          let mode = ANIM_MODE_SPRING;
+          let stiffness = 380;
+          let damping = 28;
+          let durationSec = 0.32;
+          if (isTagged(spec, 'proxy')) {
+            const sp = spec as KProxyVal;
+            if (sp.kind === 'tween') {
+              mode = ANIM_MODE_TWEEN;
+              durationSec = Math.max(0.05, numVal(sp.data.durationMillis, 300) / 1000);
+            } else if (sp.kind === 'spring') {
+              mode = ANIM_MODE_SPRING;
+              stiffness = Math.max(40, numVal(sp.data.stiffness, 380));
+              const dr = Math.max(0.2, numVal(sp.data.dampingRatio, 0.85));
+              damping = 2 * dr * Math.sqrt(stiffness);
+            }
+          }
+          vm.wasm.setAnimTarget(anim.wasmSlot, numVal(target, 0), mode, stiffness, damping, durationSec);
+          anim.value = vm.wasm.getAnimValue(anim.wasmSlot);
+        } else {
+          anim.value = target;
+        }
+      }
       return null;
     }
-    if (method === 'stop') return null;
+    if (method === 'snapTo') {
+      const target = named.targetValue ?? pos[0];
+      if (target !== undefined) {
+        anim.targetValue = target;
+        anim.value = target;
+        if (anim.wasmSlot !== undefined) {
+          vm.wasm.snapAnimSlot(anim.wasmSlot, numVal(target, 0));
+        }
+      }
+      return null;
+    }
+    if (method === 'stop') {
+      if (anim.wasmSlot !== undefined) {
+        const cur = vm.wasm.getAnimValue(anim.wasmSlot);
+        vm.wasm.snapAnimSlot(anim.wasmSlot, cur);
+        anim.value = cur;
+      }
+      return null;
+    }
     return null;
   }
 
@@ -295,109 +350,37 @@ export function invokeMethod(
     return path;
   }
 
-  // 6. Collections (`List`, `Iterable`)
-  if (Array.isArray(receiver)) {
-    const fnArg = lambda ?? (isTagged(pos[0], 'closure') || isTagged(pos[0], 'nativeFn') ? pos[0] : undefined);
-    switch (method) {
-      case 'isEmpty':
-        return receiver.length === 0;
-      case 'isNotEmpty':
-        return receiver.length > 0;
-      case 'first':
-      case 'firstOrNull':
-        return fnArg ? receiver.find((x) => boolVal(vm.invokeCallable(fnArg, [x]))) ?? null : receiver[0] ?? null;
-      case 'last':
-      case 'lastOrNull':
-        return receiver[receiver.length - 1] ?? null;
-      case 'take':
-        return receiver.slice(0, Math.max(0, Math.trunc(numVal(pos[0]))));
-      case 'drop':
-        return receiver.slice(Math.max(0, Math.trunc(numVal(pos[0]))));
-      case 'reversed':
-        return [...receiver].reverse();
-      case 'distinct':
-        return receiver.filter((x, idx) => receiver.findIndex((y) => vm.kotlinEquals(x, y)) === idx);
-      case 'filter':
-        return fnArg ? receiver.filter((x) => boolVal(vm.invokeCallable(fnArg, [x]))) : receiver;
-      case 'filterNot':
-        return fnArg ? receiver.filter((x) => !boolVal(vm.invokeCallable(fnArg, [x]))) : receiver;
-      case 'map':
-        return fnArg ? receiver.map((x) => vm.invokeCallable(fnArg, [x])) : receiver;
-      case 'mapNotNull':
-        return fnArg
-          ? receiver.map((x) => vm.invokeCallable(fnArg, [x])).filter((v) => v !== null && v !== undefined)
-          : receiver;
-      case 'flatMap':
-        return fnArg
-          ? receiver.flatMap((x) => {
-              const r = vm.invokeCallable(fnArg, [x]);
-              return Array.isArray(r) ? r : [];
-            })
-          : receiver;
-      case 'forEach':
-        if (fnArg) for (const x of receiver) vm.invokeCallable(fnArg, [x]);
-        return null;
-      case 'forEachIndexed':
-        if (fnArg) for (let i = 0; i < receiver.length; i++) vm.invokeCallable(fnArg, [i, receiver[i]]);
-        return null;
-      case 'chunked': {
-        const n = Math.max(1, Math.trunc(numVal(pos[0], 2)));
-        const out: unknown[][] = [];
-        for (let i = 0; i < receiver.length; i += n) out.push(receiver.slice(i, i + n));
-        return out;
-      }
-      case 'count':
-        if (fnArg) return receiver.filter((x) => boolVal(vm.invokeCallable(fnArg, [x]))).length;
-        return receiver.length;
-      case 'sumOf':
-        if (fnArg) return receiver.reduce<number>((acc, x) => acc + numVal(vm.invokeCallable(fnArg, [x])), 0);
-        return receiver.reduce<number>((acc, x) => acc + numVal(x), 0);
-      case 'any':
-        return fnArg ? receiver.some((x) => boolVal(vm.invokeCallable(fnArg, [x]))) : receiver.length > 0;
-      case 'all':
-        return fnArg ? receiver.every((x) => boolVal(vm.invokeCallable(fnArg, [x]))) : true;
-      case 'none':
-        return fnArg ? !receiver.some((x) => boolVal(vm.invokeCallable(fnArg, [x]))) : receiver.length === 0;
-      case 'contains':
-        return receiver.some((x) => vm.kotlinEquals(x, pos[0]));
-      case 'indexOf':
-        return receiver.findIndex((x) => vm.kotlinEquals(x, pos[0]));
-      case 'joinToString': {
-        const sep = strVal(named.separator ?? (isTagged(pos[0], 'closure') || isTagged(pos[0], 'nativeFn') ? ', ' : pos[0] ?? ', '));
-        const xform = lambda;
-        return receiver.map((x) => (xform ? strVal(vm.invokeClosure(xform, [x])) : strVal(x))).join(sep);
-      }
-      case 'withIndex':
-        return receiver.map((value, index) => ({ __k: 'obj', typeName: 'IndexedValue', fields: { index, value } }));
-      case 'sortedBy':
-        if (!fnArg) return [...receiver];
-        return [...receiver].sort((a, b) => {
-          const ka = vm.invokeCallable(fnArg, [a]);
-          const kb = vm.invokeCallable(fnArg, [b]);
-          return strVal(ka).localeCompare(strVal(kb));
-        });
-      case 'getOrNull':
-        return receiver[Math.trunc(numVal(pos[0]))] ?? null;
-      case 'plus':
-        return Array.isArray(pos[0]) ? [...receiver, ...pos[0]] : [...receiver, pos[0]];
-      case 'add':
-        receiver.push(pos[0]);
-        return true;
-      case 'addAll':
-        if (Array.isArray(pos[0])) receiver.push(...pos[0]);
-        return true;
-      case 'removeAt': {
-        const idx = Math.trunc(numVal(pos[0]));
-        return idx >= 0 && idx < receiver.length ? receiver.splice(idx, 1)[0] : null;
-      }
-      case 'clear':
-        receiver.length = 0;
-        return null;
-    }
+  // 6a. Kotlin Map (`KMapVal` from `associateBy`, `groupBy`, `mapOf`, `mutableMapOf`)
+  if (isTagged(receiver, 'map')) {
+    const collHost: CollectionEvalHost = {
+      invokeCallable: (fn, args) => vm.invokeCallable(fn, args),
+      pushSlotFrame: (label) => vm.pushSlotFrame(label),
+      popSlotFrame: () => vm.popSlotFrame(),
+    };
+    const res = invokeMapMethod(receiver as KMapVal, method, pos, lambda, collHost);
+    if (res.handled) return res.value;
   }
 
-  // 7. String methods
+  // 6b. Collections (`List`, `Set`, `Iterable` — full universal Kotlin stdlib!)
+  if (Array.isArray(receiver)) {
+    const collHost: CollectionEvalHost = {
+      invokeCallable: (fn, args) => vm.invokeCallable(fn, args),
+      pushSlotFrame: (label) => vm.pushSlotFrame(label),
+      popSlotFrame: () => vm.popSlotFrame(),
+    };
+    const res = invokeArrayMethod(receiver, method, pos, named, lambda, collHost);
+    if (res.handled) return res.value;
+  }
+
+  // 7. String methods (full universal Kotlin String stdlib with ignoreCase, split limit, etc.)
   if (typeof receiver === 'string') {
+    const collHost: CollectionEvalHost = {
+      invokeCallable: (fn, args) => vm.invokeCallable(fn, args),
+      pushSlotFrame: (label) => vm.pushSlotFrame(label),
+      popSlotFrame: () => vm.popSlotFrame(),
+    };
+    const res = invokeStringMethod(receiver, method, pos, named, lambda, collHost);
+    if (res.handled) return res.value;
     switch (method) {
       case 'isEmpty':
         return receiver.length === 0;
@@ -419,12 +402,24 @@ export function invokeMethod(
         return receiver.toUpperCase();
       case 'contains': {
         const needle = strVal(pos[0]);
-        return named.ignoreCase ? receiver.toLowerCase().includes(needle.toLowerCase()) : receiver.includes(needle);
+        const ic = Boolean(named.ignoreCase ?? pos[1]);
+        return ic ? receiver.toLowerCase().includes(needle.toLowerCase()) : receiver.includes(needle);
       }
-      case 'startsWith':
-        return receiver.startsWith(strVal(pos[0]));
-      case 'endsWith':
-        return receiver.endsWith(strVal(pos[0]));
+      case 'equals': {
+        const other = strVal(pos[0]);
+        const ic = Boolean(named.ignoreCase ?? pos[1]);
+        return ic ? receiver.toLowerCase() === other.toLowerCase() : receiver === other;
+      }
+      case 'startsWith': {
+        const p = strVal(pos[0]);
+        const ic = Boolean(named.ignoreCase ?? pos[1]);
+        return ic ? receiver.toLowerCase().startsWith(p.toLowerCase()) : receiver.startsWith(p);
+      }
+      case 'endsWith': {
+        const s = strVal(pos[0]);
+        const ic = Boolean(named.ignoreCase ?? pos[1]);
+        return ic ? receiver.toLowerCase().endsWith(s.toLowerCase()) : receiver.endsWith(s);
+      }
       case 'removePrefix': {
         const p = strVal(pos[0]);
         return receiver.startsWith(p) ? receiver.slice(p.length) : receiver;
@@ -508,11 +503,14 @@ export function invokeMethod(
     if (method === 'toString') return String(v);
   }
 
-  // 9. Data class `.copy(...)` and compiled extension methods!
+  // 9. Data class `.copy(...)`, callable function properties, and compiled extension methods!
   if (isTagged(receiver, 'obj')) {
     const o = receiver as KObjVal;
     if (method === 'copy') {
       return { __k: 'obj', typeName: o.typeName, fields: { ...o.fields, ...named } } satisfies KObjVal;
+    }
+    if (method in o.fields && isCallable(o.fields[method])) {
+      return vm.invokeCallable(o.fields[method], pos);
     }
     const clsMethod = vm.ir.objects[o.typeName]?.methods[method];
     if (clsMethod) return vm.invokeUserFun(clsMethod, pos, named, lambda, scope, o);
@@ -521,6 +519,9 @@ export function invokeMethod(
   }
   if (isTagged(receiver, 'enum')) {
     const e = receiver as KEnumVal;
+    if (method in e.fields && isCallable(e.fields[method])) {
+      return vm.invokeCallable(e.fields[method], pos);
+    }
     const extFn = vm.ir.extFunctions[e.enumName]?.[method];
     if (extFn) return vm.invokeUserFun(extFn, pos, named, lambda, scope, e);
   }
@@ -529,6 +530,28 @@ export function invokeMethod(
   if (isTagged(receiver, 'proxy')) {
     const pr = receiver as KProxyVal;
     switch (pr.kind) {
+      case 'MotionScheme': {
+        // Official Material 3 Expressive MotionScheme physics -> fed directly into WASM spring solver!
+        const specs: Record<string, { dampingRatio: number; stiffness: number }> = {
+          fastSpatialSpec: { dampingRatio: 0.9, stiffness: 1400 },
+          defaultSpatialSpec: { dampingRatio: 0.9, stiffness: 700 },
+          slowSpatialSpec: { dampingRatio: 0.9, stiffness: 300 },
+          fastEffectsSpec: { dampingRatio: 1.0, stiffness: 3800 },
+          defaultEffectsSpec: { dampingRatio: 1.0, stiffness: 1600 },
+          slowEffectsSpec: { dampingRatio: 1.0, stiffness: 800 },
+        };
+        const sp = specs[method] ?? { dampingRatio: 0.9, stiffness: 700 };
+        return { __k: 'proxy', kind: 'spring', data: sp } satisfies KProxyVal;
+      }
+      case 'MutableInteractionSource': {
+        if (method === 'collectIsPressedAsState' || method === 'collectIsDraggedAsState') {
+          return pr.data.pressedSlot ?? ({ __k: 'state', key: 'pressed', value: false } satisfies KStateSlot);
+        }
+        if (method === 'collectIsHoveredAsState' || method === 'collectIsFocusedAsState') {
+          return pr.data.hoveredSlot ?? ({ __k: 'state', key: 'hovered', value: false } satisfies KStateSlot);
+        }
+        return null;
+      }
       case 'infiniteTransition': {
         if (method === 'animateFloat') {
           const initial = numVal(named.initialValue ?? pos[0], 0);
@@ -652,10 +675,57 @@ export function invokeMethod(
         const objName = strVal(pr.data.name);
         const def = vm.ir.objects[objName];
         const fn = def?.methods[method] ?? vm.ir.extFunctions[objName]?.[method];
-        if (fn) return vm.invokeUserFun(fn, pos, named, lambda, scope);
+        if (fn) return vm.invokeUserFun(fn, pos, named, lambda, scope, pr);
         // Nested data class / class constructor inside sealed interface or object (e.g. `Route.Group(g)`)
         const nestedDc = vm.ir.dataClasses[`${objName}.${method}`];
         if (nestedDc) return vm.instantiateDataClass(nestedDc, pos, named, scope);
+        return null;
+      }
+      case 'AppSettingsProxy':
+      case 'viewModel': {
+        if (method === 'get') {
+          const pref = pos[0];
+          const key = extractPrefKey(pref);
+          if (vm.mem.settings.has(key)) return vm.mem.settings.get(key);
+          return extractPrefDefault(pref);
+        }
+        if (method === 'isChanged') {
+          const pref = pos[0];
+          const key = extractPrefKey(pref);
+          if (!vm.mem.settings.has(key)) return false;
+          return !kotlinStructuralEquals(vm.mem.settings.get(key), extractPrefDefault(pref));
+        }
+        if (method === 'set' || method === 'setAny' || method === 'write') {
+          const pref = pos[0];
+          const key = extractPrefKey(pref);
+          const nextVal = pos[1];
+          vm.mem.settings.set(key, nextVal);
+          vm.markStateMutated();
+          vm.cb?.onWake();
+          return null;
+        }
+        if (method === 'reset') {
+          const pref = pos[0];
+          const key = extractPrefKey(pref);
+          vm.mem.settings.delete(key);
+          vm.markStateMutated();
+          vm.cb?.onWake();
+          return null;
+        }
+        if (method === 'with') {
+          const pref = pos[0];
+          const key = extractPrefKey(pref);
+          vm.mem.settings.set(key, pos[1]);
+          vm.markStateMutated();
+          return pr;
+        }
+        if (method === 'canUndoTheme') return false;
+        // Dispatch to compiled ViewModel class methods if available
+        const vmType = typeof pr.data.vmTypeName === 'string' ? pr.data.vmTypeName : undefined;
+        if (vmType) {
+          const fn = vm.ir.objects[vmType]?.methods[method] ?? vm.ir.extFunctions[vmType]?.[method];
+          if (fn) return vm.invokeUserFun(fn, pos, named, lambda, scope, pr);
+        }
         return null;
       }
       case 'System':

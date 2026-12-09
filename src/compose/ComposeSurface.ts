@@ -558,5 +558,6 @@ export interface ComposeRenderContext {
     hDp: number,
     action: () => void,
     onDrag?: (clientX: number) => void,
+    onPressChange?: (pressed: boolean) => void,
   ) => void;
 }

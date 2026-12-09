@@ -313,7 +313,7 @@ test('supports universal Animatable, DrawScope implicit receivers, Path/PathMeas
   assert.ok(mock.drawnTexts.includes('Universal App'), 'LargeTopAppBar title should render');
   assert.ok(mock.drawnTexts.includes('Changed: 2'), 'Bound method reference tracker::isModified should work in List.count');
   assert.ok(mock.drawnTexts.includes('Search anything'), 'TextField placeholder should render when value is empty');
-  assert.ok(r0.activeAnimations >= 1, 'Animatable.animateTo should enqueue a live WASM animation');
+  assert.ok((r0.activeAnimCount ?? 0) >= 1, 'Animatable.animateTo should enqueue a live WASM animation');
   assert.ok(
     mock.drawnTexts.some((t) => t.includes('Kernel 6.12.0') && t.includes('Pad 06') && t.includes('Anim 0')),
     `Expected initial frame Anim 0 before WASM step; got: ${mock.drawnTexts.join(' | ')}`,
@@ -390,3 +390,102 @@ test('COMPILED_COMPOSE_BUNDLE contains auto-discovered apps, ASTs, strings, and 
     assert.ok(mock.drawnTexts.length > 0, `${app.displayName} should render real text from compiled Kotlin`);
   }
 });
+
+test('supports Kotlin soft-keyword params (open, value), WASM press animations, and dynamic unknown Material You components', () => {
+  resetComposeVMMemory();
+  const app = compileUniversalComposeApp(
+    [
+      {
+        path: 'DynamicM3Screen.kt',
+        content: `
+          package com.example.dynamicm3
+          import androidx.compose.animation.core.animateFloatAsState
+          import androidx.compose.foundation.interaction.MutableInteractionSource
+          import androidx.compose.foundation.interaction.collectIsPressedAsState
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.graphics.graphicsLayer
+          import androidx.compose.ui.unit.dp
+
+          @Composable
+          private fun SectionSummary(open: List<Boolean>, value: String) {
+            Text("$value: \${open.count { it }}/\${open.size}")
+          }
+
+          @Composable
+          fun DynamicM3Screen() {
+            var count by remember { mutableStateOf(0) }
+            val interaction = remember { MutableInteractionSource() }
+            val pressed by interaction.collectIsPressedAsState()
+            val scale by animateFloatAsState(
+              if (pressed) 0.94f else 1f,
+              MaterialTheme.motionScheme.fastSpatialSpec(),
+            )
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+              SectionSummary(listOf(true, false, true), "Active")
+              SplitButtonLayout(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .graphicsLayer { scaleX = scale; scaleY = scale },
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                interactionSource = interaction,
+                onClick = { count += 1 },
+              ) {
+                Text("Dynamic taps: $count (pressed=$pressed)")
+              }
+            }
+          }
+        `,
+      },
+    ],
+    { appId: 'dynamic-m3-test' },
+  );
+
+  const palette = generateM3Palette('senja', 'light');
+  let pressCallback: ((pressed: boolean) => void) | undefined;
+  let clickCallback: (() => void) | undefined;
+  let lastScaleX = 1;
+  const makeTestRc = () => {
+    const texts: string[] = [];
+    const base = createMockRenderContext();
+    const origCtx = base.rc.ctx as unknown as Record<string, unknown>;
+    origCtx.scale = (sx: number) => {
+      if (sx > 0.8 && sx < 0.999) lastScaleX = sx;
+    };
+    const rc: ComposeRenderContext = {
+      ...base.rc,
+      registerHit(id, x, y, w, h, action, _drag, onPressChange) {
+        if (onPressChange) pressCallback = onPressChange;
+        clickCallback = action;
+        base.rc.registerHit(id, x, y, w, h, action, _drag, onPressChange);
+      },
+    };
+    return { rc, drawnTexts: base.drawnTexts, texts };
+  };
+
+  // Frame 1: soft-keyword parameter function + unknown Material You SplitButtonLayout render
+  const f1 = makeTestRc();
+  executeUniversalComposeApp(f1.rc, app, app.entryScreenId, 0, palette, {});
+  assert.ok(f1.drawnTexts.includes('Active: 2/3'), `Expected soft-keyword params to work, got ${JSON.stringify(f1.drawnTexts)}`);
+  assert.ok(f1.drawnTexts.includes('Dynamic taps: 0 (pressed=false)'));
+  assert.ok(typeof pressCallback === 'function', 'Unknown Material You component must register press animation callback');
+  assert.ok(typeof clickCallback === 'function', 'Unknown Material You component must register click callback');
+
+  // Press down -> WASM spring animates scaleX below 1.0!
+  pressCallback!(true);
+  const f2 = makeTestRc();
+  executeUniversalComposeApp(f2.rc, app, app.entryScreenId, 0, palette, {}, undefined, undefined, 0.016);
+  assert.ok(f2.drawnTexts.includes('Dynamic taps: 0 (pressed=true)'));
+  const f3 = makeTestRc();
+  executeUniversalComposeApp(f3.rc, app, app.entryScreenId, 0, palette, {}, undefined, undefined, 0.04);
+  assert.ok(lastScaleX < 0.995 && lastScaleX >= 0.93, `Expected WASM press spring scale < 0.995, got ${lastScaleX}`);
+
+  // Release & click -> taps increments dynamically
+  pressCallback!(false);
+  clickCallback!();
+  const f4 = makeTestRc();
+  executeUniversalComposeApp(f4.rc, app, app.entryScreenId, 0, palette, {}, undefined, undefined, 0.04);
+  assert.ok(f4.drawnTexts.includes('Dynamic taps: 1 (pressed=false)'));
+});
+

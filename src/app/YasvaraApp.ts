@@ -377,6 +377,10 @@ export class YasvaraApp {
 
   public onKeyDown(key: string, shiftKey: boolean): boolean {
     if (this.sandbox.open) {
+      if (this.sandboxOverlay.handleKeyDown(key, shiftKey, this.sandbox)) {
+        this.wake(0.6);
+        return true;
+      }
       if (key === 'Escape') {
         this.closeSandbox();
         return true;

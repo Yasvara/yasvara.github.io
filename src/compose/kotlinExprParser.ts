@@ -567,7 +567,7 @@ export class KotlinParser {
 
     if (t.k === 'num') {
       this.next();
-      return { k: 'lit', v: parseNumberLiteral(t.v) };
+      return t.flt ? { k: 'lit', v: parseNumberLiteral(t.v), float: true } : { k: 'lit', v: parseNumberLiteral(t.v) };
     }
     if (t.k === 'str') {
       this.next();
@@ -829,12 +829,24 @@ export class KotlinParser {
   public parseStmt(): KStmt {
     this.parseAnnotations();
 
-    // Local `fun` / `class` inside a function block — skip cleanly
+    // Local `fun` declaration inside a function/lambda block -> local closure variable
     if (this.is('fun') || this.is('data') || this.is('class') || this.is('private')) {
       const saved = this.pos;
       while (this.cur().k === 'id' && MODIFIER_KEYWORDS.has(this.cur().v)) this.next();
       if (this.is('fun')) {
-        this.skipDeclBody();
+        const fnDef = this.parseFunDecl('<local>', false);
+        if (fnDef) {
+          return {
+            k: 'decl',
+            mutable: false,
+            names: [fnDef.name],
+            init: {
+              k: 'lambda',
+              params: fnDef.params.map((p) => p.name),
+              body: fnDef.body,
+            },
+          };
+        }
         return { k: 'expr', expr: { k: 'lit', v: null } };
       }
       this.pos = saved;
@@ -943,25 +955,6 @@ export class KotlinParser {
     return { k: 'expr', expr };
   }
 
-  private skipDeclBody(): void {
-    while (!this.eof()) {
-      if (this.is('{')) {
-        this.skipBalanced('{', '}');
-        return;
-      }
-      if (this.is('=')) {
-        this.next();
-        this.parseExpr();
-        return;
-      }
-      if (this.is('(')) {
-        this.skipBalanced('(', ')');
-        continue;
-      }
-      this.next();
-    }
-  }
-
   // -------------------------------------------------------------------------
   // Parameter List & Top-Level Declaration Parsers
   // -------------------------------------------------------------------------
@@ -973,7 +966,11 @@ export class KotlinParser {
       this.parseAnnotations();
       while (
         this.cur().k === 'id' &&
-        (MODIFIER_KEYWORDS.has(this.cur().v) || this.cur().v === 'val' || this.cur().v === 'var')
+        (MODIFIER_KEYWORDS.has(this.cur().v) || this.cur().v === 'val' || this.cur().v === 'var') &&
+        !this.is(':', 1) &&
+        !this.is('=', 1) &&
+        !this.is(',', 1) &&
+        !this.is(')', 1)
       ) {
         this.next();
       }
