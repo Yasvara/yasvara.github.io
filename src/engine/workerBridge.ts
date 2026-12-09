@@ -1,4 +1,5 @@
 import { YasvaraApp } from '../app/YasvaraApp';
+import type { SandboxAppId } from '../app/sandboxState';
 import { SeedId, ThemeMode } from './m3Color';
 import type { MainToWorkerMsg, WorkerToMainMsg } from './renderWorker';
 
@@ -11,6 +12,8 @@ declare global {
       setMode: (mode: ThemeMode) => void;
       openBento: (index: number) => void;
       closeModal: () => void;
+      openSandbox: (app?: SandboxAppId) => void;
+      closeSandbox: () => void;
       getState: () => Record<string, unknown>;
     };
   }
@@ -134,6 +137,12 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
         break;
       case 'closeModal':
         mainApp.closeModal();
+        break;
+      case 'openSandbox':
+        mainApp.openSandbox(msg.app);
+        break;
+      case 'closeSandbox':
+        mainApp.closeSandbox();
         break;
       case 'dispose':
         mainApp.dispose();
@@ -292,6 +301,8 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
     setMode: (mode: ThemeMode) => dispatch({ type: 'setMode', mode }),
     openBento: (index: number) => dispatch({ type: 'openBento', index }),
     closeModal: () => dispatch({ type: 'closeModal' }),
+    openSandbox: (app?: SandboxAppId) => dispatch({ type: 'openSandbox', app }),
+    closeSandbox: () => dispatch({ type: 'closeSandbox' }),
     getState: () => (mainApp ? mainApp.getState() : mirroredState),
   };
 

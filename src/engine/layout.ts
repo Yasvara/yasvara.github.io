@@ -19,6 +19,7 @@ export type HitTargetKind =
   | 'mode-toggle'
   | 'hero-download'
   | 'hero-github'
+  | 'sandbox-launch'
   | 'phone-drag'
   | 'arch-tab'
   | 'arch-stage'
@@ -59,6 +60,7 @@ export interface HeroLayout {
   readonly phoneStage: Rect;
   readonly primaryCta: Rect;
   readonly secondaryCta: Rect;
+  readonly sandboxBtn: Rect;
 }
 
 export interface SplitStageLayout {
@@ -242,6 +244,14 @@ export function computePageLayout(
       h: Math.max(320, h - phoneTop - 16),
     };
   }
+
+  const sandboxBtnW = Math.min(256, phoneStage.w);
+  const sandboxBtn: Rect = {
+    x: Math.round(phoneStage.x + (phoneStage.w - sandboxBtnW) * 0.5),
+    y: Math.round(phoneStage.y + phoneStage.h - 40),
+    w: sandboxBtnW,
+    h: 38,
+  };
 
   // ---- Act 2: System Architecture (Brisk ~290vh desktop, ~230vh mobile) ----
   const archStart = heroEnd + 48;
@@ -482,6 +492,7 @@ export function computePageLayout(
       phoneStage,
       primaryCta,
       secondaryCta,
+      sandboxBtn,
     },
     archStage,
     privacyStage,
@@ -690,6 +701,15 @@ export function hitTestLayout(
       url: 'https://github.com/Yasvara',
       cursor: 'pointer',
     };
+  }
+  const heroSandbox: Rect = {
+    x: layout.hero.sandboxBtn.x,
+    y: layout.hero.sandboxBtn.y + pinnedHeroOffsetY,
+    w: layout.hero.sandboxBtn.w,
+    h: layout.hero.sandboxBtn.h,
+  };
+  if (pointInRect(clientX, clientY, heroSandbox)) {
+    return { id: 'sandbox-launch', kind: 'sandbox-launch', rect: heroSandbox, fixed: true, cursor: 'pointer' };
   }
   const heroPhone: Rect = {
     x: layout.hero.phoneStage.x,

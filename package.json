@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
+    "compile:apps": "node --experimental-strip-types scripts/compile-yasvara-apps.mjs",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --port=3000 --host=0.0.0.0",
     "lint": "tsc --noEmit"

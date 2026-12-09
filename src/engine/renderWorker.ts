@@ -1,4 +1,5 @@
 import { YasvaraApp } from '../app/YasvaraApp';
+import type { SandboxAppId } from '../app/sandboxState';
 import { SeedId, ThemeMode } from './m3Color';
 
 export type MainToWorkerMsg =
@@ -27,6 +28,8 @@ export type MainToWorkerMsg =
   | { type: 'setMode'; mode: ThemeMode }
   | { type: 'openBento'; index: number }
   | { type: 'closeModal' }
+  | { type: 'openSandbox'; app?: SandboxAppId }
+  | { type: 'closeSandbox' }
   | { type: 'dispose' };
 
 export type WorkerToMainMsg =
@@ -65,7 +68,7 @@ self.onmessage = (e: MessageEvent<MainToWorkerMsg>) => {
           onThemeColor: (rgb) => post({ type: 'themeColor', rgb }),
           onStateSync: (dataset, state) => {
             const now = performance.now();
-            const sig = `${dataset.ready}|${dataset.seed}|${dataset.mode}|${dataset.act}|${dataset.scroll}|${dataset.modal}|${dataset.toast}|${dataset.telemetry}|${dataset.webgpu}|${dataset.drawCalls}`;
+            const sig = `${dataset.ready}|${dataset.seed}|${dataset.mode}|${dataset.act}|${dataset.scroll}|${dataset.modal}|${dataset.sandbox}|${dataset.sandboxRoute}|${dataset.toast}|${dataset.telemetry}|${dataset.webgpu}|${dataset.drawCalls}`;
             if (sig !== lastDatasetSig || now - lastStatePostMs > 180) {
               lastDatasetSig = sig;
               lastStatePostMs = now;
@@ -119,6 +122,12 @@ self.onmessage = (e: MessageEvent<MainToWorkerMsg>) => {
         break;
       case 'closeModal':
         app?.closeModal();
+        break;
+      case 'openSandbox':
+        app?.openSandbox(msg.app);
+        break;
+      case 'closeSandbox':
+        app?.closeSandbox();
         break;
       case 'dispose':
         app?.dispose();

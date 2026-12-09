@@ -13,9 +13,23 @@ export interface SeedSpec {
   readonly swatch: RGBA;
 }
 
+export type MonetStyle = 'expressive' | 'tonal' | 'vibrant' | 'monochrome';
+export type ContrastLevel = 'standard' | 'medium' | 'high';
+
+export interface PaletteOptions {
+  readonly style?: MonetStyle;
+  readonly vividness?: number; // 0.3 .. 1.8 (default 1.0)
+  readonly contrast?: ContrastLevel;
+  readonly pureBlack?: boolean;
+}
+
 export interface M3Palette {
   readonly seed: SeedId;
   readonly mode: ThemeMode;
+  readonly style: MonetStyle;
+  readonly vividness: number;
+  readonly contrast: ContrastLevel;
+  readonly pureBlack: boolean;
   readonly primary: RGBA;
   readonly onPrimary: RGBA;
   readonly primaryContainer: RGBA;
@@ -159,51 +173,96 @@ export function getSeedSpec(id: SeedId): SeedSpec {
   return found ?? YASVARA_SEEDS[0];
 }
 
-export function generateM3Palette(seedId: SeedId, mode: ThemeMode): M3Palette {
+export function generateM3Palette(
+  seedId: SeedId,
+  mode: ThemeMode,
+  opts?: PaletteOptions,
+): M3Palette {
   const s = getSeedSpec(seedId);
+  const style: MonetStyle = opts?.style ?? 'expressive';
+  const vividness = Math.max(0.3, Math.min(1.8, opts?.vividness ?? 1.0));
+  const contrast: ContrastLevel = opts?.contrast ?? 'standard';
+  const pureBlack = Boolean(opts?.pureBlack);
+
+  const isMono = style === 'monochrome';
+  const styleChroma =
+    style === 'monochrome'
+      ? 0.04
+      : style === 'vibrant'
+        ? 1.28
+        : style === 'tonal'
+          ? 0.86
+          : 1.0;
+
+  const secOff =
+    style === 'tonal'
+      ? s.secondaryHueOffset * 0.5
+      : style === 'vibrant'
+        ? s.secondaryHueOffset + 14
+        : s.secondaryHueOffset;
+  const terOff =
+    style === 'tonal'
+      ? s.tertiaryHueOffset * 0.6
+      : style === 'vibrant'
+        ? s.tertiaryHueOffset + 32
+        : s.tertiaryHueOffset;
+
   const pH = s.hue;
-  const sH = (s.hue + s.secondaryHueOffset + 360) % 360;
-  const tH = (s.hue + s.tertiaryHueOffset + 360) % 360;
+  const sH = (s.hue + secOff + 360) % 360;
+  const tH = (s.hue + terOff + 360) % 360;
   const nH = s.hue;
 
+  const cScale = vividness * styleChroma;
+  const pC = isMono ? 0.005 : Math.min(0.24, s.chroma * cScale);
+  const sC = isMono ? 0.004 : Math.min(0.14, 0.042 * cScale);
+  const tC = isMono ? 0.004 : Math.min(0.18, 0.074 * cScale);
+  const nC = isMono ? 0.002 : Math.min(0.022, 0.008 * Math.min(1.4, vividness));
+
+  const cBoost = contrast === 'high' ? 0.08 : contrast === 'medium' ? 0.04 : 0;
+
   if (mode === 'dark') {
+    const blackOff = pureBlack ? 0.165 : 0;
+    const darkSurf = pureBlack ? ([0, 0, 0, 1] as RGBA) : oklchToRgba(0.165, nC * 0.75, nH);
     return {
       seed: seedId,
       mode,
-      primary: oklchToRgba(0.81, s.chroma * 0.86, pH),
-      onPrimary: oklchToRgba(0.22, s.chroma * 0.62, pH),
-      primaryContainer: oklchToRgba(0.32, s.chroma * 0.72, pH),
-      onPrimaryContainer: oklchToRgba(0.93, s.chroma * 0.30, pH),
+      style,
+      vividness,
+      contrast,
+      pureBlack,
+      primary: oklchToRgba(Math.min(0.92, 0.81 + cBoost), pC * 0.86, pH),
+      onPrimary: oklchToRgba(Math.max(0.12, 0.22 - cBoost * 0.7), pC * 0.62, pH),
+      primaryContainer: oklchToRgba(0.32 - cBoost * 0.35, pC * 0.72, pH),
+      onPrimaryContainer: oklchToRgba(Math.min(0.97, 0.93 + cBoost * 0.4), pC * 0.30, pH),
 
-      secondary: oklchToRgba(0.80, 0.038, sH),
-      onSecondary: oklchToRgba(0.22, 0.032, sH),
-      secondaryContainer: oklchToRgba(0.31, 0.034, sH),
-      onSecondaryContainer: oklchToRgba(0.92, 0.024, sH),
+      secondary: oklchToRgba(Math.min(0.90, 0.80 + cBoost * 0.8), sC * 0.90, sH),
+      onSecondary: oklchToRgba(Math.max(0.12, 0.22 - cBoost * 0.6), sC * 0.72, sH),
+      secondaryContainer: oklchToRgba(0.31 - cBoost * 0.3, sC * 0.82, sH),
+      onSecondaryContainer: oklchToRgba(Math.min(0.96, 0.92 + cBoost * 0.4), sC * 0.58, sH),
 
-      tertiary: oklchToRgba(0.82, 0.068, tH),
-      onTertiary: oklchToRgba(0.22, 0.044, tH),
-      tertiaryContainer: oklchToRgba(0.33, 0.056, tH),
-      onTertiaryContainer: oklchToRgba(0.93, 0.030, tH),
+      tertiary: oklchToRgba(Math.min(0.91, 0.82 + cBoost * 0.8), tC * 0.92, tH),
+      onTertiary: oklchToRgba(Math.max(0.12, 0.22 - cBoost * 0.6), tC * 0.62, tH),
+      tertiaryContainer: oklchToRgba(0.33 - cBoost * 0.3, tC * 0.78, tH),
+      onTertiaryContainer: oklchToRgba(Math.min(0.96, 0.93 + cBoost * 0.4), tC * 0.42, tH),
 
-      // Calm Google Material 3 matte charcoal surfaces (minimal tint, zero cyber blue)
-      surface: oklchToRgba(0.165, 0.006, nH),
-      surfaceDim: oklchToRgba(0.140, 0.005, nH),
-      surfaceContainerLowest: oklchToRgba(0.130, 0.005, nH),
-      surfaceContainerLow: oklchToRgba(0.195, 0.007, nH),
-      surfaceContainer: oklchToRgba(0.218, 0.008, nH),
-      surfaceContainerHigh: oklchToRgba(0.252, 0.009, nH),
-      surfaceContainerHighest: oklchToRgba(0.290, 0.010, nH),
+      surface: darkSurf,
+      surfaceDim: pureBlack ? ([0, 0, 0, 1] as RGBA) : oklchToRgba(0.140, nC * 0.62, nH),
+      surfaceContainerLowest: pureBlack ? ([0, 0, 0, 1] as RGBA) : oklchToRgba(0.130, nC * 0.62, nH),
+      surfaceContainerLow: oklchToRgba(Math.max(0.095, 0.195 - blackOff * 0.52), nC * 0.85, nH),
+      surfaceContainer: oklchToRgba(Math.max(0.135, 0.218 - blackOff * 0.44), nC, nH),
+      surfaceContainerHigh: oklchToRgba(Math.max(0.180, 0.252 - blackOff * 0.38), nC * 1.12, nH),
+      surfaceContainerHighest: oklchToRgba(Math.max(0.225, 0.290 - blackOff * 0.32), nC * 1.25, nH),
 
-      onSurface: oklchToRgba(0.925, 0.005, nH),
-      onSurfaceVariant: oklchToRgba(0.770, 0.009, nH),
-      outline: oklchToRgba(0.570, 0.009, nH),
-      outlineVariant: oklchToRgba(0.350, 0.010, nH),
+      onSurface: oklchToRgba(Math.min(0.98, 0.925 + cBoost * 0.65), nC * 0.62, nH),
+      onSurfaceVariant: oklchToRgba(Math.min(0.89, 0.770 + cBoost * 1.2), nC * 1.1, nH),
+      outline: oklchToRgba(Math.min(0.72, 0.570 + cBoost * 1.4), nC * 1.1, nH),
+      outlineVariant: oklchToRgba(Math.min(0.50, 0.350 + cBoost * 1.2), nC * 1.25, nH),
 
-      inverseSurface: oklchToRgba(0.925, 0.005, nH),
-      inverseOnSurface: oklchToRgba(0.200, 0.008, nH),
-      inversePrimary: oklchToRgba(0.450, s.chroma, pH),
+      inverseSurface: oklchToRgba(0.925, nC * 0.62, nH),
+      inverseOnSurface: oklchToRgba(0.200, nC, nH),
+      inversePrimary: oklchToRgba(0.450, pC, pH),
 
-      scrim: [0.04, 0.04, 0.04, 0.56],
+      scrim: [0.03, 0.03, 0.03, 0.62],
       error: oklchToRgba(0.78, 0.12, 25),
       onError: oklchToRgba(0.20, 0.07, 25),
     };
@@ -212,38 +271,41 @@ export function generateM3Palette(seedId: SeedId, mode: ThemeMode): M3Palette {
   return {
     seed: seedId,
     mode,
-    primary: oklchToRgba(0.44, s.chroma * 1.05, pH),
+    style,
+    vividness,
+    contrast,
+    pureBlack,
+    primary: oklchToRgba(Math.max(0.28, 0.44 - cBoost * 1.1), pC * 1.05, pH),
     onPrimary: oklchToRgba(0.99, 0.004, pH),
-    primaryContainer: oklchToRgba(0.90, s.chroma * 0.54, pH),
-    onPrimaryContainer: oklchToRgba(0.21, s.chroma * 0.72, pH),
+    primaryContainer: oklchToRgba(Math.min(0.95, 0.90 + cBoost * 0.35), pC * 0.54, pH),
+    onPrimaryContainer: oklchToRgba(Math.max(0.12, 0.21 - cBoost * 0.8), pC * 0.72, pH),
 
-    secondary: oklchToRgba(0.45, 0.042, sH),
+    secondary: oklchToRgba(Math.max(0.30, 0.45 - cBoost), sC, sH),
     onSecondary: oklchToRgba(0.99, 0.004, sH),
-    secondaryContainer: oklchToRgba(0.90, 0.032, sH),
-    onSecondaryContainer: oklchToRgba(0.22, 0.036, sH),
+    secondaryContainer: oklchToRgba(Math.min(0.95, 0.90 + cBoost * 0.35), sC * 0.76, sH),
+    onSecondaryContainer: oklchToRgba(Math.max(0.12, 0.22 - cBoost * 0.8), sC * 0.85, sH),
 
-    tertiary: oklchToRgba(0.46, 0.076, tH),
+    tertiary: oklchToRgba(Math.max(0.30, 0.46 - cBoost), tC, tH),
     onTertiary: oklchToRgba(0.99, 0.004, tH),
-    tertiaryContainer: oklchToRgba(0.90, 0.056, tH),
-    onTertiaryContainer: oklchToRgba(0.22, 0.054, tH),
+    tertiaryContainer: oklchToRgba(Math.min(0.95, 0.90 + cBoost * 0.35), tC * 0.76, tH),
+    onTertiaryContainer: oklchToRgba(Math.max(0.12, 0.22 - cBoost * 0.8), tC * 0.74, tH),
 
-    // Crisp Google Material 3 Expressive tonal light surfaces (clear hierarchy without outlines)
-    surface: oklchToRgba(0.982, 0.006, nH),
-    surfaceDim: oklchToRgba(0.912, 0.010, nH),
-    surfaceContainerLowest: oklchToRgba(0.998, 0.002, nH),
-    surfaceContainerLow: oklchToRgba(0.956, 0.009, nH),
-    surfaceContainer: oklchToRgba(0.934, 0.012, nH),
-    surfaceContainerHigh: oklchToRgba(0.906, 0.014, nH),
-    surfaceContainerHighest: oklchToRgba(0.876, 0.016, nH),
+    surface: oklchToRgba(0.982, nC * 0.75, nH),
+    surfaceDim: oklchToRgba(0.912, nC * 1.25, nH),
+    surfaceContainerLowest: oklchToRgba(0.998, nC * 0.25, nH),
+    surfaceContainerLow: oklchToRgba(0.956, nC * 1.12, nH),
+    surfaceContainer: oklchToRgba(0.934, nC * 1.45, nH),
+    surfaceContainerHigh: oklchToRgba(0.906, nC * 1.65, nH),
+    surfaceContainerHighest: oklchToRgba(0.876, nC * 1.85, nH),
 
-    onSurface: oklchToRgba(0.185, 0.010, nH),
-    onSurfaceVariant: oklchToRgba(0.405, 0.014, nH),
-    outline: oklchToRgba(0.525, 0.012, nH),
-    outlineVariant: oklchToRgba(0.810, 0.014, nH),
+    onSurface: oklchToRgba(Math.max(0.10, 0.185 - cBoost * 0.8), nC * 1.25, nH),
+    onSurfaceVariant: oklchToRgba(Math.max(0.24, 0.405 - cBoost * 1.3), nC * 1.65, nH),
+    outline: oklchToRgba(Math.max(0.35, 0.525 - cBoost * 1.2), nC * 1.4, nH),
+    outlineVariant: oklchToRgba(Math.max(0.66, 0.810 - cBoost * 1.1), nC * 1.65, nH),
 
-    inverseSurface: oklchToRgba(0.210, 0.010, nH),
-    inverseOnSurface: oklchToRgba(0.955, 0.005, nH),
-    inversePrimary: oklchToRgba(0.805, s.chroma * 0.85, pH),
+    inverseSurface: oklchToRgba(0.210, nC * 1.25, nH),
+    inverseOnSurface: oklchToRgba(0.955, nC * 0.62, nH),
+    inversePrimary: oklchToRgba(0.805, pC * 0.85, pH),
 
     scrim: [0.06, 0.07, 0.07, 0.38],
     error: oklchToRgba(0.46, 0.15, 25),

@@ -3,6 +3,12 @@ name: Deploy Yasvara OS Website to GitHub Pages
 on:
   push:
     branches: ["main"]
+  # Auto-recompile whenever Pentas or Laras push upstream updates
+  repository_dispatch:
+    types: [upstream-apps-updated]
+  # Periodic upstream sync check every 6 hours
+  schedule:
+    - cron: "0 */6 * * *"
   workflow_dispatch:
 
 permissions:
@@ -31,6 +37,10 @@ jobs:
           else
             npm install --no-audit --no-fund
           fi
+      - name: Compile live Pentas & Laras Kotlin sources
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npm run compile:apps
       - name: Type-check and build
         run: npm run build
       - name: Configure Pages

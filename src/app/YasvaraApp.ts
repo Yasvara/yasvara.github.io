@@ -35,12 +35,23 @@ import { clamp, lerp, Spring, SPRING_PRESETS } from '../engine/spring';
 import { TextEngine, TextStyle } from '../engine/textEngine';
 import { getYasvaraWasmKernel } from '../engine/wasmKernel';
 import { probeWebGpuCompute, WebGpuComputeReport } from '../engine/webgpuCompute';
+import type { CompiledComposeBundle } from '../compose/composeIR';
+import { ComposeWebGLSurface } from '../compose/ComposeSurface';
 import { ArchSchematicRenderer } from '../scenes/archSchematicShader';
 import { BentoMicroShaderRenderer } from '../scenes/bentoMicroShaders';
 import { BootRevealRenderer } from '../scenes/bootShader';
 import { PhoneHardwareRenderer } from '../scenes/phoneRenderer';
 import { PrivacySchematicRenderer } from '../scenes/privacySchematicShader';
 import { RadialWaveTransition } from '../scenes/waveTransition';
+import { SandboxOverlayRenderer } from './SandboxOverlay';
+import {
+  applyCompiledBundle,
+  createDefaultSandboxState,
+  getActiveApp,
+  SandboxAppId,
+  SandboxState,
+  selectSandboxApp,
+} from './sandboxState';
 
 export interface YasvaraHost {
   readonly canvas: HTMLCanvasElement | OffscreenCanvas;
@@ -85,6 +96,9 @@ export class YasvaraApp {
   private readonly archShader: ArchSchematicRenderer;
   private readonly privacyShader: PrivacySchematicRenderer;
   private readonly bentoShader: BentoMicroShaderRenderer;
+  private readonly composeSurface: ComposeWebGLSurface;
+  private readonly sandboxOverlay = new SandboxOverlayRenderer();
+  private readonly sandbox: SandboxState = createDefaultSandboxState();
 
   private readonly scroll = new ScrollController();
   private readonly input: InputController;
@@ -201,6 +215,7 @@ export class YasvaraApp {
     this.archShader = new ArchSchematicRenderer(gl);
     this.privacyShader = new PrivacySchematicRenderer(gl);
     this.bentoShader = new BentoMicroShaderRenderer(gl);
+    this.composeSurface = new ComposeWebGLSurface(gl);
 
     this.layout = computePageLayout(host.viewportW, host.viewportH, this.repos.length);
     this.lastChoreo = computeScrollChoreography(0, this.layout.height, this.layout.bounds);
@@ -310,26 +325,61 @@ export class YasvaraApp {
   }
 
   public onWheel(deltaY: number): void {
+    if (this.sandbox.open) {
+      if (this.sandboxOverlay.handleWheel(deltaY, this.sandbox)) {
+        this.wake(0.6);
+      }
+      return;
+    }
     this.input.handleWheel(deltaY);
   }
 
   public onPointerDown(pointerId: number, x: number, y: number, pointerType: string): void {
+    if (this.sandbox.open) {
+      this.skipBootIfRunning();
+      if (this.sandboxOverlay.handlePointerDown(x, y)) {
+        this.wake(1.0);
+      }
+      return;
+    }
     this.input.handlePointerDown(pointerId, x, y, pointerType);
   }
 
   public onPointerMove(pointerId: number, x: number, y: number): void {
+    if (this.sandbox.open) {
+      const res = this.sandboxOverlay.handlePointerMove(x, y);
+      this.host.onCursor(res.cursor);
+      if (res.changed) this.wake(0.6);
+      return;
+    }
     this.input.handlePointerMove(pointerId, x, y);
   }
 
   public onPointerUp(pointerId: number, x: number, y: number): void {
+    if (this.sandbox.open) {
+      this.sandboxOverlay.handlePointerUp();
+      return;
+    }
     this.input.handlePointerUp(pointerId, x, y);
   }
 
   public onPointerLeave(): void {
+    if (this.sandbox.open) {
+      this.sandboxOverlay.handlePointerUp();
+      this.host.onCursor('default');
+      return;
+    }
     this.input.handlePointerLeave();
   }
 
   public onKeyDown(key: string, shiftKey: boolean): boolean {
+    if (this.sandbox.open) {
+      if (key === 'Escape') {
+        this.closeSandbox();
+        return true;
+      }
+      return false;
+    }
     return this.input.handleKeyDown(key, shiftKey);
   }
 
@@ -366,6 +416,30 @@ export class YasvaraApp {
     this.closeBentoModal();
   }
 
+  public openSandbox(app?: SandboxAppId): void {
+    this.skipBootIfRunning();
+    this.modalCardIndex = null;
+    this.modalSourceRect = null;
+    this.sandbox.open = true;
+    if (app) {
+      selectSandboxApp(this.sandbox, app);
+    } else if (!this.sandbox.activeAppId && this.sandbox.bundle.apps.length > 0) {
+      selectSandboxApp(this.sandbox, this.sandbox.bundle.apps[0].appId);
+    }
+    this.sandbox.seed = this.palette.seed;
+    this.sandbox.mode = this.palette.mode;
+    this.host.onCursor('default');
+    this.wake(1.2);
+  }
+
+  public closeSandbox(): void {
+    if (!this.sandbox.open) return;
+    this.sandbox.open = false;
+    this.sandboxOverlay.handlePointerUp();
+    this.host.onCursor('default');
+    this.wake(0.8);
+  }
+
   private rebuildHitTargets(): void {
     this.hitTargets = buildHitTargets(this.layout, this.repos, this.modalCardIndex !== null);
   }
@@ -374,7 +448,12 @@ export class YasvaraApp {
     try {
       const devicesUrl = new URL('data/devices.json', this.host.baseUrl).href;
       const reposUrl = new URL('data/repos.json', this.host.baseUrl).href;
-      const [devRes, repoRes] = await Promise.all([fetch(devicesUrl), fetch(reposUrl)]);
+      const compiledUrl = new URL('data/compiled-apps.json', this.host.baseUrl).href;
+      const [devRes, repoRes, compiledRes] = await Promise.all([
+        fetch(devicesUrl),
+        fetch(reposUrl),
+        fetch(compiledUrl),
+      ]);
       if (devRes.ok) {
         const json = (await devRes.json()) as { devices?: DeviceRelease[] };
         if (Array.isArray(json.devices) && json.devices.length > 0) {
@@ -390,9 +469,15 @@ export class YasvaraApp {
           this.rebuildHitTargets();
         }
       }
+      if (compiledRes.ok) {
+        const bundle = (await compiledRes.json()) as CompiledComposeBundle;
+        if (Array.isArray(bundle?.apps) && bundle.apps.length > 0) {
+          applyCompiledBundle(this.sandbox, bundle);
+        }
+      }
       this.wake(0.6);
     } catch {
-      // Fallback data already active
+      // Fallback / bundled compiled data already active
     }
   }
 
@@ -414,21 +499,35 @@ export class YasvaraApp {
 
   private switchTheme(nextSeed: SeedId, nextMode: ThemeMode, originX: number, originY: number): void {
     if (nextSeed === this.palette.seed && nextMode === this.palette.mode) return;
-    this.wave.start(
-      originX,
-      originY,
-      this.viewportW,
-      this.viewportH,
-      this.pixelW,
-      this.pixelH,
-      () => this.renderSceneContents(null),
-      this.reducedMotion,
-    );
-    this.palette = generateM3Palette(nextSeed, nextMode);
-    this.modeIconSpring.setTarget(nextMode === 'dark' ? 1 : 0);
-    const s = this.palette.surface;
+    this.sandbox.seed = nextSeed;
+    this.sandbox.mode = nextMode;
+    this.syncPaletteFromSandbox(originX, originY);
+  }
+
+  private syncPaletteFromSandbox(waveX?: number, waveY?: number): void {
+    if (waveX !== undefined && waveY !== undefined) {
+      this.wave.start(
+        waveX,
+        waveY,
+        this.viewportW,
+        this.viewportH,
+        this.pixelW,
+        this.pixelH,
+        () => this.renderSceneContents(null),
+        this.reducedMotion,
+      );
+    }
+    const s = this.sandbox;
+    this.palette = generateM3Palette(s.seed, s.mode, {
+      style: s.style,
+      vividness: s.vividness,
+      contrast: s.contrast,
+      pureBlack: s.pureBlack,
+    });
+    this.modeIconSpring.setTarget(s.mode === 'dark' ? 1 : 0);
+    const surf = this.palette.surface;
     this.host.onThemeColor(
-      `rgb(${Math.round(s[0] * 255)}, ${Math.round(s[1] * 255)}, ${Math.round(s[2] * 255)})`,
+      `rgb(${Math.round(surf[0] * 255)}, ${Math.round(surf[1] * 255)}, ${Math.round(surf[2] * 255)})`,
     );
     this.wake(1.6);
   }
@@ -491,6 +590,9 @@ export class YasvaraApp {
       }
       case 'hero-download':
         this.scroll.scrollTo(this.layout.navScrollTargets[4]);
+        break;
+      case 'sandbox-launch':
+        this.openSandbox();
         break;
       case 'hero-github':
       case 'footer-github':
@@ -602,6 +704,7 @@ export class YasvaraApp {
     const hasAnimatedSceneInView =
       !this.reducedMotion &&
       !this.isSoftwareGl &&
+      !this.sandbox.open &&
       (this.lastChoreo.activeAct <= 4 || this.modalCardIndex !== null);
 
     if (stillAnimating || this.idleCooldown > 0 || hasAnimatedSceneInView) {
@@ -730,6 +833,62 @@ export class YasvaraApp {
     gl.clearColor(p.surface[0], p.surface[1], p.surface[2], 1.0);
     gl.clear(gl.COLOR_BUFFER_BIT);
 
+    if (this.sandbox.open) {
+      drawCalls += this.sandboxOverlay.render(
+        this.sandbox,
+        p,
+        w,
+        h,
+        this.elapsedSec,
+        this.sdf,
+        this.text,
+        this.composeSurface,
+        {
+          onClose: () => this.closeSandbox(),
+          onSyncPalette: (wx, wy) => this.syncPaletteFromSandbox(wx, wy),
+          onOpenUrl: (url) => {
+            this.showToast(`Opening ${url.replace('https://', '')}`);
+            this.host.onOpenUrl(url);
+          },
+          onToast: (msg) => this.showToast(msg),
+          onWake: () => this.wake(0.8),
+        },
+      );
+
+      if (this.toastSpring.value > 0.02 && this.toastText) {
+        this.sdf.begin();
+        this.text.begin();
+        const tv = clamp(this.toastSpring.value, 0, 1);
+        const tw = Math.min(w - 32, Math.max(240, this.text.measureWidth(this.toastText, FONT_MONO_SM) + 60));
+        const th = 42;
+        const tx = Math.round((w - tw) * 0.5);
+        const ty = h - 26 - th * tv;
+        this.sdf.push({
+          x: tx,
+          y: ty,
+          w: tw,
+          h: th,
+          radius: th * 0.5,
+          fill: withAlpha(p.inverseSurface, tv),
+        });
+        this.sdf.pushIcon(SdfIconId.Check, tx + 22, ty + th * 0.5, 13, withAlpha(p.inversePrimary, tv));
+        this.text.drawText(
+          this.toastText,
+          tx + 40,
+          ty + (th - 12) * 0.5,
+          FONT_MONO_SM,
+          withAlpha(p.inverseOnSurface, tv),
+          'left',
+          tw - 54,
+        );
+        drawCalls += this.sdf.flush(w, h, this.elapsedSec);
+        drawCalls += this.text.flush(w, h);
+      }
+
+      this.activeShadersCount = 1;
+      return drawCalls;
+    }
+
     this.sdf.begin();
     this.text.begin();
 
@@ -818,22 +977,43 @@ export class YasvaraApp {
         p.onSurfaceVariant,
       );
 
-      // Quiet single-word phase label beneath POCO F7
-      const ps = this.layout.hero.phoneStage;
-      const phaseLabel =
-        choreo.heroProgress < 0.35
-          ? 'Lockscreen'
-          : choreo.heroProgress < 0.70
-            ? 'Laras'
-            : 'Dynamic Theme';
+      // Interactive Laras & Pentas Live Sandbox launcher pill beneath POCO F7
+      const sb = this.layout.hero.sandboxBtn;
+      const sbHover = this.getHoverSpring('sandbox-launch').value;
+      const sbY = sb.y + heroOffsetY;
+      this.pushInteractivePill(
+        'sandbox-launch',
+        sb.x - sbHover * 4,
+        sbY,
+        sb.w + sbHover * 8,
+        sb.h,
+        lerp(sb.h * 0.5, 14, sbHover),
+        sbHover > 0.2 ? p.primaryContainer : p.surfaceContainerHigh,
+        sbHover > 0.2 ? p.primary : p.outlineVariant,
+        1.0,
+      );
+      this.sdf.pushIcon(
+        SdfIconId.Emblem,
+        sb.x - sbHover * 4 + 20,
+        sbY + sb.h * 0.5,
+        15,
+        p.primary,
+      );
       this.text.drawText(
-        phaseLabel,
-        ps.x + ps.w * 0.5,
-        ps.y + ps.h + heroOffsetY - 14,
-        FONT_MONO_SM,
-        p.onSurfaceVariant,
+        'Open Laras & Pentas Live',
+        sb.x + sb.w * 0.5 + 4,
+        sbY + (sb.h - 13) * 0.5,
+        FONT_NAV,
+        sbHover > 0.2 ? p.onPrimaryContainer : p.onSurface,
         'center',
-        ps.w,
+        sb.w - 48,
+      );
+      this.sdf.pushIcon(
+        SdfIconId.ChevronRight,
+        sb.x + sb.w + sbHover * 4 - 18,
+        sbY + sb.h * 0.5,
+        12,
+        sbHover > 0.2 ? p.onPrimaryContainer : p.onSurfaceVariant,
       );
     }
 
@@ -1221,7 +1401,7 @@ export class YasvaraApp {
 
     if (heroVisible) {
       const ps = this.layout.hero.phoneStage;
-      const stageRect: Rect = { x: ps.x, y: ps.y + heroOffsetY, w: ps.w, h: ps.h - 24 };
+      const stageRect: Rect = { x: ps.x, y: ps.y + heroOffsetY, w: ps.w, h: ps.h - 52 };
       const baseYaw = lerp(-0.26, 0.34, choreo.heroProgress);
       drawCalls += this.phone.render(
         stageRect,
@@ -1634,6 +1814,8 @@ export class YasvaraApp {
 
   public getState(): Record<string, unknown> {
     const kernel = getYasvaraWasmKernel();
+    const activeApp = getActiveApp(this.sandbox);
+    const vmRes = this.sandboxOverlay.getLastVmResult();
     return {
       thread: this.host.thread,
       seed: this.palette.seed,
@@ -1650,9 +1832,25 @@ export class YasvaraApp {
       isSoftwareGl: this.isSoftwareGl,
       fontsLoaded: this.text.fontsLoaded,
       modal: this.modalCardIndex !== null ? BENTO_SUBSYSTEMS[this.modalCardIndex].id : null,
+      sandboxOpen: this.sandbox.open,
+      sandboxApp: this.sandbox.activeAppId,
+      sandboxScreen: this.sandbox.activeScreenId,
+      compiledApps: this.sandbox.bundle.apps.map((a) => ({
+        appId: a.appId,
+        displayName: a.displayName,
+        commit: a.commit,
+        screens: a.screens.length,
+        composables: Object.keys(a.composables).length,
+        astNodes: a.totalAstNodes,
+      })),
+      activeAppCommit: activeApp?.commit ?? '',
+      executedComposables: vmRes.executedComposables,
+      liveSlots: vmRes.liveSlots,
       toast: this.toastTimer > 0 ? this.toastText : null,
       navDots: this.layout.nav.seedDots,
       modeToggle: this.layout.nav.modeToggle,
+      sandboxBtn: this.layout.hero.sandboxBtn,
+      sandboxControls: this.sandbox.open ? this.sandboxOverlay.getControlRects() : {},
       bentoCards: this.layout.bento.cards,
       copyShaBtn: this.layout.releases.copyShaBtn,
     };
@@ -1672,6 +1870,8 @@ export class YasvaraApp {
       scroll: String(Math.round(this.scroll.y)),
       drawCalls: String(this.lastDrawCalls),
       modal: this.modalCardIndex !== null ? BENTO_SUBSYSTEMS[this.modalCardIndex].id : 'none',
+      sandbox: this.sandbox.open ? this.sandbox.activeAppId : 'closed',
+      sandboxRoute: this.sandbox.open ? this.sandbox.activeScreenId : 'none',
       toast: this.toastTimer > 0 ? this.toastText : '',
       telemetry: this.telemetryExpanded ? 'expanded' : 'compact',
       renderer: this.rendererName,
