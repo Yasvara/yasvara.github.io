@@ -4,11 +4,25 @@ export interface NavItemSpec {
   readonly act: number;
 }
 
+export interface ChapterTableRow {
+  readonly key: string;
+  readonly value: string;
+}
+
 export interface ChapterSpec {
   readonly tab: string;
   readonly title: string;
   readonly summary: string;
-  readonly spec: string;
+  readonly demoHint: string;
+  readonly tableRows: readonly ChapterTableRow[];
+}
+
+export interface LepasGameSpec {
+  readonly title: string;
+  readonly engine: string;
+  readonly method: string;
+  readonly fps: string;
+  readonly universal?: boolean;
 }
 
 export interface BentoSubsystemSpec {
@@ -61,9 +75,9 @@ export const NAV_ITEMS: readonly NavItemSpec[] = [
 
 export const HERO_SPEC = {
   kicker: 'CodeLinaro QSSI 17.0  ·  yasvara-17.0  ·  POCO F7',
-  headline: 'Yasvara OS',
+  headline: 'Yasvara AOSP',
   subline:
-    'Performance-engineered AOSP built on Rule 0 Rust subsystems, in-process Vulkan frame generation, and zero off-path overhead.',
+    'Rust-native AOSP distribution with in-process Vulkan frame generation, Material 3 Expressive tooling, and engine-agnostic 120 FPS unlocking.',
   primaryCta: 'POCO F7 Source',
   secondaryCta: 'GitHub',
 } as const;
@@ -73,29 +87,95 @@ export const ARCH_CHAPTERS: readonly ChapterSpec[] = [
     tab: 'Lapis',
     title: 'Lapis Render Graph',
     summary:
-      'Learns a game\'s Vulkan render graph at runtime with zero per-game offsets, splitting opaque, transparent, and UI passes before the HUD.',
-    spec: 'libframefx.so  ·  Scene (S) · Depth (D) · Velocity (V)',
+      'Learns a game\'s Vulkan render graph at runtime without per-game offset tables, separating world geometry from HUD passes.',
+    demoHint: 'Interactive demo · Click or drag to probe pass split',
+    tableRows: [
+      { key: 'Library', value: 'libframefx.so' },
+      { key: 'Buffers', value: 'Scene (S) · Depth (D) · Velocity (V)' },
+      { key: 'Boundary', value: 'Splits world passes before UI' },
+    ],
   },
   {
     tab: 'Luwes',
     title: 'Luwes Frame Gen',
     summary:
-      '2x–4x frame generation via Qualcomm AFME or compute optical flow plus SGSR 1/2 upscaling on the HUD-less scene, compositing native UI on top.',
-    spec: '30->60 / 60->120 FPS  ·  HUD-clean warp  ·  ANativeWindow pacing',
+      'Generates intermediate frames via Qualcomm AFME or compute optical flow with SGSR upscaling on the HUD-less scene, compositing native UI cleanly on top.',
+    demoHint: 'Interactive demo · Click stage to pulse frame cadence',
+    tableRows: [
+      { key: 'Pipeline', value: 'Qualcomm AFME · Optical Flow' },
+      { key: 'Upscaler', value: 'Snapdragon GSR 1 & 2' },
+      { key: 'Output', value: 'HUD-clean ANativeWindow pacing' },
+    ],
   },
   {
     tab: 'Kelir',
     title: 'Kelir Depth Passes',
     summary:
-      'Multi-node post-processing, 3D LUT bake, and depth-aware effects (CAS, GTAO, DoF, depth fog, ACES tonemap) applied strictly under the HUD.',
-    spec: 'kelir/  ·  Stage A scene grading  ·  Stage B UI composite',
+      'Runs multi-node post-processing, 3D LUT baking, and depth-aware effects strictly beneath the HUD so interface text stays razor sharp.',
+    demoHint: 'Interactive demo · Click to trigger depth pass sweep',
+    tableRows: [
+      { key: 'Stage A', value: 'CAS · GTAO · DoF · ACES LUT' },
+      { key: 'Stage B', value: 'Native UI composite on top' },
+      { key: 'Module', value: 'framefx/kelir' },
+    ],
   },
   {
     tab: 'Lepas',
-    title: 'Lepas Unlocker',
+    title: 'Lepas 120 FPS Unlocker',
     summary:
-      'Engine-agnostic FPS cap unlocker using 256-byte structural heap fingerprinting to hold the panel refresh rate without per-game offset tables.',
-    spec: 'lepasd  ·  process_vm_readv/writev  ·  TracerPid = 0',
+      'Engine-agnostic FPS cap unlocker using structural heap fingerprinting to hold native panel refresh without per-game offset tables.',
+    demoHint: 'Interactive demo · Live 60 Hz -> 120 Hz cadence',
+    tableRows: [
+      { key: 'Daemon', value: 'lepasd (Rust)' },
+      { key: 'Method', value: 'Structural heap fingerprint' },
+      { key: 'Stealth', value: 'process_vm_readv · TracerPid = 0' },
+    ],
+  },
+] as const;
+
+export const LEPAS_SUPPORTED_GAMES: readonly LepasGameSpec[] = [
+  {
+    title: 'All Unreal Engine Games',
+    engine: 'UE4 / UE5',
+    method: 'Universal Fingerprint',
+    fps: '120 FPS',
+    universal: true,
+  },
+  {
+    title: 'Delta Force',
+    engine: 'Unreal Engine',
+    method: 'Native Unlock',
+    fps: '120 FPS',
+  },
+  {
+    title: 'Roblox',
+    engine: 'Luau / Vulkan',
+    method: 'Refresh Unlock',
+    fps: '120 FPS',
+  },
+  {
+    title: 'Genshin Impact',
+    engine: 'Unity',
+    method: 'Heap Fingerprint',
+    fps: '120 FPS',
+  },
+  {
+    title: 'Honkai: Star Rail',
+    engine: 'Unity',
+    method: 'Heap Fingerprint',
+    fps: '120 FPS',
+  },
+  {
+    title: 'Zenless Zone Zero (ZZZ)',
+    engine: 'Unity',
+    method: 'Heap Fingerprint',
+    fps: '120 FPS',
+  },
+  {
+    title: 'Wuthering Waves',
+    engine: 'Unreal Engine',
+    method: 'Native Unlock',
+    fps: '120 FPS',
   },
 ] as const;
 
@@ -105,21 +185,36 @@ export const PRIVACY_CHAPTERS: readonly ChapterSpec[] = [
     title: 'Akar & Kait',
     summary:
       'no_std Rust root capability broker with Ed25519 signature verification and mount-namespace isolation, paired with native Zygote ART routing.',
-    spec: 'yasvara-rootd  ·  libkait_art  ·  android_system_core',
+    demoHint: 'Interactive demo · Click to test capability boundary',
+    tableRows: [
+      { key: 'Broker', value: 'yasvara-rootd (no_std Rust)' },
+      { key: 'Signing', value: 'Ed25519 + mount namespace' },
+      { key: 'Runtime', value: 'libkait_art · system_core' },
+    ],
   },
   {
     tab: 'Saring',
     title: 'Saring & Padat',
     summary:
-      '34 ns lock-free DNS sinkhole inside netd (500k+ domains in 579 KB shared memory) with BBRv2/BPF gaming DSCP EF and adaptive F2FS ZSTD.',
-    spec: 'mphf-mmap + XOR-8  ·  android_system_netd  ·  android_system_vold',
+      'Lock-free Rust DNS sinkhole inside netd using shared-memory hashing, paired with BBRv2/BPF gaming QoS and adaptive F2FS ZSTD storage.',
+    demoHint: 'Interactive demo · Click to test filter lookup',
+    tableRows: [
+      { key: 'Lookup', value: 'mphf-mmap + XOR-8 filter' },
+      { key: 'Network', value: 'BBRv2 · BPF gaming DSCP EF' },
+      { key: 'Storage', value: 'Adaptive F2FS ZSTD (vold)' },
+    ],
   },
   {
     tab: 'Laras',
     title: 'Laras & Tabir',
     summary:
-      'On-demand Material 3 Expressive OKLab studio with location permissions stripped at build time, alongside Tabir identity spoof and zero-buffer sensor shield.',
-    spec: 'org.yasvara.laras  ·  tools:node="remove"  ·  0 idle daemons',
+      'On-demand Material 3 Expressive OKLab studio with location permissions stripped at build time, alongside Tabir identity spoof and sensor shield.',
+    demoHint: 'Interactive demo · Drag pin to test Tabir coordinates',
+    tableRows: [
+      { key: 'Package', value: 'org.yasvara.laras' },
+      { key: 'Manifest', value: 'Location stripped at build' },
+      { key: 'Shield', value: 'Tabir spoof · sensor isolation' },
+    ],
   },
 ] as const;
 
@@ -128,31 +223,31 @@ export const BENTO_SUBSYSTEMS: readonly BentoSubsystemSpec[] = [
     id: 'nada',
     shaderIndex: 0,
     title: 'Nada',
-    shortSpec: 'Inline 0-frame FastMixer Rust DSP in ~8 µs.',
+    shortSpec: 'Inline FastMixer Rust audio DSP with zero frame latency.',
     detailSummary:
-      '10-band biquad EQ, Haas crossfeed, and brick-wall limiter running inline inside FastMixer via libyasvara_dsp with zero added frame latency.',
+      'Multi-band biquad EQ, Haas crossfeed, and brick-wall limiter running inline inside FastMixer via libyasvara_dsp with no added audio buffer delay.',
     service: 'libyasvara_dsp  ·  android_frameworks_native',
-    permission: 'Rule 0: 1 atomic load when disabled',
+    permission: 'Rust inline FastMixer · disabled path bypassed',
   },
   {
     id: 'hentak',
     shaderIndex: 1,
     title: 'Hentak',
-    shortSpec: 'Hexagon CDSP v73 NPU directional haptics.',
+    shortSpec: 'Hexagon CDSP NPU directional audio-to-haptics.',
     detailSummary:
-      'Extracts real-time game audio transients and runs 0.25 ms inference on Qualcomm Hexagon CDSP v73 to synthesize directional QTI haptics.',
+      'Extracts real-time game audio transients on Qualcomm Hexagon CDSP to synthesize directional QTI haptics.',
     service: 'android_vendor_qcom_opensource_vibrator',
-    permission: 'Hexagon CDSP v73 · 0.25 ms inference',
+    permission: 'Hexagon CDSP NPU offload',
   },
   {
     id: 'pentas',
     shaderIndex: 2,
     title: 'Pentas',
-    shortSpec: 'In-game sidebar & 3.4 µs NEON Pantau HUD.',
+    shortSpec: 'In-game sidebar & NEON Pantau overlay HUD.',
     detailSummary:
-      'Live per-game controls for Luwes, Kelir, and Lepas paired with lock-free NEON seqlock telemetry. Runs zero sidebar code when idle.',
+      'Live per-game controls for Luwes, Kelir, and Lepas paired with lock-free NEON seqlock telemetry. Runs no background sidebar when idle.',
     service: 'android_packages_apps_Pentas  ·  libyasvara_telemetry',
-    permission: 'Zero background sidebar process',
+    permission: 'On-demand in-game sidebar',
   },
   {
     id: 'thermal',
@@ -162,7 +257,7 @@ export const BENTO_SUBSYSTEMS: readonly BentoSubsystemSpec[] = [
     detailSummary:
       'Replaces proprietary Xiaomi thermal blobs with a transparent, dependency-free Rust thermal and charging policy engine.',
     service: 'android_hardware_xiaomi_thermal',
-    permission: 'Rust opt-level=3, lto=true',
+    permission: 'Built in Rust (LTO release)',
   },
   {
     id: 'rekam',
@@ -170,7 +265,7 @@ export const BENTO_SUBSYSTEMS: readonly BentoSubsystemSpec[] = [
     title: 'Rekam',
     shortSpec: 'Hardware recorder & internal scene streamer.',
     detailSummary:
-      'Low-overhead hardware screen capture and internal game-scene audio/video streaming designed for zero gameplay frame drops.',
+      'Low-overhead hardware screen capture and internal game-scene audio/video streaming designed for smooth gameplay.',
     service: 'android_packages_apps_Rekam',
     permission: 'Direct hardware encoder path',
   },
@@ -178,10 +273,10 @@ export const BENTO_SUBSYSTEMS: readonly BentoSubsystemSpec[] = [
 
 export const SECURITY_ROWS: readonly SecurityRowSpec[] = [
   {
-    domain: 'Rule 0 overhead',
-    enforcement: '1 relaxed atomic load',
+    domain: 'Rule 0 architecture',
+    enforcement: 'Relaxed atomic guard',
     detail:
-      'AOSP C/C++ call sites take at most a 1–20 line extern "C" shim; disabled paths cost 0 ns, 0 heap allocations, and 0 background daemons.',
+      'AOSP C/C++ call sites take minimal extern "C" shims into Rust; disabled paths perform no heap allocations and spawn no idle daemons.',
   },
   {
     domain: 'Capability & signing',
@@ -199,7 +294,7 @@ export const SECURITY_ROWS: readonly SecurityRowSpec[] = [
     domain: 'Maintainer tooling',
     enforcement: 'yv · kawal (Rust CLI)',
     detail:
-      'yv performs CoW in-OS super kernel flashing with ELF DT_NEEDED guards; kawal runs 16-gate kernel merge, DTB, KABI, and rawdump forensics.',
+      'yv performs CoW in-OS super kernel flashing with ELF DT_NEEDED guards; kawal audits kernel merges, DTB, KABI, and rawdump forensics.',
   },
 ] as const;
 

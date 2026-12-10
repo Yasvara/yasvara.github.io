@@ -298,15 +298,30 @@ export class SandboxOverlayRenderer {
     sdf.push({ x: 0, y: 0, w: viewportW, h: viewportH, fill: p.surface });
 
     // 2. Top Studio Bar (100% dynamic app tabs from `state.bundle.apps`)
-    const barH = 58;
-    const padX = isDesktop ? 36 : 16;
+    const barH = isDesktop ? 58 : 60;
+    const padX = isDesktop ? 36 : 14;
     sdf.push({ x: 0, y: 0, w: viewportW, h: barH, fill: p.surfaceContainerLow });
     sdf.push({ x: 0, y: barH - 1, w: viewportW, h: 1, fill: withAlpha(p.outlineVariant, 0.65) });
 
+    const btnSize = isDesktop ? 38 : 40;
+    const btnGap = isDesktop ? 10 : 8;
+    const closeRect: Rect = {
+      x: viewportW - padX - btnSize,
+      y: Math.round((barH - btnSize) * 0.5),
+      w: btnSize,
+      h: btnSize,
+    };
+    const modeRect: Rect = { x: closeRect.x - btnSize - btnGap, y: closeRect.y, w: btnSize, h: btnSize };
+    const recompileW = isDesktop ? 134 : btnSize;
+    const recompileRect: Rect = { x: modeRect.x - recompileW - btnGap, y: closeRect.y, w: recompileW, h: btnSize };
+
     const apps = state.bundle.apps;
-    const tabW = Math.min(120, Math.max(88, Math.floor(240 / Math.max(1, apps.length))));
-    const segW = Math.max(112, apps.length * tabW + 8);
-    const segH = 38;
+    const availSegW = isDesktop ? 248 : Math.max(128, recompileRect.x - padX - 10);
+    const tabW = isDesktop
+      ? Math.min(120, Math.max(88, Math.floor(240 / Math.max(1, apps.length))))
+      : Math.min(96, Math.max(58, Math.floor((availSegW - 8) / Math.max(1, apps.length))));
+    const segW = Math.min(availSegW, Math.max(112, apps.length * tabW + 8));
+    const segH = isDesktop ? 38 : 40;
     const segX = padX;
     const segY = Math.round((barH - segH) * 0.5);
     sdf.push({ x: segX, y: segY, w: segW, h: segH, radius: segH * 0.5, fill: p.surfaceContainerHigh });
@@ -327,7 +342,7 @@ export class SandboxOverlayRenderer {
         FONT_LABEL,
         active ? p.onPrimary : p.onSurfaceVariant,
         'center',
-        tabW - 12,
+        tabW - 10,
       );
       this.controls.push({
         id: `sb-app-${app.appId}`,
@@ -345,7 +360,7 @@ export class SandboxOverlayRenderer {
       const simdTag = this.lastVmResult.wasmInfo?.simdEnabled ? 'WASM SIMD64x2' : 'WASM';
       const meta = `Universal Kotlin ${simdTag} · ${b.totalComposables} @Composables · ${b.totalAstNodes} AST · ${b.totalVectors} XML Vectors`;
       const metaLeft = segX + segW + 20;
-      const metaRight = viewportW - padX - 246;
+      const metaRight = recompileRect.x - 16;
       if (metaRight - metaLeft > 180) {
         text.drawText(
           meta,
@@ -359,17 +374,13 @@ export class SandboxOverlayRenderer {
       }
     }
 
-    const closeRect: Rect = { x: viewportW - padX - 38, y: Math.round((barH - 38) * 0.5), w: 38, h: 38 };
-    const modeRect: Rect = { x: closeRect.x - 48, y: closeRect.y, w: 38, h: 38 };
-    const recompileRect: Rect = { x: modeRect.x - 144, y: closeRect.y, w: 134, h: 38 };
-
     // Live In-Browser Universal Kotlin Recompiler button
     sdf.push({
       x: recompileRect.x,
       y: recompileRect.y,
       w: recompileRect.w,
       h: recompileRect.h,
-      radius: 19,
+      radius: recompileRect.h * 0.5,
       fill: this.recompiling
         ? p.tertiaryContainer
         : this.hoveredId === 'sb-recompile'
@@ -377,10 +388,10 @@ export class SandboxOverlayRenderer {
           : p.primaryContainer,
     });
     text.drawText(
-      this.recompiling ? 'Compiling…' : '↻ Recompile Live',
+      isDesktop ? (this.recompiling ? 'Compiling…' : '↻ Recompile Live') : this.recompiling ? '…' : '↻',
       recompileRect.x + recompileRect.w * 0.5,
-      recompileRect.y + 12,
-      FONT_SM,
+      recompileRect.y + (isDesktop ? 12 : 11),
+      isDesktop ? FONT_SM : { family: 'sans', weight: 700, size: 16 },
       this.hoveredId === 'sb-recompile' ? p.onPrimary : p.onPrimaryContainer,
       'center',
     );
@@ -414,16 +425,23 @@ export class SandboxOverlayRenderer {
       y: modeRect.y,
       w: modeRect.w,
       h: modeRect.h,
-      radius: 19,
+      radius: modeRect.h * 0.5,
       fill: this.hoveredId === 'sb-mode' ? p.surfaceContainerHighest : p.surfaceContainerHigh,
     });
-    sdf.pushIcon(SdfIconId.SunMoon, modeRect.x + 19, modeRect.y + 19, 17, p.primary, state.mode === 'dark' ? 1 : 0);
+    sdf.pushIcon(
+      SdfIconId.SunMoon,
+      modeRect.x + modeRect.w * 0.5,
+      modeRect.y + modeRect.h * 0.5,
+      17,
+      p.primary,
+      state.mode === 'dark' ? 1 : 0,
+    );
     this.controls.push({
       id: 'sb-mode',
       rect: modeRect,
       action: () => {
         state.mode = state.mode === 'dark' ? 'light' : 'dark';
-        cb.onSyncPalette(modeRect.x + 19, modeRect.y + 19);
+        cb.onSyncPalette(modeRect.x + modeRect.w * 0.5, modeRect.y + modeRect.h * 0.5);
       },
     });
 
@@ -432,10 +450,10 @@ export class SandboxOverlayRenderer {
       y: closeRect.y,
       w: closeRect.w,
       h: closeRect.h,
-      radius: 19,
+      radius: closeRect.h * 0.5,
       fill: this.hoveredId === 'sb-close' ? p.surfaceContainerHighest : p.surfaceContainerHigh,
     });
-    sdf.pushIcon(SdfIconId.Close, closeRect.x + 19, closeRect.y + 19, 14, p.onSurface);
+    sdf.pushIcon(SdfIconId.Close, closeRect.x + closeRect.w * 0.5, closeRect.y + closeRect.h * 0.5, 14, p.onSurface);
     this.controls.push({
       id: 'sb-close',
       rect: closeRect,
@@ -445,7 +463,7 @@ export class SandboxOverlayRenderer {
     // 3. Stage Geometry: Portrait POCO F7 Hardware Shell + Right Universal Inspector
     const contentTop = barH + (isDesktop ? 20 : 10);
     const contentH = viewportH - contentTop - (isDesktop ? 20 : 10);
-    const phoneW = isDesktop ? Math.min(392, Math.floor(viewportW * 0.34)) : Math.min(372, viewportW - 24);
+    const phoneW = isDesktop ? Math.min(392, Math.floor(viewportW * 0.34)) : Math.min(378, viewportW - 16);
     const phoneH = Math.min(776, contentH);
     const gap = 36;
     const rightW = isDesktop ? Math.min(548, viewportW - phoneW - gap - 92) : 0;
@@ -453,8 +471,8 @@ export class SandboxOverlayRenderer {
     const phoneX = Math.round((viewportW - totalW) * 0.5);
     const phoneY = contentTop + Math.round((contentH - phoneH) * 0.5);
 
-    const bezel = 10;
-    const outerR = 38;
+    const bezel = isDesktop ? 10 : 8;
+    const outerR = isDesktop ? 38 : 30;
     sdf.push({
       x: phoneX,
       y: phoneY,

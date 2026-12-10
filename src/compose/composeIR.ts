@@ -38,6 +38,16 @@ export type KExpr =
     }
   | { readonly k: 'if'; readonly cond: KExpr; readonly thenB: readonly KStmt[]; readonly elseB?: readonly KStmt[] }
   | { readonly k: 'when'; readonly subj?: KExpr; readonly branches: readonly KWhenBranch[] }
+  | {
+      readonly k: 'try';
+      readonly tryB: readonly KStmt[];
+      readonly catchVar?: string;
+      readonly catchB?: readonly KStmt[];
+      readonly finallyB?: readonly KStmt[];
+    }
+  | { readonly k: 'return'; readonly value?: KExpr }
+  | { readonly k: 'continue' }
+  | { readonly k: 'break' }
   | KLambdaExpr;
 
 export interface KLambdaExpr {
@@ -63,7 +73,9 @@ export type KStmt =
   | { readonly k: 'if'; readonly cond: KExpr; readonly thenB: readonly KStmt[]; readonly elseB?: readonly KStmt[] }
   | { readonly k: 'when'; readonly subj?: KExpr; readonly branches: readonly KWhenBranch[] }
   | { readonly k: 'for'; readonly itemVar: string; readonly iter: KExpr; readonly body: readonly KStmt[] }
-  | { readonly k: 'return'; readonly value?: KExpr };
+  | { readonly k: 'return'; readonly value?: KExpr }
+  | { readonly k: 'continue' }
+  | { readonly k: 'break' };
 
 // ---------------------------------------------------------------------------
 // 3. Universal Kotlin Module Declarations (Auto-Discovered from ANY Repo)

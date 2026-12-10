@@ -44,20 +44,14 @@ export function computeScrollChoreography(
   const archTravel = Math.max(1, bounds.archEnd - bounds.archStart - viewportH);
   const archRaw = clamp((y - bounds.archStart) / archTravel, 0, 1);
   const archChapterFloat = archRaw * 3;
-  const archChapterIndex = clamp(Math.floor(archChapterFloat + 0.0001), 0, 3);
-  const archLocalProgress =
-    archChapterIndex === 3
-      ? clamp((archRaw - 0.75) / 0.25, 0, 1)
-      : clamp(archChapterFloat - archChapterIndex, 0, 1);
+  const archChapterIndex = clamp(Math.floor(archRaw * 4), 0, 3);
+  const archLocalProgress = clamp(archRaw * 4 - archChapterIndex, 0, 1);
 
   const privacyTravel = Math.max(1, bounds.privacyEnd - bounds.privacyStart - viewportH);
   const privacyRaw = clamp((y - bounds.privacyStart) / privacyTravel, 0, 1);
   const privacyChapterFloat = privacyRaw * 2;
-  const privacyChapterIndex = clamp(Math.floor(privacyChapterFloat + 0.0001), 0, 2);
-  const privacyLocalProgress =
-    privacyChapterIndex === 2
-      ? clamp((privacyRaw - 0.666) / 0.334, 0, 1)
-      : clamp(privacyChapterFloat - privacyChapterIndex, 0, 1);
+  const privacyChapterIndex = clamp(Math.floor(privacyRaw * 3), 0, 2);
+  const privacyLocalProgress = clamp(privacyRaw * 3 - privacyChapterIndex, 0, 1);
 
   const probe = y + viewportH * 0.32;
   let activeAct = 1;

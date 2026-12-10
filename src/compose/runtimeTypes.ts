@@ -640,6 +640,10 @@ export class ReturnSignal {
   constructor(public readonly value: unknown) {}
 }
 
+export class ContinueSignal {}
+
+export class BreakSignal {}
+
 
 export function formatKotlinString(fmt: string, args: unknown[]): string {
   let idx = 0;

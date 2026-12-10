@@ -262,7 +262,11 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
   };
 
   const onPointerDown = (e: PointerEvent): void => {
-    canvas.setPointerCapture?.(e.pointerId);
+    try {
+      canvas.setPointerCapture?.(e.pointerId);
+    } catch {
+      // Pointer may be synthetic or already inactive on mobile WebViews
+    }
     const rect = canvas.getBoundingClientRect();
     dispatch({
       type: 'pointerdown',

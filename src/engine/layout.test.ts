@@ -19,7 +19,9 @@ test('computePageLayout produces strictly ordered non-overlapping acts across de
     assert.ok(b.archStart > b.heroEnd, `${w}x${h} arch after hero`);
     assert.ok(b.privacyStart > b.archEnd, `${w}x${h} privacy after arch`);
     assert.ok(b.bentoStart > b.privacyEnd, `${w}x${h} bento after privacy`);
-    assert.ok(b.securityStart > b.bentoEnd, `${w}x${h} security after bento`);
+    assert.equal(layout.lepasGames.rows.length, 7, `${w}x${h} all 7 Lepas 120 FPS table rows`);
+    assert.ok(layout.lepasGames.headerY > b.bentoEnd, `${w}x${h} lepasGames after bento`);
+    assert.ok(b.securityStart > layout.lepasGames.endY, `${w}x${h} security after lepasGames`);
     assert.ok(b.releasesStart > b.securityEnd, `${w}x${h} releases after security`);
     assert.ok(b.footerStart > b.releasesEnd, `${w}x${h} footer after releases`);
     assert.ok(b.totalHeight > b.footerStart, `${w}x${h} totalHeight covers footer`);
@@ -86,3 +88,58 @@ test('hitTestLayout resolves seed dots, mode toggle, hero CTAs, and Bento cards 
   assert.equal(bentoHit?.kind, 'bento-card');
   assert.equal(bentoHit?.index, 0);
 });
+
+test('mobile layout includes floating bottom toolbar + squircle FAB within 15% sticky viewport cap', () => {
+  const layout = computePageLayout(390, 844, FALLBACK_REPOS.length);
+  assert.ok(layout.mobileToolbar !== null, 'mobile toolbar should exist at 390x844');
+  const tb = layout.mobileToolbar!;
+  assert.equal(tb.tabs.length, 4);
+  assert.ok(tb.fab.w >= 48 && tb.fab.h >= 48, 'FAB meets >= 48px touch target');
+  assert.ok(tb.pill.x >= 0 && tb.fab.x + tb.fab.w <= 390, 'toolbar + FAB stay inside viewport');
+
+  // Combined sticky chrome (integrated top bar + bottom toolbar) stays under 15% of 844px
+  const combinedStickyRatio = (layout.nav.pill.h + tb.pill.h) / 844;
+  assert.ok(
+    combinedStickyRatio < 0.15,
+    `combined sticky ratio ${combinedStickyRatio.toFixed(3)} exceeds 15% cap`,
+  );
+
+  // Hit-testing resolves floating toolbar tab and FAB
+  const targets = buildHitTargets(layout, FALLBACK_REPOS, false);
+  const archTab = tb.tabs[1];
+  const tabHit = hitTestLayout(
+    archTab.rect.x + archTab.rect.w * 0.5,
+    archTab.rect.y + archTab.rect.h * 0.5,
+    0,
+    layout,
+    targets,
+    false,
+    0,
+    false,
+    0,
+    false,
+    0,
+  );
+  assert.equal(tabHit?.kind, 'nav-item');
+  assert.equal(tabHit?.index, 1);
+
+  const fabHit = hitTestLayout(
+    tb.fab.x + tb.fab.w * 0.5,
+    tb.fab.y + tb.fab.h * 0.5,
+    0,
+    layout,
+    targets,
+    false,
+    0,
+    false,
+    0,
+    false,
+    0,
+  );
+  assert.equal(fabHit?.kind, 'sandbox-launch');
+
+  // Desktop does not render mobile floating toolbar
+  const desktop = computePageLayout(1440, 900, FALLBACK_REPOS.length);
+  assert.equal(desktop.mobileToolbar, null);
+});
+

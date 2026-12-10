@@ -10,6 +10,7 @@ export const enum SdfShapeType {
   ExpressiveMorph = 1,
   LiquidMetaball = 2,
   Icon = 3,
+  PerCornerRect = 4,
 }
 
 export const enum SdfIconId {
@@ -22,6 +23,10 @@ export const enum SdfIconId {
   Close = 6,
   Telemetry = 7,
   ChevronRight = 8,
+  Play = 9,
+  RustGear = 10,
+  Vulkan = 11,
+  Android = 12,
 }
 
 export interface SdfInstanceOptions {
@@ -134,6 +139,15 @@ float sdRoundedBox(vec2 p, vec2 b, float r) {
   return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - cr;
 }
 
+float sdRoundedBox4(vec2 p, vec2 b, vec4 r) {
+  // r = (rTL, rTR, rBR, rBL) in screen space (+y down)
+  vec2 rx = (p.x > 0.0) ? vec2(r.y, r.z) : vec2(r.x, r.w);
+  float cr = (p.y > 0.0) ? rx.y : rx.x;
+  cr = min(cr, min(b.x, b.y));
+  vec2 q = abs(p) - b + vec2(cr);
+  return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - cr;
+}
+
 float sdSegment(vec2 p, vec2 a, vec2 b) {
   vec2 pa = p - a;
   vec2 ba = b - a;
@@ -234,11 +248,82 @@ float sdIcon(vec2 p, float s, float iconId, float param) {
     float d2 = sdSegment(q, vec2(0.16, 0.48), vec2(0.38, 0.06)) - 0.11;
     float e = sdSegment(q, vec2(0.38, 0.06), vec2(0.72, 0.06)) - 0.11;
     return min(min(min(a, b), min(c, d2)), e) * s;
-  } else {
+  } else if (iconId < 8.5) {
     // 8: Chevron Right
     float a = sdSegment(q, vec2(-0.22, -0.44), vec2(0.26, 0.0)) - stroke;
     float b = sdSegment(q, vec2(0.26, 0.0), vec2(-0.22, 0.44)) - stroke;
     return min(a, b) * s;
+  } else if (iconId < 9.5) {
+    // 9: Filled rounded Play triangle (pointing right)
+    vec2 p0 = vec2(-0.34, -0.46);
+    vec2 p1 = vec2(-0.34, 0.46);
+    vec2 p2 = vec2(0.50, 0.0);
+    vec2 e0 = p1 - p0, e1 = p2 - p1, e2 = p0 - p2;
+    vec2 v0 = q - p0, v1 = q - p1, v2 = q - p2;
+    vec2 pq0 = v0 - e0 * clamp(dot(v0, e0) / dot(e0, e0), 0.0, 1.0);
+    vec2 pq1 = v1 - e1 * clamp(dot(v1, e1) / dot(e1, e1), 0.0, 1.0);
+    vec2 pq2 = v2 - e2 * clamp(dot(v2, e2) / dot(e2, e2), 0.0, 1.0);
+    float sg = sign(e0.x * e2.y - e0.y * e2.x);
+    vec2 dd = min(
+      min(
+        vec2(dot(pq0, pq0), sg * (v0.x * e0.y - v0.y * e0.x)),
+        vec2(dot(pq1, pq1), sg * (v1.x * e1.y - v1.y * e1.x))
+      ),
+      vec2(dot(pq2, pq2), sg * (v2.x * e2.y - v2.y * e2.x))
+    );
+    return (-sqrt(dd.x) * sign(dd.y) - 0.11) * s;
+  } else if (iconId < 10.5) {
+    // 10: Animated WebGL2 Rust Cog (param = rotation angle in radians)
+    // Outer machined 12-tooth gear ring with 5 bolt holes + counter-rotating inner kinetic hub!
+    float ca = cos(param);
+    float sa = sin(param);
+    vec2 rq = mat2(ca, -sa, sa, ca) * q;
+    float r = length(rq);
+    float ang = atan(rq.y, rq.x);
+
+    // 12 crisp machined gear teeth
+    float toothWave = clamp(cos(12.0 * ang) * 2.4, -1.0, 1.0);
+    float outerR = 0.80 + 0.11 * toothWave;
+    float outerGear = r - outerR;
+    float innerBore = r - 0.44;
+    float ring = max(outerGear, -innerBore);
+
+    // 5 circular bolt holes stamped around flange
+    float holeSector = 6.2831853 / 5.0;
+    float ha = mod(ang + holeSector * 0.5, holeSector) - holeSector * 0.5;
+    vec2 hp = vec2(cos(ha), sin(ha)) * r;
+    float boltHole = length(hp - vec2(0.62, 0.0)) - 0.075;
+    ring = max(ring, -boltHole);
+
+    // Counter-rotating inner 3-spoke kinetic rotor (machined precision feel)
+    float cb = cos(-param * 1.5);
+    float sb = sin(-param * 1.5);
+    vec2 iq = mat2(cb, -sb, sb, cb) * q;
+    float iAng = atan(iq.y, iq.x);
+    float spokeSec = 6.2831853 / 3.0;
+    float isa = mod(iAng + spokeSec * 0.5, spokeSec) - spokeSec * 0.5;
+    vec2 isp = vec2(cos(isa), sin(isa)) * length(iq);
+    float spoke = sdSegment(isp, vec2(0.10, 0.0), vec2(0.32, 0.0)) - 0.062;
+    float hub = abs(length(iq) - 0.14) - 0.055;
+    float innerRotor = min(spoke, hub);
+
+    return min(ring, innerRotor) * s;
+  } else if (iconId < 11.5) {
+    // 11: Vulkan-inspired geometric V-prism frame glyph
+    float lLeg = sdSegment(q, vec2(-0.56, -0.44), vec2(0.0, 0.54)) - 0.125;
+    float rLeg = sdSegment(q, vec2(0.56, -0.44), vec2(0.0, 0.54)) - 0.125;
+    float arc = abs(length(q - vec2(0.0, -0.28)) - 0.50) - 0.075;
+    arc = max(arc, q.y + 0.18);
+    return min(min(lLeg, rLeg), arc) * s;
+  } else {
+    // 12: Clean Android dome head + antennae + eyes
+    float dome = max(length(q - vec2(0.0, 0.36)) - 0.68, q.y - 0.36);
+    float antL = sdSegment(q, vec2(-0.28, -0.24), vec2(-0.50, -0.58)) - 0.07;
+    float antR = sdSegment(q, vec2(0.28, -0.24), vec2(0.50, -0.58)) - 0.07;
+    float eyeL = length(q - vec2(-0.24, 0.08)) - 0.085;
+    float eyeR = length(q - vec2(0.24, 0.08)) - 0.085;
+    float head = min(dome, min(antL, antR));
+    return max(head, -min(eyeL, eyeR)) * s;
   }
 }
 
@@ -274,10 +359,13 @@ void main() {
     vec2 trailHalf = vec2(max(4.0, vExtra.y), vHalfSize.y * 0.92);
     float d2 = sdRoundedBox(vLocalPx - trailOffset, trailHalf, radius);
     d = smin(d1, d2, max(2.0, vExtra.z));
-  } else {
+  } else if (shapeType < 3.5) {
     // 3: Analytic SDF Vector Icon
     float s = min(vHalfSize.x, vHalfSize.y);
     d = sdIcon(vLocalPx, s, vExtra.x, vExtra.y);
+  } else {
+    // 4: M3 Expressive Per-Corner Rounded Box (vExtra = rTL, rTR, rBR, rBL)
+    d = sdRoundedBox4(vLocalPx, vHalfSize, vExtra);
   }
 
   float aa = max(fwidth(d), 0.75);

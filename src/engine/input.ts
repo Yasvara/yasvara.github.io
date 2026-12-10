@@ -44,9 +44,18 @@ export class InputController {
   };
 
   private activePointerId: number | null = null;
+  private activePointerType = 'mouse';
+  private startX = 0;
+  private startY = 0;
   private lastX = 0;
   private lastY = 0;
-  private dragMode: 'none' | 'phone' | 'samar' | 'touch-scroll' = 'none';
+  private dragMode:
+    | 'none'
+    | 'phone'
+    | 'samar'
+    | 'touch-scroll'
+    | 'touch-pending-phone'
+    | 'touch-pending-samar' = 'none';
   private movedDistance = 0;
   private lastCursor = 'default';
 
@@ -68,8 +77,11 @@ export class InputController {
 
   public handlePointerDown(pointerId: number, x: number, y: number, pointerType: string): void {
     this.activePointerId = pointerId;
+    this.activePointerType = pointerType;
     this.pointerX = x;
     this.pointerY = y;
+    this.startX = x;
+    this.startY = y;
     this.lastX = x;
     this.lastY = y;
     this.movedDistance = 0;
@@ -79,13 +91,22 @@ export class InputController {
     this.pressedTarget = hit;
 
     if (hit && hit.kind === 'phone-drag') {
-      this.dragMode = 'phone';
-      this.setCursor('grabbing');
+      if (pointerType === 'touch') {
+        // Never hijack vertical page scrolling on touchscreens; wait for axis disambiguation.
+        this.dragMode = 'touch-pending-phone';
+      } else {
+        this.dragMode = 'phone';
+        this.setCursor('grabbing');
+      }
     } else if (hit && hit.kind === 'privacy-stage') {
-      this.dragMode = 'samar';
-      const nx = (x - hit.rect.x) / Math.max(1, hit.rect.w);
-      const ny = (y - hit.rect.y) / Math.max(1, hit.rect.h);
-      this.cb.onSamarDrag(nx, ny);
+      if (pointerType === 'touch') {
+        this.dragMode = 'touch-pending-samar';
+      } else {
+        this.dragMode = 'samar';
+        const nx = (x - hit.rect.x) / Math.max(1, hit.rect.w);
+        const ny = (y - hit.rect.y) / Math.max(1, hit.rect.h);
+        this.cb.onSamarDrag(nx, ny);
+      }
     } else if (pointerType === 'touch') {
       this.dragMode = 'touch-scroll';
       this.cb.onTouchScrollStart();
@@ -113,8 +134,40 @@ export class InputController {
 
     if (this.activePointerId === pointerId) {
       this.movedDistance += Math.hypot(dx, dy);
+
+      if (this.dragMode === 'touch-pending-phone' || this.dragMode === 'touch-pending-samar') {
+        const totalDx = x - this.startX;
+        const totalDy = y - this.startY;
+        if (Math.hypot(totalDx, totalDy) >= 7) {
+          // Only lock to 3D spin / Samar horizontal drag when swipe is decisively horizontal.
+          if (Math.abs(totalDx) > Math.abs(totalDy) * 1.45) {
+            if (this.dragMode === 'touch-pending-phone') {
+              this.dragMode = 'phone';
+              this.cb.onPhoneDrag(totalDx, 0);
+            } else {
+              this.dragMode = 'samar';
+              if (this.pressedTarget) {
+                const r = this.pressedTarget.rect;
+                const nx = (x - r.x) / Math.max(1, r.w);
+                const ny = (y - r.y) / Math.max(1, r.h);
+                this.cb.onSamarDrag(nx, ny);
+              }
+            }
+          } else {
+            this.dragMode = 'touch-scroll';
+            this.cb.onTouchScrollStart();
+            this.cb.onTouchScrollMove(-totalDy);
+          }
+          this.cb.onAnyActivity();
+        }
+        this.lastX = x;
+        this.lastY = y;
+        return;
+      }
+
       if (this.dragMode === 'phone') {
-        this.cb.onPhoneDrag(dx, dy);
+        // On touch, lock to horizontal yaw so vertical jitter never fights scrolling
+        this.cb.onPhoneDrag(dx, this.activePointerType === 'touch' ? 0 : dy);
         this.cb.onAnyActivity();
       } else if (this.dragMode === 'samar' && this.pressedTarget) {
         const r = this.pressedTarget.rect;
@@ -155,6 +208,7 @@ export class InputController {
     }
 
     this.activePointerId = null;
+    this.activePointerType = 'mouse';
     this.dragMode = 'none';
     this.pressedTarget = null;
     this.hoveredTarget = hit;

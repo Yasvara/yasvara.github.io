@@ -3,19 +3,195 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Yasvara OS — CodeLinaro QSSI 17.0 &amp; framefx for POCO F7</title>
-    <meta name="description" content="Official WebGL2 website for Yasvara OS — performance-engineered AOSP on CodeLinaro QSSI 17.0 with framefx Vulkan frame generation, Hexagon NPU haptics, and Rule 0 Rust native subsystems." />
-    <meta property="og:title" content="Yasvara OS — CodeLinaro QSSI 17.0 &amp; framefx" />
-    <meta property="og:description" content="Performance-engineered AOSP built on Rule 0 Rust subsystems, in-process Vulkan frame generation (Lapis, Luwes, Kelir, Lepas), and zero off-path overhead." />
+    <title>Yasvara AOSP — 120 FPS Custom ROM &amp; framefx for POCO F7</title>
+    <meta
+      name="description"
+      content="Yasvara AOSP for POCO F7 (onyx): CodeLinaro QSSI 17.0 Rust-native custom ROM with framefx Vulkan frame generation and Lepas 120 FPS unlocker for Unreal Engine, Delta Force, Roblox, Genshin Impact, Honkai: Star Rail, ZZZ, and Wuthering Waves."
+    />
+    <meta
+      name="keywords"
+      content="Yasvara AOSP, POCO F7 AOSP, POCO F7 custom ROM, onyx AOSP, QSSI 17.0, framefx, Lepas 120 FPS unlocker, Luwes Vulkan frame generation, Genshin Impact 120 FPS Android, Wuthering Waves 120 FPS, Delta Force 120 FPS, Honkai Star Rail 120 FPS, Zenless Zone Zero ZZZ 120 FPS, Roblox 120 FPS, Unreal Engine 120 FPS Android, Rust Android ROM"
+    />
+    <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large" />
+    <link rel="canonical" href="https://yasvara.github.io/" />
+
+    <!-- OpenGraph Social Card -->
     <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Yasvara AOSP" />
     <meta property="og:url" content="https://yasvara.github.io/" />
+    <meta property="og:title" content="Yasvara AOSP — 120 FPS Custom ROM &amp; framefx for POCO F7" />
+    <meta
+      property="og:description"
+      content="Rust-native AOSP for POCO F7 with in-process Vulkan frame generation (Lapis, Luwes, Kelir) and Lepas 120 FPS unlocker for all Unreal Engine games, Delta Force, Roblox, Genshin Impact, Honkai: Star Rail, ZZZ, and Wuthering Waves."
+    />
+    <meta property="og:image" content="https://yasvara.github.io/assets/framefx/lapis-gbuffer.jpg" />
+
+    <!-- Twitter / X Social Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Yasvara AOSP — 120 FPS Custom ROM &amp; framefx for POCO F7" />
+    <meta
+      name="twitter:description"
+      content="CodeLinaro QSSI 17.0 Rust-native AOSP for POCO F7 featuring framefx Vulkan frame generation and Lepas 120 FPS unlocker for Unreal Engine, Delta Force, Roblox, Genshin, Honkai, ZZZ &amp; Wuthering Waves."
+    />
+    <meta name="twitter:image" content="https://yasvara.github.io/assets/framefx/lapis-gbuffer.jpg" />
+
     <meta name="google-site-verification" content="P8sRdTqv-4XguaChv0mhYPyxw4lqVZZuqlwx59lu310" />
     <meta name="theme-color" content="#f5f9f2" />
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='10' fill='%232e6a44'/%3E%3Cpath d='M9 10.5L16 21.5L23 10.5' fill='none' stroke='%23f5f9f2' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='10' fill='%232e6a44'/%3E%3Cpath d='M9 10.5L16 21.5L23 10.5' fill='none' stroke='%23f5f9f2' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
+    />
+
+    <!-- Structured Data (Schema.org JSON-LD) for Rich Search Snippets -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "SoftwareApplication",
+            "name": "Yasvara AOSP",
+            "alternateName": "Yasvara AOSP QSSI 17.0",
+            "applicationCategory": "OperatingSystem",
+            "operatingSystem": "Android 17 (CodeLinaro QSSI 17.0)",
+            "softwareVersion": "yasvara-17.0",
+            "url": "https://yasvara.github.io/",
+            "downloadUrl": "https://github.com/Yasvara/android/tree/yasvara-17.0",
+            "codeRepository": "https://github.com/Yasvara",
+            "description": "Rust-native AOSP custom ROM for POCO F7 (onyx) featuring in-process Vulkan frame generation (Lapis, Luwes, Kelir) and Lepas 120 FPS unlocker.",
+            "featureList": [
+              "Full Rust native AOSP core subsystems",
+              "Lepas engine-agnostic 120 FPS unlocker",
+              "Luwes Vulkan frame generation & SGSR upscaling",
+              "Lapis runtime Vulkan render graph splitting",
+              "Kelir depth-aware post-processing strictly below HUD",
+              "Nada FastMixer Rust audio DSP",
+              "Hentak Hexagon CDSP directional haptics",
+              "Laras Material 3 Expressive OKLab studio"
+            ],
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD"
+            }
+          },
+          {
+            "@type": "ItemList",
+            "name": "Yasvara AOSP Lepas 120 FPS Supported Games",
+            "description": "Verified Android games unlocked to native 120 FPS via Yasvara AOSP Lepas structural heap fingerprinting without per-game offset tables.",
+            "numberOfItems": 7,
+            "itemListElement": [
+              { "@type": "ListItem", "position": 1, "name": "All Unreal Engine Games (UE4 / UE5) — 120 FPS" },
+              { "@type": "ListItem", "position": 2, "name": "Delta Force — 120 FPS" },
+              { "@type": "ListItem", "position": 3, "name": "Roblox — 120 FPS" },
+              { "@type": "ListItem", "position": 4, "name": "Genshin Impact — 120 FPS" },
+              { "@type": "ListItem", "position": 5, "name": "Honkai: Star Rail — 120 FPS" },
+              { "@type": "ListItem", "position": 6, "name": "Zenless Zone Zero (ZZZ) — 120 FPS" },
+              { "@type": "ListItem", "position": 7, "name": "Wuthering Waves — 120 FPS" }
+            ]
+          },
+          {
+            "@type": "FAQPage",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "Which games support 120 FPS on Yasvara AOSP Lepas?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yasvara AOSP Lepas unlocks native 120 FPS across All Unreal Engine Games (UE4/UE5), Delta Force, Roblox, Genshin Impact, Honkai: Star Rail, Zenless Zone Zero (ZZZ), and Wuthering Waves using engine-agnostic structural heap fingerprinting."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "What device does Yasvara AOSP support?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yasvara AOSP targets POCO F7 (codename onyx) on CodeLinaro QSSI 17.0 (branch yasvara-17.0) with an open-source Rust thermal engine (MiThermalEngine), Hexagon CDSP haptics (Hentak), and yv A/B CoW super flashing."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How does framefx work in Yasvara AOSP?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "framefx runs in-process inside the Vulkan pipeline: Lapis separates scene, depth, and UI passes at runtime; Luwes performs Vulkan frame generation strictly on the HUD-less scene; Kelir applies depth-aware shaders below the HUD; and Lepas unlocks native 120 FPS caps."
+                }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
     <style>html,body,canvas{margin:0;padding:0;width:100%;height:100%;overflow:hidden;display:block;touch-action:none}</style>
   </head>
   <body>
-    <canvas id="yasvara" aria-label="Yasvara OS Interactive WebGL2 Application"></canvas>
+    <canvas id="yasvara" aria-label="Yasvara AOSP Interactive Application">
+      <!-- Standard HTML5 Canvas Fallback Content: Crawlable by Search Engines & Accessible to Screen Readers -->
+      <main>
+        <header>
+          <h1>Yasvara AOSP — Rust-Native Custom ROM for POCO F7 (onyx)</h1>
+          <p>
+            CodeLinaro QSSI 17.0 (yasvara-17.0) AOSP distribution built on Rust native subsystems, in-process Vulkan
+            frame generation (framefx), and Lepas 120 FPS unlocking.
+          </p>
+        </header>
+
+        <section>
+          <h2>framefx Vulkan Pipeline: Lapis, Luwes, Kelir &amp; Lepas</h2>
+          <ul>
+            <li><strong>Lapis Render Graph:</strong> Runtime Vulkan render-graph splitting into Scene, Depth, Velocity, and UI passes without per-game offset tables.</li>
+            <li><strong>Luwes Frame Gen:</strong> Vulkan frame generation via Qualcomm AFME or compute optical flow plus SGSR upscaling strictly under the HUD.</li>
+            <li><strong>Kelir Depth Passes:</strong> Multi-node post-processing, 3D LUT bake, CAS, GTAO, DoF, depth fog, and ACES tonemapping below native UI.</li>
+            <li><strong>Lepas 120 FPS Unlocker:</strong> Engine-agnostic FPS cap unlocker using structural heap fingerprinting with clean process memory access.</li>
+          </ul>
+        </section>
+
+        <section>
+          <h2>Lepas Verified 120 FPS Supported Games</h2>
+          <table>
+            <thead>
+              <tr>
+                <th>Game</th>
+                <th>Engine</th>
+                <th>Unlock Method</th>
+                <th>Cap</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td>All Unreal Engine Games</td><td>UE4 / UE5</td><td>Universal Fingerprint</td><td>120 FPS</td></tr>
+              <tr><td>Delta Force</td><td>Unreal Engine</td><td>Native Unlock</td><td>120 FPS</td></tr>
+              <tr><td>Roblox</td><td>Luau / Vulkan</td><td>Refresh Unlock</td><td>120 FPS</td></tr>
+              <tr><td>Genshin Impact</td><td>Unity</td><td>Heap Fingerprint</td><td>120 FPS</td></tr>
+              <tr><td>Honkai: Star Rail</td><td>Unity</td><td>Heap Fingerprint</td><td>120 FPS</td></tr>
+              <tr><td>Zenless Zone Zero (ZZZ)</td><td>Unity</td><td>Heap Fingerprint</td><td>120 FPS</td></tr>
+              <tr><td>Wuthering Waves</td><td>Unreal Engine</td><td>Native Unlock</td><td>120 FPS</td></tr>
+            </tbody>
+          </table>
+        </section>
+
+        <section>
+          <h2>Rust Native Core &amp; Subsystems</h2>
+          <ul>
+            <li><strong>Akar &amp; Kait:</strong> Rust root capability broker with Ed25519 signature verification and native Zygote ART routing.</li>
+            <li><strong>Saring &amp; Padat:</strong> Lock-free Rust DNS sinkhole inside netd and adaptive F2FS compression.</li>
+            <li><strong>Laras &amp; Pentas:</strong> Material 3 Expressive OKLab theming studio and in-game sidebar HUD.</li>
+            <li><strong>Nada, Hentak, MiThermalEngine &amp; Rekam:</strong> FastMixer Rust audio DSP, Hexagon CDSP directional haptics, open-source Rust thermal/charging engine, and hardware game recorder.</li>
+          </ul>
+        </section>
+
+        <footer>
+          <h2>POCO F7 (onyx) Source &amp; Repositories</h2>
+          <p><code>repo init -u https://github.com/Yasvara/android -b yasvara-17.0 --git-lfs</code></p>
+          <p>
+            <a href="https://github.com/Yasvara/android/tree/yasvara-17.0">Yasvara AOSP Manifest (yasvara-17.0)</a> ·
+            <a href="https://github.com/Yasvara/android_frameworks_libs_framefx">framefx</a> ·
+            <a href="https://github.com/Yasvara/android_packages_apps_Pentas">Pentas</a> ·
+            <a href="https://github.com/Yasvara/android_packages_apps_Laras">Laras</a> ·
+            <a href="https://github.com/Yasvara">GitHub Organization</a>
+          </p>
+        </footer>
+      </main>
+    </canvas>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

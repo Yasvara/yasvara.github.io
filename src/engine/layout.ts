@@ -1,5 +1,5 @@
 import { ActBounds } from './scroll';
-import { BENTO_SUBSYSTEMS, NAV_ITEMS, SECURITY_ROWS } from '../data/content';
+import { BENTO_SUBSYSTEMS, LEPAS_SUPPORTED_GAMES, NAV_ITEMS, SECURITY_ROWS } from '../data/content';
 import { SeedId, YASVARA_SEEDS } from './m3Color';
 import { getYasvaraWasmKernel } from './wasmKernel';
 
@@ -20,6 +20,7 @@ export type HitTargetKind =
   | 'hero-download'
   | 'hero-github'
   | 'sandbox-launch'
+  | 'sandbox-pentas'
   | 'phone-drag'
   | 'arch-tab'
   | 'arch-stage'
@@ -32,8 +33,7 @@ export type HitTargetKind =
   | 'release-download'
   | 'release-copy-sha'
   | 'repo-row'
-  | 'footer-github'
-  | 'telemetry-toggle';
+  | 'footer-github';
 
 export interface HitTarget {
   readonly id: string;
@@ -55,12 +55,26 @@ export interface NavLayout {
   readonly compact: boolean;
 }
 
+export interface MobileToolbarTab {
+  readonly label: string;
+  readonly navIndex: number;
+  readonly rect: Rect;
+}
+
+export interface MobileToolbarLayout {
+  readonly pill: Rect;
+  readonly tabs: readonly MobileToolbarTab[];
+  readonly fab: Rect;
+}
+
 export interface HeroLayout {
   readonly leftCol: Rect;
   readonly phoneStage: Rect;
   readonly primaryCta: Rect;
   readonly secondaryCta: Rect;
   readonly sandboxBtn: Rect;
+  readonly sandboxPentasBtn: Rect;
+  readonly proofStrip: Rect | null;
 }
 
 export interface SplitStageLayout {
@@ -72,6 +86,14 @@ export interface SplitStageLayout {
 export interface BentoLayout {
   readonly headerY: number;
   readonly cards: readonly { readonly id: string; readonly rect: Rect; readonly shaderRect: Rect }[];
+}
+
+export interface LepasGamesLayout {
+  readonly headerY: number;
+  readonly endY: number;
+  readonly tableRect: Rect;
+  readonly headerRow: Rect;
+  readonly rows: readonly Rect[];
 }
 
 export interface SecurityLayout {
@@ -114,10 +136,12 @@ export interface PageLayout {
   readonly archStage: SplitStageLayout;
   readonly privacyStage: SplitStageLayout;
   readonly bento: BentoLayout;
+  readonly lepasGames: LepasGamesLayout;
   readonly security: SecurityLayout;
   readonly releases: ReleasesLayout;
   readonly footer: FooterLayout;
   readonly modal: ModalLayout;
+  readonly mobileToolbar: MobileToolbarLayout | null;
   readonly navScrollTargets: readonly number[];
 }
 
@@ -144,29 +168,29 @@ export function computePageLayout(
   const contentW = Math.min(maxContentW, w - padX * 2);
   const contentX = Math.round((w - contentW) * 0.5);
 
-  // Floating WebGL2 Pill Navbar
-  const navH = bp === 'mobile' ? 50 : 56;
-  const navTop = bp === 'mobile' ? 12 : 18;
-  const navW = bp === 'desktop' ? Math.min(1040, w - 56) : w - (bp === 'mobile' ? 20 : 40);
-  const navX = Math.round((w - navW) * 0.5);
+  // Top Navigation: Clean integrated M3 Top App Bar on mobile, floating pill on desktop/tablet
+  const navH = bp === 'mobile' ? 52 : 56;
+  const navTop = bp === 'mobile' ? 0 : 16;
+  const navW = bp === 'desktop' ? Math.min(1100, w - 56) : bp === 'tablet' ? w - 40 : w;
+  const navX = bp === 'mobile' ? 0 : Math.round((w - navW) * 0.5);
   const pill: Rect = { x: navX, y: navTop, w: navW, h: navH };
 
   const brand: Rect = {
-    x: navX + 14,
+    x: navX + (bp === 'mobile' ? 16 : 16),
     y: navTop + 8,
-    w: bp === 'mobile' ? 108 : 128,
+    w: bp === 'mobile' ? 112 : 128,
     h: navH - 16,
   };
 
-  const modeSize = bp === 'mobile' ? 32 : 36;
+  const modeSize = bp === 'mobile' ? 38 : 36;
   const modeToggle: Rect = {
-    x: navX + navW - modeSize - 10,
+    x: navX + navW - modeSize - (bp === 'mobile' ? 14 : 10),
     y: navTop + Math.round((navH - modeSize) * 0.5),
     w: modeSize,
     h: modeSize,
   };
 
-  const dotSize = bp === 'mobile' ? 22 : 24;
+  const dotSize = bp === 'mobile' ? 26 : 24;
   const dotGap = bp === 'mobile' ? 6 : 8;
   const dotsTotalW = YASVARA_SEEDS.length * dotSize + (YASVARA_SEEDS.length - 1) * dotGap;
   const dotsStartX = modeToggle.x - dotsTotalW - (bp === 'mobile' ? 10 : 16);
@@ -200,77 +224,133 @@ export function computePageLayout(
     }
   }
 
-  // ---- Act 1: Hero & POCO F7 (~185vh desktop, ~150vh mobile) ----
+  // Mobile M3 Expressive Floating Bottom Toolbar + Squircle FAB (combined sticky height <= 12.6% < 15%)
+  let mobileToolbar: MobileToolbarLayout | null = null;
+  const mobileBottomPad = bp === 'mobile' ? 78 : 0;
+  if (bp === 'mobile') {
+    const tbH = 54;
+    const tbY = h - tbH - 12;
+    const fabSize = 54;
+    const fabX = w - 16 - fabSize;
+    const tbPillX = 16;
+    const tbPillW = Math.max(200, fabX - tbPillX - 10);
+    const tbSpecs: readonly { label: string; navIndex: number }[] = [
+      { label: 'Home', navIndex: 0 },
+      { label: 'framefx', navIndex: 1 },
+      { label: 'Core', navIndex: 2 },
+      { label: 'F7', navIndex: 4 },
+    ];
+    const innerPad = 5;
+    const tabW = Math.floor((tbPillW - innerPad * 2) / tbSpecs.length);
+    const tabs: MobileToolbarTab[] = tbSpecs.map((spec, i) => ({
+      label: spec.label,
+      navIndex: spec.navIndex,
+      rect: {
+        x: tbPillX + innerPad + i * tabW,
+        y: tbY + 5,
+        w: i === tbSpecs.length - 1 ? tbPillW - innerPad * 2 - tabW * (tbSpecs.length - 1) : tabW,
+        h: tbH - 10,
+      },
+    }));
+    mobileToolbar = {
+      pill: { x: tbPillX, y: tbY, w: tbPillW, h: tbH },
+      tabs,
+      fab: { x: fabX, y: tbY, w: fabSize, h: fabSize },
+    };
+  }
+
+  // ---- Act 1: Hero & POCO F7 (~180vh desktop, snappy ~110vh mobile) ----
   const heroStart = 0;
-  const heroScrollSpan = bp === 'mobile' ? Math.round(h * 1.48) : Math.round(h * 1.85);
+  const heroScrollSpan = bp === 'mobile' ? Math.round(h * 1.1) : Math.round(h * 1.8);
   const heroEnd = heroStart + heroScrollSpan;
 
-  const topSafe = navTop + navH + (bp === 'mobile' ? 20 : 28);
+  const topSafe = navTop + navH + (bp === 'mobile' ? 14 : 28);
   let heroLeft: Rect;
   let phoneStage: Rect;
   let primaryCta: Rect;
   let secondaryCta: Rect;
+  let sandboxBtn: Rect;
+  let sandboxPentasBtn: Rect;
+  let proofStrip: Rect | null = null;
 
   if (bp === 'desktop') {
-    const leftW = Math.round(contentW * 0.48);
-    const rightW = contentW - leftW - 44;
-    const stageH = Math.max(460, h - topSafe - 36);
-    heroLeft = { x: contentX, y: topSafe + Math.round(stageH * 0.20), w: leftW, h: 320 };
-    phoneStage = { x: contentX + leftW + 44, y: topSafe, w: rightW, h: stageH };
-    primaryCta = { x: heroLeft.x, y: heroLeft.y + 216, w: 204, h: 52 };
-    secondaryCta = { x: heroLeft.x + 218, y: heroLeft.y + 216, w: 124, h: 52 };
+    const leftW = Math.round(contentW * 0.47);
+    const rightW = contentW - leftW - 36;
+    const stageH = Math.max(500, h - topSafe - 32);
+    heroLeft = { x: contentX, y: topSafe + Math.round(stageH * 0.14), w: leftW, h: 376 };
+    phoneStage = { x: contentX + leftW + 36, y: topSafe, w: rightW, h: stageH };
+    // M3 Expressive Connected Button Group (3px seam)
+    primaryCta = { x: heroLeft.x, y: heroLeft.y + 220, w: 208, h: 54 };
+    secondaryCta = { x: primaryCta.x + primaryCta.w + 3, y: heroLeft.y + 220, w: 132, h: 54 };
+    proofStrip = { x: heroLeft.x, y: primaryCta.y + primaryCta.h + 34, w: Math.min(480, leftW), h: 58 };
+    // Connected Dual-Demo Dock inside Hardware Showcase Card (Laras Studio + Pentas HUD, 3px seam)
+    const dockX = phoneStage.x + 14;
+    const dockW = phoneStage.w - 28;
+    const dockY = phoneStage.y + phoneStage.h - 14 - 62;
+    const halfW = Math.floor((dockW - 3) / 2);
+    sandboxBtn = { x: dockX, y: dockY, w: halfW, h: 62 };
+    sandboxPentasBtn = { x: dockX + halfW + 3, y: dockY, w: dockW - halfW - 3, h: 62 };
   } else if (bp === 'tablet') {
-    const leftW = Math.round(contentW * 0.52);
+    const leftW = Math.round(contentW * 0.50);
     const rightW = contentW - leftW - 24;
-    const stageH = Math.max(420, h - topSafe - 32);
-    heroLeft = { x: contentX, y: topSafe + 64, w: leftW, h: 320 };
+    const stageH = Math.max(460, h - topSafe - 32);
+    heroLeft = { x: contentX, y: topSafe + 56, w: leftW, h: 340 };
     phoneStage = { x: contentX + leftW + 24, y: topSafe, w: rightW, h: stageH };
-    primaryCta = { x: heroLeft.x, y: heroLeft.y + 214, w: 192, h: 48 };
-    secondaryCta = { x: heroLeft.x + 204, y: heroLeft.y + 214, w: 114, h: 48 };
+    primaryCta = { x: heroLeft.x, y: heroLeft.y + 214, w: 194, h: 50 };
+    secondaryCta = { x: primaryCta.x + primaryCta.w + 3, y: heroLeft.y + 214, w: 118, h: 50 };
+    proofStrip = { x: heroLeft.x, y: primaryCta.y + primaryCta.h + 26, w: leftW, h: 56 };
+    const dockX = phoneStage.x + 12;
+    const dockW = phoneStage.w - 24;
+    const dockY = phoneStage.y + phoneStage.h - 12 - 58;
+    const halfW = Math.floor((dockW - 3) / 2);
+    sandboxBtn = { x: dockX, y: dockY, w: halfW, h: 58 };
+    sandboxPentasBtn = { x: dockX + halfW + 3, y: dockY, w: dockW - halfW - 3, h: 58 };
   } else {
-    heroLeft = { x: contentX, y: topSafe + 6, w: contentW, h: 244 };
-    primaryCta = { x: heroLeft.x, y: heroLeft.y + 186, w: Math.min(188, Math.floor(contentW * 0.58)), h: 46 };
+    heroLeft = { x: contentX, y: topSafe, w: contentW, h: 198 };
+    const ctaGap = 3; // M3 Expressive Connected Button Group seam
+    const primaryW = Math.round((contentW - ctaGap) * 0.59);
+    primaryCta = { x: heroLeft.x, y: heroLeft.y + 146, w: primaryW, h: 48 };
     secondaryCta = {
-      x: primaryCta.x + primaryCta.w + 10,
-      y: heroLeft.y + 186,
-      w: Math.max(96, contentW - primaryCta.w - 10),
-      h: 46,
+      x: primaryCta.x + primaryCta.w + ctaGap,
+      y: heroLeft.y + 146,
+      w: Math.max(100, contentW - primaryW - ctaGap),
+      h: 48,
     };
-    const phoneTop = heroLeft.y + 246;
+    const phoneTop = primaryCta.y + primaryCta.h + 14;
+    const availPhoneH = Math.max(300, h - phoneTop - mobileBottomPad - 8);
     phoneStage = {
       x: contentX,
       y: phoneTop,
       w: contentW,
-      h: Math.max(320, h - phoneTop - 16),
+      h: Math.min(486, availPhoneH),
     };
+    const dockX = phoneStage.x + 12;
+    const dockW = phoneStage.w - 24;
+    const dockY = phoneStage.y + phoneStage.h - 12 - 54;
+    const halfW = Math.floor((dockW - 3) / 2);
+    sandboxBtn = { x: dockX, y: dockY, w: halfW, h: 54 };
+    sandboxPentasBtn = { x: dockX + halfW + 3, y: dockY, w: dockW - halfW - 3, h: 54 };
   }
 
-  const sandboxBtnW = Math.min(256, phoneStage.w);
-  const sandboxBtn: Rect = {
-    x: Math.round(phoneStage.x + (phoneStage.w - sandboxBtnW) * 0.5),
-    y: Math.round(phoneStage.y + phoneStage.h - 40),
-    w: sandboxBtnW,
-    h: 38,
-  };
-
-  // ---- Act 2: System Architecture (Brisk ~290vh desktop, ~230vh mobile) ----
-  const archStart = heroEnd + 48;
-  const archSpan = bp === 'mobile' ? Math.round(h * 2.3) : Math.round(h * 2.9);
+  // ---- Act 2: System Architecture (Brisk ~290vh desktop, ~180vh mobile) ----
+  const archStart = heroEnd + (bp === 'mobile' ? 32 : 48);
+  const archSpan = bp === 'mobile' ? Math.round(h * 1.8) : Math.round(h * 2.9);
   const archEnd = archStart + archSpan;
 
   const makeSplitStage = (chapterCount: number): SplitStageLayout => {
-    const stageTop = topSafe + 12;
-    const availH = Math.max(440, h - stageTop - 32);
+    const stageTop = topSafe + (bp === 'mobile' ? 4 : 12);
+    const availH = Math.max(420, h - stageTop - (bp === 'mobile' ? mobileBottomPad + 10 : 32));
+    const segGap = 3; // M3 Expressive Connected Segmented Tabs seam
     if (bp === 'desktop' || bp === 'tablet') {
       const leftW = Math.round(contentW * (bp === 'desktop' ? 0.42 : 0.44));
       const gap = bp === 'desktop' ? 48 : 28;
       const rightW = contentW - leftW - gap;
       const panelH = Math.min(540, availH);
       const panelY = stageTop + Math.round((availH - panelH) * 0.5);
-      const tabW = Math.min(102, Math.floor((leftW - (chapterCount - 1) * 8) / chapterCount));
+      const tabW = Math.min(108, Math.floor((leftW - (chapterCount - 1) * segGap) / chapterCount));
       const tabs: Rect[] = [];
       for (let i = 0; i < chapterCount; i++) {
-        tabs.push({ x: contentX + i * (tabW + 8), y: panelY + 32, w: tabW, h: 36 });
+        tabs.push({ x: contentX + i * (tabW + segGap), y: panelY + 28, w: tabW, h: 40 });
       }
       return {
         leftPanel: { x: contentX, y: panelY + 96, w: leftW, h: panelH - 96 },
@@ -278,20 +358,26 @@ export function computePageLayout(
         chapterTabs: tabs,
       };
     } else {
-      const tabW = Math.floor((contentW - (chapterCount - 1) * 6) / chapterCount);
+      const tabW = Math.floor((contentW - (chapterCount - 1) * segGap) / chapterCount);
       const tabs: Rect[] = [];
       for (let i = 0; i < chapterCount; i++) {
-        tabs.push({ x: contentX + i * (tabW + 6), y: stageTop, w: tabW, h: 34 });
+        const wLast = contentW - (tabW + segGap) * (chapterCount - 1);
+        tabs.push({
+          x: contentX + i * (tabW + segGap),
+          y: stageTop,
+          w: i === chapterCount - 1 ? wLast : tabW,
+          h: 42,
+        });
       }
-      const schematicH = Math.round(Math.min(280, availH * 0.44));
-      const schematicY = stageTop + 46;
+      const schematicH = Math.round(Math.min(252, availH * 0.42));
+      const schematicY = stageTop + 54;
       return {
         rightSchematic: { x: contentX, y: schematicY, w: contentW, h: schematicH },
         leftPanel: {
           x: contentX,
-          y: schematicY + schematicH + 22,
+          y: schematicY + schematicH + 20,
           w: contentW,
-          h: Math.max(190, availH - schematicH - 68),
+          h: Math.max(170, availH - schematicH - 74),
         },
         chapterTabs: tabs,
       };
@@ -300,9 +386,9 @@ export function computePageLayout(
 
   const archStage = makeSplitStage(4);
 
-  // ---- Act 3: Privacy & Attestation (~235vh desktop, ~195vh mobile) ----
-  const privacyStart = archEnd + 56;
-  const privacySpan = bp === 'mobile' ? Math.round(h * 1.95) : Math.round(h * 2.35);
+  // ---- Act 3: Privacy & Attestation (~235vh desktop, ~150vh mobile) ----
+  const privacyStart = archEnd + (bp === 'mobile' ? 36 : 56);
+  const privacySpan = bp === 'mobile' ? Math.round(h * 1.5) : Math.round(h * 2.35);
   const privacyEnd = privacyStart + privacySpan;
   const privacyStage = makeSplitStage(3);
 
@@ -365,71 +451,98 @@ export function computePageLayout(
   const lastBento = bentoCards[bentoCards.length - 1];
   const bentoEnd = lastBento.rect.y + lastBento.rect.h + 40;
 
-  // ---- Act 5: Security Model (Compact 4-Row Table) ----
-  const securityStart = bentoEnd + 72;
+  // ---- Lepas 120 FPS Compatibility Table (Clean Material 3 Data Table) ----
+  const lepasHeaderY = bentoEnd + 68;
+  const lepasTableTop = lepasHeaderY + (bp === 'mobile' ? 56 : 52);
+  const lepasHeaderRowH = bp === 'mobile' ? 40 : 44;
+  const lepasRowH = bp === 'mobile' ? 54 : 50;
+  const lepasHeaderRow: Rect = {
+    x: contentX,
+    y: lepasTableTop,
+    w: contentW,
+    h: lepasHeaderRowH,
+  };
+  const lepasRows: Rect[] = [];
+  let lepasCurY = lepasTableTop + lepasHeaderRowH;
+  for (let i = 0; i < LEPAS_SUPPORTED_GAMES.length; i++) {
+    lepasRows.push({ x: contentX, y: lepasCurY, w: contentW, h: lepasRowH });
+    lepasCurY += lepasRowH;
+  }
+  const lepasTableRect: Rect = {
+    x: contentX,
+    y: lepasTableTop,
+    w: contentW,
+    h: lepasCurY - lepasTableTop,
+  };
+  const lepasEndY = lepasCurY + 28;
+
+  // ---- Act 5: Security Model (Android 17 M3 Expressive Grouped Cards, 3px gap) ----
+  const securityStart = lepasEndY + 56;
   const securityHeaderY = securityStart;
-  const tableTop = securityStart + 62;
+  const tableTop = securityStart + 58;
   const secRows: { rect: Rect; leftW: number }[] = [];
   let curY = tableTop;
   const leftColW = bp === 'desktop' ? Math.round(contentW * 0.34) : bp === 'tablet' ? Math.round(contentW * 0.38) : contentW;
-  const rowH = bp === 'mobile' ? 124 : 86;
+  const rowH = bp === 'mobile' ? 128 : 88;
+  const secGap = 3;
 
   for (let i = 0; i < SECURITY_ROWS.length; i++) {
     secRows.push({
       rect: { x: contentX, y: curY, w: contentW, h: rowH },
       leftW: leftColW,
     });
-    curY += rowH;
+    curY += rowH + (i < SECURITY_ROWS.length - 1 ? secGap : 0);
   }
   const tableRect: Rect = { x: contentX, y: tableTop, w: contentW, h: curY - tableTop };
   const securityEnd = curY + 36;
 
-  // ---- Act 6: POCO F7 Release & Source (Clean, No Bloated Changelog) ----
+  // ---- Act 6: POCO F7 Release & Source (M3 Expressive Connected Actions + Grouped Repo List) ----
   const releasesStart = securityEnd + 72;
   const releasesHeaderY = releasesStart;
-  const releaseCardY = releasesStart + 62;
-  const releaseCardH = bp === 'mobile' ? 256 : 196;
+  const releaseCardY = releasesStart + 58;
+  const releaseCardH = bp === 'mobile' ? 264 : 204;
   const releaseCard: Rect = { x: contentX, y: releaseCardY, w: contentW, h: releaseCardH };
 
-  const btnY = bp === 'mobile' ? releaseCardY + 132 : releaseCardY + 122;
+  const btnY = bp === 'mobile' ? releaseCardY + 148 : releaseCardY + 130;
   const downloadBtn: Rect = {
     x: contentX + (bp === 'mobile' ? 20 : 32),
     y: btnY,
-    w: bp === 'mobile' ? Math.min(200, contentW - 40) : 206,
+    w: bp === 'mobile' ? contentW - 40 : 208,
     h: 46,
   };
   const copyShaBtn: Rect =
     bp === 'mobile'
-      ? { x: contentX + 20, y: btnY + 56, w: Math.min(200, contentW - 40), h: 44 }
-      : { x: downloadBtn.x + downloadBtn.w + 12, y: btnY, w: 176, h: 46 };
+      ? { x: contentX + 20, y: btnY + 46 + 3, w: contentW - 40, h: 46 }
+      : { x: downloadBtn.x + downloadBtn.w + 3, y: btnY, w: 180, h: 46 };
 
-  const reposHeaderY = releaseCardY + releaseCardH + 52;
+  const reposHeaderY = releaseCardY + releaseCardH + 48;
   const repoRows: Rect[] = [];
-  let ry = reposHeaderY + 42;
-  const repoRowH = bp === 'mobile' ? 76 : 56;
+  let ry = reposHeaderY + 38;
+  const repoRowH = bp === 'mobile' ? 76 : 60;
+  const repoGap = 3; // Android 17 M3 Expressive Grouped List Card seam
   const safeRepoCount = Math.max(1, repoCount);
   for (let i = 0; i < safeRepoCount; i++) {
     repoRows.push({ x: contentX, y: ry, w: contentW, h: repoRowH });
-    ry += repoRowH + 8;
+    ry += repoRowH + (i < safeRepoCount - 1 ? repoGap : 0);
   }
-  const releasesEnd = ry + 28;
+  const releasesEnd = ry + 32;
 
-  // ---- Act 7: Quiet Minimal Footer ----
-  const footerStart = releasesEnd + 28;
+  // ---- Act 7: Quiet Zero-Pill Footer ----
+  const footerStart = releasesEnd + 24;
   const footerDividerY = footerStart;
-  const footerContentY = footerStart + 32;
-  const footerH = bp === 'mobile' ? 162 : 108;
+  const footerContentY = footerStart + 28;
+  const footerH = bp === 'mobile' ? 148 + mobileBottomPad : 104;
 
-  const telemetryW = bp === 'mobile' ? Math.min(350, contentW) : 368;
+  const telemetryW = bp === 'mobile' ? contentW : 368;
   const telemetryPill: Rect =
     bp === 'mobile'
-      ? { x: contentX, y: footerContentY + 68, w: telemetryW, h: 36 }
-      : { x: contentX + contentW - telemetryW, y: footerContentY + 4, w: telemetryW, h: 36 };
+      ? { x: contentX, y: footerContentY + 84, w: telemetryW, h: 32 }
+      : { x: contentX + contentW - telemetryW, y: footerContentY + 2, w: telemetryW, h: 32 };
 
   const githubBtn: Rect =
     bp === 'mobile'
-      ? { x: contentX, y: footerContentY + 30, w: 172, h: 28 }
-      : { x: contentX, y: footerContentY + 30, w: 184, h: 28 };
+      ? { x: contentX, y: footerContentY + 44, w: 184, h: 34 }
+      : { x: contentX, y: footerContentY + 28, w: 184, h: 28 };
 
   const totalHeight = footerStart + footerH + 24;
 
@@ -493,12 +606,21 @@ export function computePageLayout(
       primaryCta,
       secondaryCta,
       sandboxBtn,
+      sandboxPentasBtn,
+      proofStrip,
     },
     archStage,
     privacyStage,
     bento: {
       headerY: bentoHeaderY,
       cards: bentoCards,
+    },
+    lepasGames: {
+      headerY: lepasHeaderY,
+      endY: lepasEndY,
+      tableRect: lepasTableRect,
+      headerRow: lepasHeaderRow,
+      rows: lepasRows,
     },
     security: {
       headerY: securityHeaderY,
@@ -520,6 +642,7 @@ export function computePageLayout(
       telemetryPill,
     },
     modal,
+    mobileToolbar,
     navScrollTargets,
   };
 }
@@ -593,6 +716,27 @@ export function buildHitTargets(
     cursor: 'pointer',
   });
 
+  if (layout.mobileToolbar) {
+    for (let i = 0; i < layout.mobileToolbar.tabs.length; i++) {
+      const tab = layout.mobileToolbar.tabs[i];
+      targets.push({
+        id: `mobile-tb-${i}`,
+        kind: 'nav-item',
+        rect: tab.rect,
+        fixed: true,
+        index: tab.navIndex,
+        cursor: 'pointer',
+      });
+    }
+    targets.push({
+      id: 'mobile-fab',
+      kind: 'sandbox-launch',
+      rect: layout.mobileToolbar.fab,
+      fixed: true,
+      cursor: 'pointer',
+    });
+  }
+
   targets.push({
     id: 'release-download',
     kind: 'release-download',
@@ -634,13 +778,6 @@ export function buildHitTargets(
     rect: layout.footer.githubBtn,
     fixed: false,
     url: 'https://github.com/Yasvara',
-    cursor: 'pointer',
-  });
-  targets.push({
-    id: 'telemetry-toggle',
-    kind: 'telemetry-toggle',
-    rect: layout.footer.telemetryPill,
-    fixed: false,
     cursor: 'pointer',
   });
 
@@ -710,6 +847,15 @@ export function hitTestLayout(
   };
   if (pointInRect(clientX, clientY, heroSandbox)) {
     return { id: 'sandbox-launch', kind: 'sandbox-launch', rect: heroSandbox, fixed: true, cursor: 'pointer' };
+  }
+  const heroPentas: Rect = {
+    x: layout.hero.sandboxPentasBtn.x,
+    y: layout.hero.sandboxPentasBtn.y + pinnedHeroOffsetY,
+    w: layout.hero.sandboxPentasBtn.w,
+    h: layout.hero.sandboxPentasBtn.h,
+  };
+  if (pointInRect(clientX, clientY, heroPentas)) {
+    return { id: 'sandbox-pentas', kind: 'sandbox-pentas', rect: heroPentas, fixed: true, cursor: 'pointer' };
   }
   const heroPhone: Rect = {
     x: layout.hero.phoneStage.x,

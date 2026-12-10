@@ -61,7 +61,9 @@ import type {
 } from './composeVMHost';
 import {
   boolVal,
+  BreakSignal,
   colorVal,
+  ContinueSignal,
   emptyModifier,
   extractPrefDefault,
   extractPrefKey,
@@ -656,7 +658,13 @@ export class UniversalComposeVM implements ComposeVMHost {
               isIntIter && typeof item === 'number' && Number.isInteger(item),
             );
           }
-          this.execStmts(stmt.body, loopScope);
+          try {
+            this.execStmts(stmt.body, loopScope);
+          } catch (e) {
+            if (e instanceof ContinueSignal) continue;
+            if (e instanceof BreakSignal) break;
+            throw e;
+          }
         }
         return undefined;
       }
@@ -665,6 +673,12 @@ export class UniversalComposeVM implements ComposeVMHost {
         const val = stmt.value ? this.evalExpr(stmt.value, scope) : undefined;
         throw new ReturnSignal(val);
       }
+
+      case 'continue':
+        throw new ContinueSignal();
+
+      case 'break':
+        throw new BreakSignal();
     }
   }
 
@@ -909,6 +923,50 @@ export class UniversalComposeVM implements ComposeVMHost {
 
       case 'when':
         return this.evalWhen(expr.subj, expr.branches, scope);
+
+      case 'try': {
+        let res: unknown = null;
+        try {
+          res = this.execStmts(expr.tryB, new Scope(scope));
+        } catch (err) {
+          if (
+            err instanceof ReturnSignal ||
+            err instanceof ContinueSignal ||
+            err instanceof BreakSignal ||
+            err instanceof AsyncNetworkPendingSignal
+          ) {
+            throw err;
+          }
+          if (expr.catchB) {
+            const catchScope = new Scope(scope);
+            if (expr.catchVar) {
+              const msg = err instanceof Error ? err.message : String(err);
+              catchScope.define(expr.catchVar, {
+                __k: 'obj',
+                typeName: 'Exception',
+                fields: { message: msg },
+              } satisfies KObjVal);
+            }
+            res = this.execStmts(expr.catchB, catchScope);
+          }
+        } finally {
+          if (expr.finallyB) {
+            this.execStmts(expr.finallyB, new Scope(scope));
+          }
+        }
+        return res;
+      }
+
+      case 'return': {
+        const val = expr.value ? this.evalExpr(expr.value, scope) : undefined;
+        throw new ReturnSignal(val);
+      }
+
+      case 'continue':
+        throw new ContinueSignal();
+
+      case 'break':
+        throw new BreakSignal();
 
       case 'lambda':
         return { __k: 'closure', params: expr.params, body: expr.body, env: scope } satisfies KClosureVal;
