@@ -16,6 +16,7 @@ import {
   type KClosureVal,
   type KMapVal,
   type KPairVal,
+  type KProxyVal,
   kMapDelete,
   kMapGet,
   kMapHas,
@@ -507,8 +508,17 @@ export function invokeStringMethod(
             ? receiver.slice(Math.trunc(numVal(pos[0])), Math.trunc(numVal(pos[1])))
             : receiver.slice(Math.trunc(numVal(pos[0]))),
       };
-    case 'replace':
+    case 'replace': {
+      if (isTagged(pos[0], 'proxy') && (pos[0] as KProxyVal).kind === 'Regex') {
+        try {
+          const re = new RegExp(strVal((pos[0] as KProxyVal).data.pattern), 'g');
+          return { handled: true, value: receiver.replace(re, strVal(pos[1])) };
+        } catch {
+          return { handled: true, value: receiver };
+        }
+      }
       return { handled: true, value: receiver.split(strVal(pos[0])).join(strVal(pos[1])) };
+    }
     case 'split': {
       const delim = strVal(pos[0]);
       const limit = Math.trunc(numVal(named.limit ?? pos[1], 0));

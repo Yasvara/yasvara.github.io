@@ -37,6 +37,7 @@ import { getYasvaraWasmKernel } from '../engine/wasmKernel';
 import { probeWebGpuCompute, WebGpuComputeReport } from '../engine/webgpuCompute';
 import type { CompiledComposeBundle } from '../compose/composeIR';
 import { ComposeWebGLSurface } from '../compose/ComposeSurface';
+import { registerNetworkWakeListener } from '../compose/kotlinStdlibNetwork';
 import { ArchSchematicRenderer } from '../scenes/archSchematicShader';
 import { BentoMicroShaderRenderer } from '../scenes/bentoMicroShaders';
 import { BootRevealRenderer } from '../scenes/bootShader';
@@ -262,6 +263,7 @@ export class YasvaraApp {
     this.setViewport(host.viewportW, host.viewportH, this.rawDpr);
     void this.loadData();
     void this.text.loadWebFonts(() => this.wake(0.6));
+    registerNetworkWakeListener(() => this.wake(0.8));
     void probeWebGpuCompute().then((report) => {
       this.webgpuReport = report;
       if (report.available) {
@@ -715,7 +717,10 @@ export class YasvaraApp {
       !this.sandbox.open &&
       (this.lastChoreo.activeAct <= 4 || this.modalCardIndex !== null);
 
-    if (stillAnimating || this.idleCooldown > 0 || hasAnimatedSceneInView) {
+    const sandboxHasAnims =
+      this.sandbox.open && (this.sandboxOverlay.getLastVmResult().activeAnimCount ?? 0) > 0;
+
+    if (stillAnimating || this.idleCooldown > 0 || hasAnimatedSceneInView || sandboxHasAnims) {
       this.rafId = globalThis.requestAnimationFrame(this.frame);
     }
   };

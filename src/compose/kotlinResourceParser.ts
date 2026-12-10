@@ -96,6 +96,18 @@ export function countExprNodes(e: KExpr): number {
           0,
         )
       );
+    case 'try':
+      return (
+        1 +
+        countStmtNodes(e.tryB) +
+        (e.catchB ? countStmtNodes(e.catchB) : 0) +
+        (e.finallyB ? countStmtNodes(e.finallyB) : 0)
+      );
+    case 'return':
+      return 1 + (e.value ? countExprNodes(e.value) : 0);
+    case 'continue':
+    case 'break':
+      return 1;
     case 'lambda':
       return 1 + countStmtNodes(e.body);
   }

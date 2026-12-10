@@ -599,13 +599,33 @@ export class KotlinParser {
       }
       if (t.v === 'try') {
         this.next();
-        const body = this.is('{') ? this.parseBlock() : [];
+        const tryB = this.is('{') ? this.parseBlock() : [];
+        let catchVar: string | undefined;
+        let catchB: KStmt[] | undefined;
+        let finallyB: KStmt[] | undefined;
         while (this.is('catch') || this.is('finally')) {
-          this.next();
-          if (this.is('(')) this.skipBalanced('(', ')');
-          if (this.is('{')) this.skipBalanced('{', '}');
+          if (this.match('catch')) {
+            if (this.match('(')) {
+              if (this.cur().k === 'id') {
+                catchVar = this.next().v;
+                if (this.match(':')) this.skipType();
+              }
+              while (!this.eof() && !this.is(')')) this.next();
+              this.match(')');
+            }
+            const blk = this.is('{') ? this.parseBlock() : [];
+            if (!catchB) catchB = blk;
+          } else if (this.match('finally')) {
+            finallyB = this.is('{') ? this.parseBlock() : [];
+          }
         }
-        return { k: 'if', cond: { k: 'lit', v: true }, thenB: body };
+        return {
+          k: 'try',
+          tryB,
+          ...(catchVar ? { catchVar } : {}),
+          ...(catchB ? { catchB } : {}),
+          ...(finallyB ? { finallyB } : {}),
+        };
       }
       if (t.v === 'object') {
         this.next();
@@ -622,14 +642,30 @@ export class KotlinParser {
       }
       if (t.v === 'return') {
         this.next();
-        if (this.is('@')) {
+        if (!this.cur().nl && this.is('@')) {
           this.next();
           if (this.cur().k === 'id') this.next();
         }
-        if (!this.cur().nl && !this.is('}') && !this.is(')') && !this.is(',')) {
-          return this.parseExpr();
+        if (!this.cur().nl && !this.is('}') && !this.is(')') && !this.is(',') && !this.is(';')) {
+          return { k: 'return', value: this.parseExpr() };
         }
-        return { k: 'lit', v: null };
+        return { k: 'return' };
+      }
+      if (t.v === 'continue') {
+        this.next();
+        if (!this.cur().nl && this.is('@')) {
+          this.next();
+          if (this.cur().k === 'id') this.next();
+        }
+        return { k: 'continue' };
+      }
+      if (t.v === 'break') {
+        this.next();
+        if (!this.cur().nl && this.is('@')) {
+          this.next();
+          if (this.cur().k === 'id') this.next();
+        }
+        return { k: 'break' };
       }
       // Labelled `this@label` or `super@label`
       if ((t.v === 'this' || t.v === 'super') && !this.cur(1).nl && this.is('@', 1) && this.cur(2).k === 'id') {
@@ -856,6 +892,7 @@ export class KotlinParser {
     if (this.is('val') || this.is('var')) {
       const mutable = this.next().v === 'var';
       const names: string[] = [];
+      let declTypeName: string | undefined;
       if (this.is('(')) {
         this.next();
         while (!this.eof() && !this.is(')')) {
@@ -870,7 +907,10 @@ export class KotlinParser {
         this.match(')');
       } else if (this.cur().k === 'id') {
         names.push(this.next().v);
-        if (this.match(':')) this.skipType();
+        if (this.match(':')) {
+          declTypeName = this.peekDeclaredTypeName();
+          this.skipType();
+        }
       }
 
       let byDelegate = false;
@@ -880,6 +920,19 @@ export class KotlinParser {
         init = this.parseExpr();
       } else if (this.match('=')) {
         init = this.parseExpr();
+      }
+      if (
+        declTypeName &&
+        !byDelegate &&
+        init.k === 'call' &&
+        init.callee.k === 'ident' &&
+        /^[a-z]/.test(init.callee.name) &&
+        !init.args.some((a) => a.name === '__typeArg')
+      ) {
+        init = {
+          ...init,
+          args: [...init.args, { name: '__typeArg', value: { k: 'lit', v: declTypeName } }],
+        };
       }
       return {
         k: 'decl',
@@ -932,7 +985,7 @@ export class KotlinParser {
 
     if (this.is('return')) {
       this.next();
-      if (this.is('@')) {
+      if (!this.cur().nl && this.is('@')) {
         this.next();
         if (this.cur().k === 'id') this.next();
       }
@@ -940,6 +993,24 @@ export class KotlinParser {
         return { k: 'return', value: this.parseExpr() };
       }
       return { k: 'return' };
+    }
+
+    if (this.is('continue')) {
+      this.next();
+      if (!this.cur().nl && this.is('@')) {
+        this.next();
+        if (this.cur().k === 'id') this.next();
+      }
+      return { k: 'continue' };
+    }
+
+    if (this.is('break')) {
+      this.next();
+      if (!this.cur().nl && this.is('@')) {
+        this.next();
+        if (this.cur().k === 'id') this.next();
+      }
+      return { k: 'break' };
     }
 
     // Expression or assignment
@@ -979,18 +1050,82 @@ export class KotlinParser {
         continue;
       }
       const name = this.next().v;
+      let typeName: string | undefined;
       if (this.match(':')) {
+        typeName = this.peekDeclaredTypeName();
         this.skipType();
       }
       let defaultExpr: KExpr | undefined;
       if (this.match('=')) {
         defaultExpr = this.parseExpr();
+        if (
+          typeName &&
+          defaultExpr.k === 'call' &&
+          defaultExpr.callee.k === 'ident' &&
+          /^[a-z]/.test(defaultExpr.callee.name) &&
+          !defaultExpr.args.some((a) => a.name === '__typeArg')
+        ) {
+          defaultExpr = {
+            ...defaultExpr,
+            args: [...defaultExpr.args, { name: '__typeArg', value: { k: 'lit', v: typeName } }],
+          };
+        }
       }
       params.push(defaultExpr ? { name, defaultExpr } : { name });
       if (!this.match(',')) break;
     }
     this.match(')');
     return params;
+  }
+
+  private peekDeclaredTypeName(): string | undefined {
+    let off = 0;
+    while (this.cur(off).v === '@') {
+      off++;
+      if (this.cur(off).k === 'id') off++;
+      if (this.cur(off).v === '(') {
+        let depth = 1;
+        off++;
+        while (off < 64 && depth > 0) {
+          const v = this.cur(off).v;
+          if (v === '(') depth++;
+          else if (v === ')') depth--;
+          off++;
+        }
+      }
+    }
+    const t = this.cur(off);
+    if (t.k !== 'id' || !/^[A-Z]/.test(t.v)) return undefined;
+    let tn = t.v;
+    while (this.cur(off + 1).v === '.' && this.cur(off + 2).k === 'id') {
+      off += 2;
+      tn = this.cur(off).v;
+    }
+    if (
+      tn === 'Int' ||
+      tn === 'Long' ||
+      tn === 'Float' ||
+      tn === 'Double' ||
+      tn === 'Boolean' ||
+      tn === 'String' ||
+      tn === 'Char' ||
+      tn === 'Byte' ||
+      tn === 'Short' ||
+      tn === 'Unit' ||
+      tn === 'Any' ||
+      tn === 'Modifier' ||
+      tn === 'Color' ||
+      tn === 'Dp' ||
+      tn === 'List' ||
+      tn === 'Set' ||
+      tn === 'Map' ||
+      tn === 'MutableList' ||
+      tn === 'MutableSet' ||
+      tn === 'MutableMap'
+    ) {
+      return undefined;
+    }
+    return tn;
   }
 
   public parseFunDecl(sourceFile: string, composable: boolean): KFunDef | null {

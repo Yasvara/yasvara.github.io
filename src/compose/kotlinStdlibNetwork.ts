@@ -31,10 +31,65 @@ interface VfsEntry {
 const httpCache = new Map<string, HttpCacheEntry>();
 const inFlightFetches = new Map<string, Promise<void>>();
 const wakeListeners = new Set<() => void>();
+const urlResumeCallbacks = new Map<string, Array<() => void>>();
 const vfsStore = new Map<string, VfsEntry>();
 
-export function registerNetworkWakeListener(cb: () => void): void {
+const CORS_SAFELISTED_HEADERS = new Set([
+  'accept',
+  'accept-language',
+  'content-language',
+]);
+
+function sanitizeBrowserFetchHeaders(
+  method: string,
+  headers?: Record<string, string>,
+): Record<string, string> | undefined {
+  if (!headers) return undefined;
+  const out: Record<string, string> = {};
+  const isSimple = method.toUpperCase() === 'GET' || method.toUpperCase() === 'HEAD';
+  for (const [k, v] of Object.entries(headers)) {
+    const lk = k.trim().toLowerCase();
+    // Never forward browser-forbidden headers (`User-Agent`, `Accept-Encoding`, `Host`, etc.)
+    if (
+      lk === 'user-agent' ||
+      lk === 'accept-encoding' ||
+      lk === 'host' ||
+      lk === 'connection' ||
+      lk === 'content-length' ||
+      lk === 'origin' ||
+      lk === 'referer' ||
+      lk.startsWith('sec-') ||
+      lk.startsWith('proxy-')
+    ) {
+      continue;
+    }
+    if (isSimple && !CORS_SAFELISTED_HEADERS.has(lk)) continue;
+    out[k] = v;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+export function registerNetworkWakeListener(cb: () => void): () => void {
   wakeListeners.add(cb);
+  return () => {
+    wakeListeners.delete(cb);
+  };
+}
+
+/**
+ * Registers a one-shot coroutine resume callback that fires as soon as the
+ * in-flight HTTP request for `url` completes (or immediately if already cached).
+ */
+export function registerUrlNetworkResume(url: string, cb: () => void): void {
+  if (httpCache.has(url)) {
+    queueMicrotask(cb);
+    return;
+  }
+  const list = urlResumeCallbacks.get(url) ?? [];
+  if (list.length < 8) {
+    list.push(cb);
+    urlResumeCallbacks.set(url, list);
+  }
 }
 
 export function seedUniversalHttpCache(
@@ -50,6 +105,7 @@ export function resetUniversalNetworkState(): void {
   httpCache.clear();
   inFlightFetches.clear();
   wakeListeners.clear();
+  urlResumeCallbacks.clear();
   vfsStore.clear();
 }
 
@@ -65,11 +121,12 @@ export function getOrFetchUniversalHttp(
   if (onReady) wakeListeners.add(onReady);
 
   if (!inFlightFetches.has(url) && typeof fetch === 'function') {
+    const safeHeaders = sanitizeBrowserFetchHeaders(method, headers);
     const p = (async () => {
       try {
         const res = await fetch(url, {
           method,
-          headers: headers && Object.keys(headers).length > 0 ? headers : undefined,
+          headers: safeHeaders,
           mode: 'cors',
         });
         const body = await res.text();
@@ -87,6 +144,17 @@ export function getOrFetchUniversalHttp(
         });
       } finally {
         inFlightFetches.delete(url);
+        const resumed = urlResumeCallbacks.get(url);
+        if (resumed) {
+          urlResumeCallbacks.delete(url);
+          for (const fn of resumed) {
+            try {
+              fn();
+            } catch {
+              // ignore coroutine resume errors
+            }
+          }
+        }
         for (const l of Array.from(wakeListeners)) {
           try {
             l();
