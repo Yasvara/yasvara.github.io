@@ -5,13 +5,25 @@ import {
   DeviceRelease,
   FALLBACK_DEVICES,
   FALLBACK_REPOS,
+  FOUNDER_PROFILE,
+  getTabIndex,
   HERO_SPEC,
   LEPAS_SUPPORTED_GAMES,
   NAV_ITEMS,
+  PageTab,
   PRIVACY_CHAPTERS,
   RepoEntry,
   SECURITY_ROWS,
+  TeamMemberSpec,
 } from '../data/content';
+import {
+  FEATURE_CATALOG,
+  FEATURE_FILTER_CHIPS,
+  FeatureCategoryFilter,
+  filterFeatures,
+  isFeatureSearchActive,
+  SearchableFeature,
+} from '../data/featureSearch';
 import { FramefxMediaId, FramefxMediaRenderer } from '../engine/framefxMedia';
 import { detectSoftwareWebGL } from '../engine/glUtils';
 import { InputController } from '../engine/input';
@@ -44,6 +56,7 @@ import { registerNetworkWakeListener } from '../compose/kotlinStdlibNetwork';
 import { ArchSchematicRenderer } from '../scenes/archSchematicShader';
 import { BentoMicroShaderRenderer } from '../scenes/bentoMicroShaders';
 import { BootRevealRenderer } from '../scenes/bootShader';
+import { ExpressiveBackdropRenderer } from '../scenes/expressiveBackdrop';
 import { PhoneHardwareRenderer } from '../scenes/phoneRenderer';
 import { PrivacySchematicRenderer } from '../scenes/privacySchematicShader';
 import { RadialWaveTransition } from '../scenes/waveTransition';
@@ -65,18 +78,21 @@ export interface YasvaraHost {
   readonly reducedMotion: boolean;
   readonly autostart: boolean;
   readonly baseUrl: string;
+  readonly initialTab?: PageTab;
   readonly thread: 'worker' | 'main';
   readonly onCursor: (cursor: string) => void;
   readonly onOpenUrl: (url: string) => void;
   readonly onCopyText: (text: string) => void;
   readonly onThemeColor: (rgb: string) => void;
+  readonly onRouteChange?: (tab: PageTab) => void;
   readonly onStateSync: (dataset: Record<string, string>, state: Record<string, unknown>) => void;
 }
 
 const FONT_MONO_SM: TextStyle = { family: 'mono', weight: 400, size: 12 };
 const FONT_MONO_MD: TextStyle = { family: 'mono', weight: 600, size: 13 };
 const FONT_NAV: TextStyle = { family: 'sans', weight: 600, size: 13.5 };
-const FONT_BRAND: TextStyle = { family: 'sans', weight: 700, size: 16 };
+const FONT_BRAND: TextStyle = { family: 'sans', weight: 700, size: 18, letterSpacing: -0.4 };
+const FONT_BRAND_SM: TextStyle = { family: 'sans', weight: 700, size: 15.5, letterSpacing: -0.3 };
 const FONT_BTN: TextStyle = { family: 'sans', weight: 600, size: 14 };
 const FONT_BODY: TextStyle = { family: 'sans', weight: 400, size: 16 };
 const FONT_BODY_SM: TextStyle = { family: 'sans', weight: 400, size: 14 };
@@ -93,6 +109,7 @@ export class YasvaraApp {
 
   private readonly sdf: SdfBatchRenderer;
   private readonly text: TextEngine;
+  private readonly backdrop: ExpressiveBackdropRenderer;
   private readonly boot: BootRevealRenderer;
   private readonly wave: RadialWaveTransition;
   private readonly phone: PhoneHardwareRenderer;
@@ -107,9 +124,18 @@ export class YasvaraApp {
   private readonly scroll = new ScrollController();
   private readonly input: InputController;
 
+  private activeTab: PageTab = 'home';
+  private featureSearchQuery = '';
+  private featureCategory: FeatureCategoryFilter = 'all';
+  private featureSearchFocused = false;
+  private filteredFeatures: readonly SearchableFeature[] = FEATURE_CATALOG;
+  private pointerNormX = 0.5;
+  private pointerNormY = 0.5;
+  private readonly backdropTabSpring = new Spring(0, SPRING_PRESETS.expressiveSpatial);
   private palette: M3Palette = generateM3Palette('rimba', 'light');
   private devices: readonly DeviceRelease[] = FALLBACK_DEVICES;
   private repos: readonly RepoEntry[] = FALLBACK_REPOS;
+  private maintainer: TeamMemberSpec = FOUNDER_PROFILE;
   private webgpuReport: WebGpuComputeReport = {
     available: false,
     adapterName: 'none',
@@ -187,7 +213,7 @@ export class YasvaraApp {
       depth: false,
       stencil: false,
       powerPreference: 'high-performance',
-      preserveDrawingBuffer: false,
+      preserveDrawingBuffer: true,
     }) as WebGL2RenderingContext | null;
     if (!gl) {
       throw new Error('WebGL2 context unavailable in this browser.');
@@ -212,9 +238,10 @@ export class YasvaraApp {
 
     this.sdf = new SdfBatchRenderer(gl);
     this.text = new TextEngine(gl, atlasDpr);
+    this.backdrop = new ExpressiveBackdropRenderer(gl);
     this.boot = new BootRevealRenderer(gl);
     this.wave = new RadialWaveTransition(gl);
-    this.phone = new PhoneHardwareRenderer(gl, this.isSoftwareGl);
+    this.phone = new PhoneHardwareRenderer(gl, this.isSoftwareGl, host.baseUrl, () => this.wake(0.8));
     this.archShader = new ArchSchematicRenderer(gl);
     this.framefxMedia = new FramefxMediaRenderer(gl, host.baseUrl, () => this.wake(0.8));
     this.privacyShader = new PrivacySchematicRenderer(gl);
@@ -222,7 +249,9 @@ export class YasvaraApp {
     this.composeSurface = new ComposeWebGLSurface(gl);
     this.framefxMedia.preloadAll();
 
-    this.layout = computePageLayout(host.viewportW, host.viewportH, this.repos.length);
+    this.activeTab = host.initialTab ?? 'home';
+    this.backdropTabSpring.snap(getTabIndex(this.activeTab));
+    this.layout = computePageLayout(host.viewportW, host.viewportH, this.repos.length, this.activeTab);
     this.lastChoreo = computeScrollChoreography(0, this.layout.height, this.layout.bounds);
 
     this.input = new InputController({
@@ -247,7 +276,7 @@ export class YasvaraApp {
       onClick: (target, cx, cy) => this.handleClick(target, cx, cy),
       onPhoneDrag: (dx, dy) => {
         this.skipBootIfRunning();
-        this.phoneYawOffset.setTarget(clamp(this.phoneYawOffset.target + dx * 0.012, -3.14, 3.14));
+        this.phoneYawOffset.setTarget(this.phoneYawOffset.target + dx * 0.012);
         this.phonePitchOffset.setTarget(clamp(this.phonePitchOffset.target + dy * 0.008, -0.55, 0.55));
       },
       onSamarDrag: (nx, ny) => {
@@ -306,10 +335,26 @@ export class YasvaraApp {
     this.canvas.height = this.pixelH;
     this.text.setAtlasDpr(this.isSoftwareGl ? 1.5 : Math.min(this.rawDpr, 2.5));
 
-    this.layout = computePageLayout(w, h, this.repos.length);
-    this.scroll.setBounds(this.layout.bounds.totalHeight, h);
-    this.rebuildHitTargets();
+    this.recomputeLayout();
     this.wake(0.8);
+  }
+
+  private isSearchingFeatures(): boolean {
+    return this.activeTab === 'features' && isFeatureSearchActive(this.featureSearchQuery, this.featureCategory);
+  }
+
+  private recomputeLayout(): void {
+    const filtering = this.isSearchingFeatures();
+    this.layout = computePageLayout(
+      this.viewportW,
+      this.viewportH,
+      this.repos.length,
+      this.activeTab,
+      filtering,
+      filtering ? this.filteredFeatures.length : 0,
+    );
+    this.scroll.setBounds(this.layout.bounds.totalHeight, this.viewportH);
+    this.rebuildHitTargets();
   }
 
   public setHidden(hidden: boolean): void {
@@ -352,6 +397,8 @@ export class YasvaraApp {
   }
 
   public onPointerMove(pointerId: number, x: number, y: number): void {
+    this.pointerNormX = clamp(x / Math.max(1, this.viewportW), 0, 1);
+    this.pointerNormY = clamp(y / Math.max(1, this.viewportH), 0, 1);
     if (this.sandbox.open) {
       const res = this.sandboxOverlay.handlePointerMove(x, y, this.sandbox);
       this.host.onCursor(res.cursor);
@@ -403,9 +450,61 @@ export class YasvaraApp {
 
   public scrollToAct(actIndex: number, immediate = true): void {
     this.skipBootIfRunning();
-    const y = this.layout.navScrollTargets[clamp(actIndex, 0, this.layout.navScrollTargets.length - 1)] ?? 0;
-    this.scroll.scrollTo(y, immediate);
-    this.wake(0.5);
+    const targetTab = NAV_ITEMS[clamp(actIndex, 0, NAV_ITEMS.length - 1)]?.id ?? 'home';
+    if (targetTab !== this.activeTab) {
+      this.setTab(targetTab, true);
+    } else {
+      this.scroll.scrollTo(0, immediate);
+      this.wake(0.5);
+    }
+  }
+
+  public setTab(tab: PageTab, notifyHost = true): void {
+    this.skipBootIfRunning();
+    this.modalCardIndex = null;
+    this.modalSourceRect = null;
+    this.modalSpring.snap(0);
+    if (this.sandbox.open) {
+      this.sandbox.open = false;
+    }
+    this.activeTab = tab;
+    this.featureSearchFocused = false;
+    this.backdropTabSpring.setTarget(getTabIndex(tab));
+    this.recomputeLayout();
+    this.scroll.scrollTo(0, true);
+    if (notifyHost) {
+      this.host.onRouteChange?.(tab);
+    }
+    this.syncDataAttributes();
+    this.wake(1.2);
+  }
+
+  public setFeatureSearch(query: string, category?: FeatureCategoryFilter): void {
+    this.skipBootIfRunning();
+    this.featureSearchQuery = query.slice(0, 48);
+    if (category !== undefined) {
+      this.featureCategory = category;
+    }
+    this.filteredFeatures = filterFeatures(this.featureSearchQuery, this.featureCategory);
+    if (this.activeTab !== 'features') {
+      this.activeTab = 'features';
+      this.backdropTabSpring.setTarget(getTabIndex('features'));
+      this.host.onRouteChange?.('features');
+    }
+    this.recomputeLayout();
+    this.scroll.scrollTo(0, true);
+    this.syncDataAttributes();
+    this.wake(1.0);
+  }
+
+  public setPhoneYaw(yaw: number, immediate = false): void {
+    this.skipBootIfRunning();
+    if (immediate) {
+      this.phoneYawOffset.snap(yaw);
+    } else {
+      this.phoneYawOffset.setTarget(yaw);
+    }
+    this.wake(1.2);
   }
 
   public setSeed(seed: SeedId): void {
@@ -476,9 +575,7 @@ export class YasvaraApp {
         const json = (await repoRes.json()) as { repositories?: RepoEntry[] };
         if (Array.isArray(json.repositories) && json.repositories.length > 0) {
           this.repos = json.repositories;
-          this.layout = computePageLayout(this.viewportW, this.viewportH, this.repos.length);
-          this.scroll.setBounds(this.layout.bounds.totalHeight, this.viewportH);
-          this.rebuildHitTargets();
+          this.recomputeLayout();
         }
       }
       if (compiledRes.ok) {
@@ -490,6 +587,36 @@ export class YasvaraApp {
       this.wake(0.6);
     } catch {
       // Fallback / bundled compiled data already active
+    }
+
+    // Hydrate dynamic solo-maintainer GitHub profile (live avatar & display name)
+    try {
+      const ghRes = await fetch(`https://api.github.com/users/${FOUNDER_PROFILE.login}`, {
+        mode: 'cors',
+        referrerPolicy: 'no-referrer',
+      });
+      if (ghRes.ok && !this.destroyed) {
+        const user = (await ghRes.json()) as {
+          login?: string;
+          name?: string | null;
+          html_url?: string;
+          avatar_url?: string;
+        };
+        const liveAvatar = user.avatar_url
+          ? `${user.avatar_url}${user.avatar_url.includes('?') ? '&' : '?'}s=256`
+          : FOUNDER_PROFILE.avatarUrl;
+        this.maintainer = {
+          ...this.maintainer,
+          login: user.login || FOUNDER_PROFILE.login,
+          name: (user.name && user.name.trim()) || FOUNDER_PROFILE.name,
+          profileUrl: user.html_url || FOUNDER_PROFILE.profileUrl,
+          avatarUrl: liveAvatar,
+        };
+        this.framefxMedia.updateUrl('maintainer', liveAvatar);
+        this.wake(0.6);
+      }
+    } catch {
+      // Dynamic avatars.githubusercontent.com fallback URL already preloaded
     }
   }
 
@@ -583,11 +710,20 @@ export class YasvaraApp {
     this.skipBootIfRunning();
     switch (target.kind) {
       case 'nav-brand':
-        this.scroll.scrollTo(0);
+        if (this.activeTab !== 'home') {
+          this.setTab('home', true);
+        } else {
+          this.scroll.scrollTo(0);
+        }
         break;
       case 'nav-item':
         if (target.index !== undefined) {
-          this.scroll.scrollTo(this.layout.navScrollTargets[target.index] ?? 0);
+          const nextTab = NAV_ITEMS[target.index]?.id ?? 'home';
+          if (nextTab !== this.activeTab) {
+            this.setTab(nextTab, true);
+          } else {
+            this.scroll.scrollTo(0);
+          }
         }
         break;
       case 'seed-dot':
@@ -601,7 +737,7 @@ export class YasvaraApp {
         break;
       }
       case 'hero-download':
-        this.scroll.scrollTo(this.layout.navScrollTargets[4]);
+        this.setTab('devices', true);
         break;
       case 'sandbox-launch':
         this.openSandbox('laras');
@@ -609,6 +745,20 @@ export class YasvaraApp {
       case 'sandbox-pentas':
         this.openSandbox('pentas');
         break;
+      case 'phone-flip-front': {
+        const turns = Math.round(this.phoneYawOffset.target / (Math.PI * 2));
+        this.phoneYawOffset.setTarget(turns * Math.PI * 2);
+        this.phonePitchOffset.setTarget(0.05);
+        this.wake(1.4);
+        break;
+      }
+      case 'phone-flip-back': {
+        const turns = Math.round((this.phoneYawOffset.target - Math.PI) / (Math.PI * 2));
+        this.phoneYawOffset.setTarget(turns * Math.PI * 2 + Math.PI - 0.22);
+        this.phonePitchOffset.setTarget(0.04);
+        this.wake(1.4);
+        break;
+      }
       case 'phone-drag':
         if (this.layout.breakpoint === 'mobile') {
           this.openSandbox('laras');
@@ -616,8 +766,14 @@ export class YasvaraApp {
         break;
       case 'hero-github':
       case 'footer-github':
+      case 'team-github':
+      case 'device-tree':
+      case 'device-submit':
       case 'repo-row': {
-        const url = target.url ?? 'https://github.com/Yasvara';
+        const url =
+          target.kind === 'team-github'
+            ? this.maintainer.profileUrl
+            : (target.url ?? 'https://github.com/Yasvara');
         this.showToast(`Opening ${url.replace('https://', '')}`);
         this.host.onOpenUrl(url);
         break;
@@ -678,8 +834,77 @@ export class YasvaraApp {
         this.showToast('Copied repo init command');
         break;
       }
+      case 'feature-search':
+        this.featureSearchFocused = true;
+        this.syncDataAttributes();
+        this.wake(1.0);
+        break;
+      case 'feature-search-clear':
+      case 'feature-reset':
+        this.featureSearchQuery = '';
+        this.featureCategory = 'all';
+        this.featureSearchFocused = target.kind === 'feature-search-clear';
+        this.filteredFeatures = FEATURE_CATALOG;
+        this.recomputeLayout();
+        this.scroll.scrollTo(0, true);
+        this.syncDataAttributes();
+        this.wake(1.0);
+        break;
+      case 'feature-chip':
+        if (target.index !== undefined) {
+          const chip = FEATURE_FILTER_CHIPS[target.index];
+          if (chip) {
+            this.featureCategory = chip.id;
+            this.filteredFeatures = filterFeatures(this.featureSearchQuery, this.featureCategory);
+            this.recomputeLayout();
+            this.scroll.scrollTo(0, true);
+            this.syncDataAttributes();
+            this.wake(1.0);
+          }
+        }
+        break;
+      case 'feature-result':
+        if (target.index !== undefined) {
+          const item = this.filteredFeatures[target.index];
+          if (item) {
+            this.featureSearchFocused = false;
+            if (item.targetKind === 'bento') {
+              this.openBentoModal(item.targetIndex);
+            } else {
+              this.featureSearchQuery = '';
+              this.featureCategory = 'all';
+              this.filteredFeatures = FEATURE_CATALOG;
+              this.recomputeLayout();
+              if (item.targetKind === 'arch') {
+                const travel = Math.max(1, this.layout.bounds.archEnd - this.layout.bounds.archStart - this.viewportH);
+                const archFracs = [0.08, 0.34, 0.66, 0.96];
+                const frac = archFracs[item.targetIndex] ?? item.targetIndex / 3;
+                this.scroll.scrollTo(this.layout.bounds.archStart + travel * frac);
+              } else if (item.targetKind === 'privacy') {
+                const travel = Math.max(
+                  1,
+                  this.layout.bounds.privacyEnd - this.layout.bounds.privacyStart - this.viewportH,
+                );
+                const privFracs = [0.12, 0.5, 0.9];
+                const frac = privFracs[item.targetIndex] ?? item.targetIndex / 2;
+                this.scroll.scrollTo(this.layout.bounds.privacyStart + travel * frac);
+              } else if (item.targetKind === 'security') {
+                this.scroll.scrollTo(Math.max(0, this.layout.security.headerY - 96));
+              }
+              this.syncDataAttributes();
+              this.wake(1.2);
+            }
+          }
+        }
+        break;
       default:
         break;
+    }
+    if (target.kind !== 'feature-search' && target.kind !== 'feature-search-clear') {
+      if (this.featureSearchFocused) {
+        this.featureSearchFocused = false;
+        this.syncDataAttributes();
+      }
     }
   }
 
@@ -690,6 +915,35 @@ export class YasvaraApp {
       return true;
     }
     if (this.modalCardIndex !== null) return false;
+
+    if (this.activeTab === 'features' && this.featureSearchFocused) {
+      if (key === 'Escape') {
+        if (this.featureSearchQuery.length > 0) {
+          this.setFeatureSearch('', this.featureCategory);
+        } else {
+          this.featureSearchFocused = false;
+          this.syncDataAttributes();
+        }
+        return true;
+      }
+      if (key === 'Backspace') {
+        if (this.featureSearchQuery.length > 0) {
+          this.setFeatureSearch(this.featureSearchQuery.slice(0, -1), this.featureCategory);
+        }
+        return true;
+      }
+      if (key === 'Enter') {
+        this.featureSearchFocused = false;
+        this.syncDataAttributes();
+        return true;
+      }
+      if (key.length === 1) {
+        this.setFeatureSearch(this.featureSearchQuery + key, this.featureCategory);
+        return true;
+      }
+      return false;
+    }
+
     return this.scroll.handleKey(key, this.viewportH, shiftKey);
   }
 
@@ -723,8 +977,7 @@ export class YasvaraApp {
     const hasAnimatedSceneInView =
       !this.reducedMotion &&
       !this.isSoftwareGl &&
-      !this.sandbox.open &&
-      (this.lastChoreo.activeAct <= 4 || this.modalCardIndex !== null);
+      !this.sandbox.open;
 
     const sandboxHasAnims =
       this.sandbox.open && (this.sandboxOverlay.getLastVmResult().activeAnimCount ?? 0) > 0;
@@ -738,7 +991,7 @@ export class YasvaraApp {
     let active = false;
 
     if (this.bootProgress < 1) {
-      this.bootProgress = Math.min(1, this.bootProgress + dt / 0.9);
+      this.bootProgress = Math.min(1, this.bootProgress + dt / 1.35);
       active = true;
     }
 
@@ -756,11 +1009,13 @@ export class YasvaraApp {
     if (this.modeIconSpring.step(dt, this.reducedMotion)) active = true;
     if (this.phoneYawOffset.step(dt, this.reducedMotion)) active = true;
     if (this.phonePitchOffset.step(dt, this.reducedMotion)) active = true;
+    if (this.backdropTabSpring.step(dt, this.reducedMotion)) active = true;
 
     const choreo = computeScrollChoreography(this.scroll.renderY, this.viewportH, this.layout.bounds);
     this.lastChoreo = choreo;
 
-    const activeNavRect = this.layout.nav.items[choreo.activeNavIndex];
+    const activeNavIdx = getTabIndex(this.activeTab);
+    const activeNavRect = this.layout.nav.items[activeNavIdx];
     if (activeNavRect) {
       const targetCenter = activeNavRect.x + activeNavRect.w * 0.5;
       if (!this.navSpringInit) {
@@ -922,59 +1177,346 @@ export class YasvaraApp {
       return drawCalls;
     }
 
+    // Dynamic PixelOS-inspired Material 3 Expressive organic sculptural background
+    drawCalls += this.backdrop.render(
+      w,
+      h,
+      this.reducedMotion ? 0 : this.elapsedSec,
+      sy,
+      this.pointerNormX,
+      this.pointerNormY,
+      this.backdropTabSpring.value,
+      p,
+    );
+    activeShaders++;
+
     this.sdf.begin();
     this.text.begin();
 
-    // ---- ACT 1: HERO & POCO F7 ----
+    const tab = this.activeTab;
+
+    // ---- EDITORIAL PAGE HEADER FOR FEATURES / DEVICES / TEAM TABS ----
+    if (tab !== 'home') {
+      const ph = this.layout.pageHeader;
+      const titleY = ph.titleY - sy;
+      if (ph.endY - sy > -40 && titleY < h + 40) {
+        const pageMeta: Record<Exclude<PageTab, 'home'>, { title: string; subtitle: string }> = {
+          features: {
+            title: 'Features',
+            subtitle: 'Search framefx graphics, Rust core daemons, platform subsystems, and Rule 0 security.',
+          },
+          devices: {
+            title: 'Devices',
+            subtitle: 'Official yasvara-17.0 manifest, supported devices, and Lepas 120 FPS support.',
+          },
+          team: {
+            title: 'Team',
+            subtitle: 'Independent maintainer and open-source repositories on GitHub.',
+          },
+        };
+        const meta = pageMeta[tab];
+        const headStyle: TextStyle = {
+          family: 'sans',
+          weight: 700,
+          size: bp === 'desktop' ? 42 : bp === 'tablet' ? 36 : 30,
+          letterSpacing: bp === 'mobile' ? -0.8 : -1.2,
+        };
+        this.text.drawText(meta.title, this.layout.contentX, titleY, headStyle, p.onSurface);
+        this.text.drawWrappedText(
+          meta.subtitle,
+          this.layout.contentX,
+          ph.subtitleY - sy,
+          Math.min(680, this.layout.contentW),
+          bp === 'mobile' ? FONT_BODY_SM : FONT_BODY,
+          p.onSurfaceVariant,
+          1.45,
+          2,
+        );
+      }
+    }
+
+    // ---- FEATURES TAB: MATERIAL 3 EXPRESSIVE LIVE SEARCH BAR + FILTER CHIPS + RESULTS ----
+    const filteringFeatures = this.isSearchingFeatures();
+    if (tab === 'features') {
+      const fs = this.layout.featureSearch;
+      const barY = fs.searchBar.y - sy;
+      if (fs.endY - sy > -40 && barY < h + 40) {
+        const searchHover = this.getHoverSpring('feature-search').value;
+        this.sdf.push({
+          x: fs.searchBar.x,
+          y: barY,
+          w: fs.searchBar.w,
+          h: fs.searchBar.h,
+          radius: fs.searchBar.h * 0.5,
+          borderWidth: this.featureSearchFocused ? 2.0 : 1.0,
+          fill: p.mode === 'light' ? p.surfaceContainerLowest : p.surfaceContainerHigh,
+          stroke: this.featureSearchFocused
+            ? p.primary
+            : searchHover > 0.2
+              ? p.outline
+              : withAlpha(p.outlineVariant, 0.72),
+        });
+        this.sdf.pushIcon(
+          SdfIconId.Search,
+          fs.searchBar.x + 24,
+          barY + fs.searchBar.h * 0.5,
+          18,
+          this.featureSearchFocused ? p.primary : p.onSurfaceVariant,
+        );
+
+        const textX = fs.searchBar.x + 48;
+        const textMaxW = fs.searchBar.w - 92;
+        const textY = barY + Math.round((fs.searchBar.h - 15) * 0.5);
+        if (this.featureSearchQuery.length > 0) {
+          const showCaret = this.featureSearchFocused && Math.floor(this.elapsedSec * 2) % 2 === 0;
+          this.text.drawText(
+            this.featureSearchQuery + (showCaret ? '|' : ''),
+            textX,
+            textY,
+            { family: 'sans', weight: 500, size: 15 },
+            p.onSurface,
+            'left',
+            textMaxW,
+          );
+          const clearY = fs.clearBtn.y - sy;
+          const clearHover = this.getHoverSpring('feature-search-clear').value;
+          this.pushInteractivePill(
+            'feature-search-clear',
+            fs.clearBtn.x,
+            clearY,
+            fs.clearBtn.w,
+            fs.clearBtn.h,
+            fs.clearBtn.h * 0.5,
+            clearHover > 0.2 ? p.surfaceContainerHighest : p.surfaceContainer,
+          );
+          this.sdf.pushIcon(
+            SdfIconId.Close,
+            fs.clearBtn.x + fs.clearBtn.w * 0.5,
+            clearY + fs.clearBtn.h * 0.5,
+            12,
+            p.onSurfaceVariant,
+          );
+        } else {
+          const showCaret = this.featureSearchFocused && Math.floor(this.elapsedSec * 2) % 2 === 0;
+          const placeholder = this.featureSearchFocused
+            ? showCaret
+              ? '| Type to filter features...'
+              : 'Type to filter features...'
+            : bp === 'mobile'
+              ? 'Search Lapis, Luwes, 120 FPS, Rust...'
+              : 'Search features (Lapis, Luwes, Lepas 120 FPS, Rust, Nada, Saring...)';
+          this.text.drawText(
+            placeholder,
+            textX,
+            textY,
+            { family: 'sans', weight: 400, size: 14.5 },
+            withAlpha(p.onSurfaceVariant, 0.78),
+            'left',
+            textMaxW,
+          );
+        }
+
+        // Category Filter Chips
+        for (let i = 0; i < fs.chips.length; i++) {
+          const chip = fs.chips[i];
+          const cy = chip.rect.y - sy;
+          const selected = chip.id === this.featureCategory;
+          const cHover = this.getHoverSpring(`feature-chip-${chip.id}`).value;
+          this.pushInteractivePill(
+            `feature-chip-${chip.id}`,
+            chip.rect.x,
+            cy,
+            chip.rect.w,
+            chip.rect.h,
+            selected ? chip.rect.h * 0.5 : 10,
+            selected
+              ? p.primaryContainer
+              : cHover > 0.2
+                ? p.surfaceContainerHigh
+                : p.mode === 'light'
+                  ? withAlpha(p.surfaceContainerLowest, 0.9)
+                  : p.surfaceContainer,
+            selected ? undefined : withAlpha(p.outlineVariant, 0.65),
+            selected ? 0 : 1,
+          );
+          this.text.drawText(
+            chip.label,
+            chip.rect.x + chip.rect.w * 0.5,
+            cy + Math.round((chip.rect.h - 13) * 0.5),
+            { family: 'sans', weight: selected ? 600 : 500, size: 13 },
+            selected ? p.onPrimaryContainer : p.onSurfaceVariant,
+            'center',
+          );
+        }
+      }
+
+      if (filteringFeatures) {
+        const resHeaderY = fs.resultsHeaderY - sy;
+        const countLabel =
+          this.filteredFeatures.length === 1
+            ? '1 matching feature'
+            : `${this.filteredFeatures.length} matching features`;
+        this.text.drawText(countLabel, this.layout.contentX, resHeaderY, FONT_MONO_MD, p.onSurfaceVariant);
+
+        if (this.filteredFeatures.length > 0) {
+          for (let i = 0; i < this.filteredFeatures.length; i++) {
+            const item = this.filteredFeatures[i];
+            const cr = fs.resultCards[i];
+            if (!cr) continue;
+            const cy = cr.y - sy;
+            if (cy + cr.h < -30 || cy > h + 30) continue;
+            const hover = this.getHoverSpring(`feature-result-${i}`).value;
+            this.pushInteractivePill(
+              `feature-result-${i}`,
+              cr.x,
+              cy - hover * 2,
+              cr.w,
+              cr.h,
+              24,
+              hover > 0.2
+                ? p.surfaceContainerHigh
+                : p.mode === 'light'
+                  ? p.surfaceContainerLowest
+                  : p.surfaceContainer,
+              withAlpha(p.outlineVariant, 0.55),
+              1,
+            );
+            const pad = 20;
+            this.text.drawText(
+              item.categoryLabel,
+              cr.x + pad,
+              cy + 16 - hover * 2,
+              FONT_MONO_SM,
+              p.primary,
+              'left',
+              cr.w - pad * 2 - 36,
+            );
+            this.text.drawText(
+              item.title,
+              cr.x + pad,
+              cy + 36 - hover * 2,
+              { family: 'sans', weight: 700, size: 17 },
+              p.onSurface,
+              'left',
+              cr.w - pad * 2 - 36,
+            );
+            this.text.drawWrappedText(
+              item.summary,
+              cr.x + pad,
+              cy + 62 - hover * 2,
+              cr.w - pad * 2,
+              FONT_BODY_SM,
+              p.onSurfaceVariant,
+              1.4,
+              2,
+            );
+            this.text.drawText(
+              item.spec,
+              cr.x + pad,
+              cy + cr.h - 28 - hover * 2,
+              FONT_MONO_SM,
+              withAlpha(p.onSurfaceVariant, 0.85),
+              'left',
+              cr.w - pad * 2,
+            );
+            // Clean disclosure chevron
+            const dSize = 30;
+            const dx = cr.x + cr.w - pad - dSize;
+            const dy = cy + 16 - hover * 2;
+            this.sdf.push({
+              x: dx,
+              y: dy,
+              w: dSize,
+              h: dSize,
+              radius: lerp(10, 15, hover),
+              fill: hover > 0.2 ? p.primary : p.surfaceContainerHigh,
+            });
+            this.sdf.pushIcon(
+              SdfIconId.ChevronRight,
+              dx + dSize * 0.5,
+              dy + dSize * 0.5,
+              11,
+              hover > 0.2 ? p.onPrimary : p.onSurfaceVariant,
+            );
+          }
+        } else {
+          const ec = fs.emptyCard;
+          const ey = ec.y - sy;
+          this.sdf.push({
+            x: ec.x,
+            y: ey,
+            w: ec.w,
+            h: ec.h,
+            radius: 26,
+            borderWidth: 1,
+            fill: p.mode === 'light' ? p.surfaceContainerLowest : p.surfaceContainer,
+            stroke: withAlpha(p.outlineVariant, 0.55),
+          });
+          this.text.drawText(
+            `No features matched "${this.featureSearchQuery}"`,
+            ec.x + 24,
+            ey + 26,
+            FONT_CARD_TITLE,
+            p.onSurface,
+            'left',
+            ec.w - 48,
+          );
+          this.text.drawText(
+            'Try searching for Lapis, Luwes, Kelir, Lepas, 120 FPS, Rust, Nada, or Saring.',
+            ec.x + 24,
+            ey + 56,
+            FONT_BODY_SM,
+            p.onSurfaceVariant,
+            'left',
+            ec.w - 48,
+          );
+          const rb = fs.resetBtn;
+          const ry = rb.y - sy;
+          this.pushInteractivePill('feature-reset', rb.x, ry, rb.w, rb.h, rb.h * 0.5, p.primaryContainer);
+          this.text.drawText(
+            'Clear search',
+            rb.x + rb.w * 0.5,
+            ry + Math.round((rb.h - 14) * 0.5),
+            FONT_BTN,
+            p.onPrimaryContainer,
+            'center',
+          );
+        }
+      }
+    }
+
+    // ---- HOME TAB: HERO & POCO F7 ----
     const heroPinMax = Math.max(0, this.layout.bounds.heroEnd - this.layout.bounds.heroStart - h);
     const heroPinnedScroll = clamp(sy - this.layout.bounds.heroStart, 0, heroPinMax);
     const heroOffsetY = this.layout.bounds.heroStart + heroPinnedScroll - sy;
     this.lastPinnedHeroY = heroOffsetY;
-    const heroVisible = heroOffsetY > -h && heroOffsetY < h;
+    const heroVisible = tab === 'home' && heroOffsetY > -h && heroOffsetY < h;
 
     if (heroVisible) {
       const hl = this.layout.hero.leftCol;
       const hx = hl.x;
       const hy = hl.y + heroOffsetY;
 
-      // Editorial Material 3 Expressive Header (no generic AI green monospace kicker above headline!)
+      // Clean PixelOS-inspired Editorial Headline (zero unnecessary eyebrow kicker!)
       const headStyle: TextStyle = {
         family: 'sans',
         weight: 700,
-        size: bp === 'desktop' ? 72 : bp === 'tablet' ? 54 : 42,
-        letterSpacing: bp === 'desktop' ? -2.4 : -1.6,
+        size: bp === 'desktop' ? 68 : bp === 'tablet' ? 52 : 40,
+        letterSpacing: bp === 'desktop' ? -2.2 : -1.4,
       };
-      const headY = bp === 'mobile' ? hy : hy + 26;
-      if (bp !== 'mobile') {
-        this.text.drawText(HERO_SPEC.kicker, hx, hy, FONT_MONO_SM, p.onSurfaceVariant, 'left', hl.w);
-      }
-      this.text.drawText(HERO_SPEC.headline, hx, headY, headStyle, p.onSurface);
+      const headY = bp === 'mobile' ? hy : hy + 18;
+      this.drawYasvaraWordmark(hx, headY, headStyle, 'asvara AOSP', p.primary, p.onSurface);
 
-      if (bp === 'mobile') {
-        // Animated WebGL2 Rust Gear + crisp AOSP build line directly under Yasvara AOSP
-        const rustAngle = this.reducedMotion ? 0.35 : this.elapsedSec * 0.85;
-        this.sdf.pushIcon(SdfIconId.RustGear, hx + 8, hy + 56, 15, p.primary, rustAngle);
-        this.text.drawText(
-          'Full Rust Build  ·  QSSI 17.0  ·  POCO F7',
-          hx + 22,
-          hy + 49,
-          { family: 'mono', weight: 500, size: 11.5 },
-          p.onSurfaceVariant,
-          'left',
-          hl.w - 22,
-        );
-      }
-
-      const subY = bp === 'desktop' ? hy + 114 : bp === 'tablet' ? hy + 96 : hy + 74;
+      const subY = bp === 'desktop' ? hy + 106 : bp === 'tablet' ? hy + 88 : hy + 56;
       this.text.drawWrappedText(
         HERO_SPEC.subline,
         hx,
         subY,
         hl.w,
-        { family: 'sans', weight: 400, size: bp === 'mobile' ? 14 : 17 },
+        { family: 'sans', weight: 400, size: bp === 'mobile' ? 14 : 16.5 },
         p.onSurfaceVariant,
-        bp === 'mobile' ? 1.48 : 1.54,
-        3,
+        bp === 'mobile' ? 1.48 : 1.58,
+        4,
       );
 
       // M3 Expressive Connected Button Group (outer full-rounded, inner 8px seam, spring-morphing on hover)
@@ -1026,26 +1568,26 @@ export class YasvaraApp {
       );
       {
         const sLabelW = this.text.measureWidth(HERO_SPEC.secondaryCta, FONT_BTN);
-        const sGroupW = sLabelW + 8 + 14;
+        const sGroupW = 16 + 8 + sLabelW;
         const sStartX = sCta.x + (sCta.w - sGroupW) * 0.5;
         const sCol = h2 > 0.2 ? p.onPrimaryContainer : p.onSecondaryContainer;
+        this.sdf.pushIcon(
+          SdfIconId.GitHub,
+          sStartX + 8,
+          sCta.y + heroOffsetY + sCta.h * 0.5,
+          16,
+          sCol,
+        );
         this.text.drawText(
           HERO_SPEC.secondaryCta,
-          sStartX,
+          sStartX + 24,
           sCta.y + heroOffsetY + (sCta.h - 14) * 0.5,
           FONT_BTN,
           sCol,
         );
-        this.sdf.pushIcon(
-          SdfIconId.ExternalArrow,
-          sStartX + sLabelW + 14,
-          sCta.y + heroOffsetY + sCta.h * 0.5,
-          13,
-          sCol,
-        );
       }
 
-      // Desktop/Tablet Animated WebGL2 Rust Build + Vulkan + QSSI Stack Strip (zero fake KPI metrics!)
+      // Desktop/Tablet Animated WebGL2 Rust Build + Vulkan + QSSI Stack Strip (public & device-agnostic)
       const psLedger = this.layout.hero.proofStrip;
       if (psLedger) {
         const ly = psLedger.y + heroOffsetY;
@@ -1053,7 +1595,7 @@ export class YasvaraApp {
         const stackItems: readonly { icon: SdfIconId; param: number; title: string; sub: string; accent: boolean }[] = [
           { icon: SdfIconId.RustGear, param: rustAngle, title: 'Rust Native', sub: 'Full core build', accent: true },
           { icon: SdfIconId.Vulkan, param: 0, title: 'Vulkan framefx', sub: 'In-process hook', accent: false },
-          { icon: SdfIconId.Android, param: 0, title: 'QSSI 17.0', sub: 'POCO F7 · onyx', accent: false },
+          { icon: SdfIconId.Android, param: 0, title: 'QSSI 17.0', sub: 'Android 17 base', accent: false },
         ];
         const colW = Math.floor(psLedger.w / stackItems.length);
         for (let i = 0; i < stackItems.length; i++) {
@@ -1099,30 +1641,58 @@ export class YasvaraApp {
         }
       }
 
-      // Framed Material 3 Expressive Hardware Showcase Card (tonal surface container anchoring 3D POCO F7)
-      const stage = this.layout.hero.phoneStage;
-      const stageY = stage.y + heroOffsetY;
-      const cardR = bp === 'mobile' ? 30 : 36;
-      this.sdf.push({
-        x: stage.x,
-        y: stageY,
-        w: stage.w,
-        h: stage.h,
-        radius: cardR,
-        fill: p.surfaceContainerLow,
-      });
+      // Open PixelOS-style floating 3D POCO F7 Cyber Silver (no heavy card box trapping the phone!)
+      // Compact floating M3 segmented [ Front | Back ] 3D flip toggle neatly aligned top-right
+      const currentTotalYaw = lerp(-0.26, 0.34, choreo.heroProgress) + this.phoneYawOffset.value;
+      const showingBack = Math.cos(currentTotalYaw) < 0;
+      const fBtn = this.layout.hero.phoneFlipFrontBtn;
+      const bBtn = this.layout.hero.phoneFlipBackBtn;
+      const fY = fBtn.y + heroOffsetY;
+      const fHover = this.getHoverSpring('phone-flip-front').value;
+      const bHover = this.getHoverSpring('phone-flip-back').value;
+      const segOuterR = fBtn.h * 0.5;
+      const segInnerR = 5;
 
-      // Quiet unboxed corner hardware specs inside top of showcase card
-      const cardPadX = bp === 'mobile' ? 18 : 24;
-      const cardTopY = stageY + (bp === 'mobile' ? 14 : 18);
-      this.text.drawText('POCO F7 · onyx', stage.x + cardPadX, cardTopY, FONT_MONO_SM, p.onSurfaceVariant);
+      this.pushInteractiveCorners(
+        'phone-flip-front',
+        fBtn.x,
+        fY,
+        fBtn.w,
+        fBtn.h,
+        segOuterR,
+        showingBack ? segInnerR : lerp(segInnerR, 9, fHover),
+        showingBack ? segInnerR : lerp(segInnerR, 9, fHover),
+        segOuterR,
+        !showingBack ? p.primary : fHover > 0.2 ? p.surfaceContainerHighest : p.surfaceContainerHigh,
+      );
       this.text.drawText(
-        bp === 'mobile' ? 'Swipe to spin' : 'Drag to inspect',
-        stage.x + stage.w - cardPadX,
-        cardTopY,
-        { family: 'sans', weight: 500, size: 11.5 },
-        withAlpha(p.onSurfaceVariant, 0.72),
-        'right',
+        'Front',
+        fBtn.x + fBtn.w * 0.5,
+        fY + Math.round((fBtn.h - 13) * 0.5),
+        { family: 'sans', weight: 600, size: 11.5 },
+        !showingBack ? p.onPrimary : p.onSurfaceVariant,
+        'center',
+      );
+
+      this.pushInteractiveCorners(
+        'phone-flip-back',
+        bBtn.x,
+        fY,
+        bBtn.w,
+        bBtn.h,
+        showingBack ? lerp(segInnerR, 9, bHover) : segInnerR,
+        segOuterR,
+        segOuterR,
+        showingBack ? lerp(segInnerR, 9, bHover) : segInnerR,
+        showingBack ? p.primary : bHover > 0.2 ? p.surfaceContainerHighest : p.surfaceContainerHigh,
+      );
+      this.text.drawText(
+        'Back',
+        bBtn.x + bBtn.w * 0.5,
+        fY + Math.round((bBtn.h - 13) * 0.5),
+        { family: 'sans', weight: 600, size: 11.5 },
+        showingBack ? p.onPrimary : p.onSurfaceVariant,
+        'center',
       );
 
       // Connected Dual-Demo Dock inside bottom of Showcase Card: [ Laras Studio | Pentas HUD ]
@@ -1237,11 +1807,11 @@ export class YasvaraApp {
       }
     }
 
-    // ---- ACT 2: framefx VULKAN PIPELINE ----
+    // ---- FEATURES TAB: framefx VULKAN PIPELINE (Lapis · Luwes · Kelir · Lepas) ----
     const archPinMax = Math.max(0, this.layout.bounds.archEnd - this.layout.bounds.archStart - h);
     const archPinScroll = clamp(sy - this.layout.bounds.archStart, 0, archPinMax);
     const archOffsetY = this.layout.bounds.archStart + archPinScroll - sy;
-    const archVisible = archOffsetY > -h * 0.9 && archOffsetY < h * 0.98;
+    const archVisible = tab === 'features' && !filteringFeatures && archOffsetY > -h * 0.9 && archOffsetY < h * 0.98;
     this.lastArchVisible = archVisible;
     this.lastArchPinY = archOffsetY;
 
@@ -1255,11 +1825,11 @@ export class YasvaraApp {
       );
     }
 
-    // ---- ACT 3: RUST NATIVE CORE & PRIVACY ----
+    // ---- FEATURES TAB: RUST NATIVE CORE & PRIVACY ----
     const privPinMax = Math.max(0, this.layout.bounds.privacyEnd - this.layout.bounds.privacyStart - h);
     const privPinScroll = clamp(sy - this.layout.bounds.privacyStart, 0, privPinMax);
     const privOffsetY = this.layout.bounds.privacyStart + privPinScroll - sy;
-    const privVisible = privOffsetY > -h * 0.9 && privOffsetY < h * 0.98;
+    const privVisible = tab === 'features' && !filteringFeatures && privOffsetY > -h * 0.9 && privOffsetY < h * 0.98;
     this.lastPrivacyVisible = privVisible;
     this.lastPrivacyPinY = privOffsetY;
 
@@ -1273,10 +1843,10 @@ export class YasvaraApp {
       );
     }
 
-    // ---- ACT 4: PLATFORM SUBSYSTEMS BENTO ----
+    // ---- FEATURES TAB: PLATFORM SUBSYSTEMS BENTO ----
     const bentoTopScreen = this.layout.bento.headerY - sy;
     const bentoBottomScreen = this.layout.bounds.bentoEnd - sy;
-    const bentoVisible = bentoBottomScreen > -40 && bentoTopScreen < h + 40;
+    const bentoVisible = tab === 'features' && !filteringFeatures && bentoBottomScreen > -40 && bentoTopScreen < h + 40;
     const visibleBentoShaders: { index: number; rect: Rect }[] = [];
 
     if (bentoVisible) {
@@ -1346,10 +1916,10 @@ export class YasvaraApp {
       }
     }
 
-    // ---- LEPAS 120 FPS COMPATIBILITY TABLE (Clean Material 3 Data Table) ----
+    // ---- DEVICES TAB: LEPAS 120 FPS COMPATIBILITY TABLE ----
     const lepasTopScreen = this.layout.lepasGames.headerY - sy;
     const lepasBotScreen = this.layout.lepasGames.endY - sy;
-    if (lepasBotScreen > -40 && lepasTopScreen < h + 40) {
+    if (tab === 'devices' && lepasBotScreen > -40 && lepasTopScreen < h + 40) {
       const titleStyle = bp === 'mobile' ? FONT_SECTION_TITLE_SM : FONT_SECTION_TITLE;
       this.text.drawText('Lepas 120 FPS Support', this.layout.contentX, lepasTopScreen, titleStyle, p.onSurface);
       if (bp === 'mobile') {
@@ -1512,10 +2082,10 @@ export class YasvaraApp {
       }
     }
 
-    // ---- ACT 5: RULE 0 & SECURITY (Android 17 M3 Expressive Grouped Cards) ----
+    // ---- FEATURES TAB: RULE 0 & SECURITY (Android 17 M3 Expressive Grouped Cards) ----
     const secTopScreen = this.layout.security.headerY - sy;
     const secBotScreen = this.layout.bounds.securityEnd - sy;
-    if (secBotScreen > -40 && secTopScreen < h + 40) {
+    if (tab === 'features' && !filteringFeatures && secBotScreen > -40 && secTopScreen < h + 40) {
       const titleStyle = bp === 'mobile' ? FONT_SECTION_TITLE_SM : FONT_SECTION_TITLE;
       this.text.drawText('Rule 0 & Security', this.layout.contentX, secTopScreen, titleStyle, p.onSurface);
 
@@ -1562,131 +2132,390 @@ export class YasvaraApp {
       }
     }
 
-    // ---- ACT 6: POCO F7 & REAL REPOSITORIES ----
+    // ---- DEVICES TAB: TOP SOURCE MANIFEST + SUPPORTED DEVICES ROSTER (WITH LIVE 3D MOCKUP) ----
+    let deviceMockupScreenRect: Rect | null = null;
     const relTopScreen = this.layout.releases.headerY - sy;
-    const relBotScreen = this.layout.bounds.releasesEnd - sy;
-    if (relBotScreen > -40 && relTopScreen < h + 40) {
+    const devicesGridBotScreen =
+      Math.max(
+        this.layout.releases.deviceCard.y + this.layout.releases.deviceCard.h,
+        this.layout.releases.communityCard.y + this.layout.releases.communityCard.h,
+      ) - sy;
+
+    if (tab === 'devices' && devicesGridBotScreen > -60 && relTopScreen < h + 60) {
       const dev = this.devices[0];
-      const titleStyle = bp === 'mobile' ? FONT_SECTION_TITLE_SM : FONT_SECTION_TITLE;
-      this.text.drawText(`${dev.name} (${dev.codename})`, this.layout.contentX, relTopScreen, titleStyle, p.onSurface);
+      // 1. TOP: Source Manifest Card
+      this.text.drawText('Source Manifest', this.layout.contentX, relTopScreen, FONT_CARD_TITLE, p.onSurface);
+      this.text.drawText(
+        `${dev.branch} · ${dev.androidVersion}`,
+        this.layout.contentX + this.layout.contentW,
+        relTopScreen + 4,
+        FONT_MONO_SM,
+        p.primary,
+        'right',
+      );
 
       const rc = this.layout.releases.releaseCard;
       const rcy = rc.y - sy;
-      this.sdf.push({
-        x: rc.x,
-        y: rcy,
-        w: rc.w,
-        h: rc.h,
-        radius: 28,
-        borderWidth: 0,
-        fill: p.surfaceContainer,
-      });
+      if (rcy + rc.h > -40 && rcy < h + 40) {
+        this.sdf.push({
+          x: rc.x,
+          y: rcy,
+          w: rc.w,
+          h: rc.h,
+          radius: 24,
+          borderWidth: 1.0,
+          fill: p.mode === 'light' ? withAlpha(p.surfaceContainerLowest, 0.94) : p.surfaceContainer,
+          stroke: withAlpha(p.outlineVariant, 0.55),
+        });
 
-      const pad = bp === 'mobile' ? 20 : 32;
-      const relMeta =
-        bp === 'mobile'
-          ? `${dev.branch} · ${dev.androidVersion} · ${dev.buildType}`
-          : `${dev.branch}  ·  ${dev.androidVersion}  ·  ${dev.securityPatch}  ·  ${dev.size}`;
+        const pad = bp === 'mobile' ? 18 : 26;
+        const codeWellY = rcy + 20;
+        const codeWellH = bp === 'mobile' ? 68 : 44;
+        this.sdf.push({
+          x: rc.x + pad,
+          y: codeWellY,
+          w: rc.w - pad * 2,
+          h: codeWellH,
+          radius: 14,
+          fill: p.mode === 'light' ? p.surfaceContainerLow : p.surfaceContainerHigh,
+        });
+        if (bp === 'mobile') {
+          this.text.drawWrappedText(
+            dev.sha256,
+            rc.x + pad + 14,
+            codeWellY + 12,
+            rc.w - pad * 2 - 28,
+            FONT_MONO_SM,
+            p.onSurface,
+            1.45,
+            3,
+          );
+        } else {
+          this.text.drawText(
+            dev.sha256,
+            rc.x + pad + 16,
+            codeWellY + 15,
+            FONT_MONO_SM,
+            p.onSurface,
+            'left',
+            rc.w - pad * 2 - 32,
+          );
+        }
+
+        const dl = this.layout.releases.downloadBtn;
+        const dlHover = this.getHoverSpring('release-download').value;
+        const dlOuter = lerp(22, 15, dlHover);
+        const dlInner = lerp(7, 13, dlHover);
+        this.pushInteractiveCorners(
+          'release-download',
+          dl.x,
+          dl.y - sy,
+          dl.w,
+          dl.h,
+          dlOuter,
+          bp === 'mobile' ? dlOuter : dlInner,
+          dlInner,
+          bp === 'mobile' ? dlInner : dlOuter,
+          p.primary,
+        );
+        {
+          const dlLabelW = this.text.measureWidth('View Manifest', FONT_BTN);
+          const dlStartX = dl.x + (dl.w - (16 + 8 + dlLabelW)) * 0.5;
+          this.sdf.pushIcon(SdfIconId.GitHub, dlStartX + 8, dl.y - sy + dl.h * 0.5, 16, p.onPrimary);
+          this.text.drawText('View Manifest', dlStartX + 24, dl.y - sy + (dl.h - 14) * 0.5, FONT_BTN, p.onPrimary);
+        }
+
+        const cp = this.layout.releases.copyShaBtn;
+        const cpHover = this.getHoverSpring('release-copy-sha').value;
+        const cpOuter = lerp(22, 15, cpHover);
+        const cpInner = lerp(7, 13, cpHover);
+        this.pushInteractiveCorners(
+          'release-copy-sha',
+          cp.x,
+          cp.y - sy,
+          cp.w,
+          cp.h,
+          cpInner,
+          bp === 'mobile' ? cpInner : cpOuter,
+          cpOuter,
+          bp === 'mobile' ? cpOuter : cpInner,
+          cpHover > 0.2 ? p.primaryContainer : p.secondaryContainer,
+        );
+        {
+          const cpLabelW = this.text.measureWidth('Copy repo init', FONT_BTN);
+          const cpStartX = cp.x + (cp.w - (15 + 8 + cpLabelW)) * 0.5;
+          const cpCol = cpHover > 0.2 ? p.onPrimaryContainer : p.onSecondaryContainer;
+          this.sdf.pushIcon(SdfIconId.Copy, cpStartX + 7.5, cp.y - sy + cp.h * 0.5, 15, cpCol);
+          this.text.drawText('Copy repo init', cpStartX + 23, cp.y - sy + (cp.h - 14) * 0.5, FONT_BTN, cpCol);
+        }
+
+        if (bp !== 'mobile') {
+          this.text.drawText(
+            dev.installPath,
+            cp.x + cp.w + 20,
+            dl.y - sy + 14,
+            FONT_BODY_SM,
+            p.onSurfaceVariant,
+            'left',
+            Math.max(120, rc.x + rc.w - (cp.x + cp.w + 40)),
+          );
+        }
+      }
+
+      // 2. SUPPORTED DEVICES ROSTER (Hardware Mockup + Build Status + Open Maintainership)
+      const devHdrY = this.layout.releases.devicesHeaderY - sy;
+      this.text.drawText('Supported Devices', this.layout.contentX, devHdrY, FONT_CARD_TITLE, p.onSurface);
       this.text.drawText(
-        relMeta,
-        rc.x + pad,
-        rcy + 24,
-        bp === 'mobile' ? FONT_MONO_SM : FONT_MONO_MD,
-        p.primary,
-        'left',
-        rc.w - pad * 2,
-      );
-      this.text.drawText(
-        dev.installPath,
-        rc.x + pad,
-        rcy + 48,
+        'Official roster · Open for maintainers',
+        this.layout.contentX + this.layout.contentW,
+        devHdrY + 4,
         FONT_BODY_SM,
-        p.onSurface,
-        'left',
-        rc.w - pad * 2,
+        p.onSurfaceVariant,
+        'right',
       );
-      // Nested M3 Expressive code well for full repo init command (zero truncation on mobile)
-      const codeWellY = rcy + 74;
-      const codeWellH = bp === 'mobile' ? 58 : 42;
-      this.sdf.push({
-        x: rc.x + pad,
-        y: codeWellY,
-        w: rc.w - pad * 2,
-        h: codeWellH,
-        radius: 14,
-        fill: p.mode === 'light' ? p.surfaceContainerLowest : p.surfaceContainerLow,
-      });
-      if (bp === 'mobile') {
-        this.text.drawWrappedText(
-          dev.sha256,
-          rc.x + pad + 14,
-          codeWellY + 12,
-          rc.w - pad * 2 - 28,
-          FONT_MONO_SM,
-          p.onSurfaceVariant,
-          1.45,
-          2,
-        );
-      } else {
+
+      // Card 1: POCO F7 (onyx) with Live 3D Hardware Mockup
+      const dc = this.layout.releases.deviceCard;
+      const dcy = dc.y - sy;
+      if (dcy + dc.h > -40 && dcy < h + 40) {
+        this.sdf.push({
+          x: dc.x,
+          y: dcy,
+          w: dc.w,
+          h: dc.h,
+          radius: 26,
+          borderWidth: 1.0,
+          fill: p.mode === 'light' ? withAlpha(p.surfaceContainerLowest, 0.94) : p.surfaceContainer,
+          stroke: withAlpha(p.outlineVariant, 0.55),
+        });
+
+        const dm = this.layout.releases.deviceMockupRect;
+        const dmy = dm.y - sy;
+        this.sdf.push({
+          x: dm.x,
+          y: dmy,
+          w: dm.w,
+          h: dm.h,
+          radius: 18,
+          fill: p.surfaceContainerLow,
+        });
+        deviceMockupScreenRect = {
+          x: dm.x + 6,
+          y: dmy + 6,
+          w: dm.w - 12,
+          h: dm.h - 12,
+        };
+
+        const infoX = bp === 'mobile' ? dc.x + 18 : dm.x + dm.w + 22;
+        const infoY = bp === 'mobile' ? dmy + dm.h + 16 : dcy + 22;
+        const infoW = bp === 'mobile' ? dc.w - 36 : dc.x + dc.w - infoX - 22;
+
+        // Status indicator dot + Official Active label
+        this.sdf.push({
+          x: infoX,
+          y: infoY + 4,
+          w: 8,
+          h: 8,
+          radius: 4,
+          fill: p.primary,
+        });
+        this.text.drawText('Official · Active', infoX + 14, infoY, FONT_MONO_SM, p.primary);
         this.text.drawText(
-          dev.sha256,
-          rc.x + pad + 14,
-          codeWellY + 14,
+          dev.codename,
+          infoX + infoW,
+          infoY,
           FONT_MONO_SM,
           p.onSurfaceVariant,
-          'left',
-          rc.w - pad * 2 - 28,
+          'right',
         );
+
+        this.text.drawText(
+          dev.name,
+          infoX,
+          infoY + 22,
+          { family: 'sans', weight: 700, size: bp === 'mobile' ? 22 : 24, letterSpacing: -0.5 },
+          p.onSurface,
+        );
+
+        const deviceSpecs: readonly [string, string][] = [
+          ['Base', dev.androidVersion],
+          ['Branch', dev.branch],
+          ['Maintainer', `@${this.maintainer.login}`],
+          ['Install', 'yv A/B CoW super'],
+        ];
+        let specY = infoY + 60;
+        const specRowH = 30;
+        for (let i = 0; i < deviceSpecs.length; i++) {
+          const [k, v] = deviceSpecs[i];
+          if (i > 0) {
+            this.sdf.push({
+              x: infoX,
+              y: specY - 5,
+              w: infoW,
+              h: 1,
+              fill: withAlpha(p.outlineVariant, 0.42),
+            });
+          }
+          this.text.drawText(k, infoX, specY + 3, FONT_MONO_SM, p.onSurfaceVariant);
+          this.text.drawText(
+            v,
+            infoX + infoW,
+            specY + 3,
+            FONT_MONO_SM,
+            p.onSurface,
+            'right',
+            infoW - 92,
+          );
+          specY += specRowH;
+        }
+
+        const ddBtn = this.layout.releases.deviceDownloadBtn;
+        const ddHover = this.getHoverSpring('device-download').value;
+        this.pushInteractiveCorners(
+          'device-download',
+          ddBtn.x,
+          ddBtn.y - sy,
+          ddBtn.w,
+          ddBtn.h,
+          lerp(22, 14, ddHover),
+          7,
+          7,
+          lerp(22, 14, ddHover),
+          p.primary,
+        );
+        {
+          const lbl = 'Get Build';
+          const lw = this.text.measureWidth(lbl, FONT_BTN);
+          const sx = ddBtn.x + (ddBtn.w - (15 + 7 + lw)) * 0.5;
+          this.sdf.pushIcon(SdfIconId.Download, sx + 7.5, ddBtn.y - sy + ddBtn.h * 0.5, 14, p.onPrimary);
+          this.text.drawText(lbl, sx + 22, ddBtn.y - sy + (ddBtn.h - 14) * 0.5, FONT_BTN, p.onPrimary);
+        }
+
+        const dtBtn = this.layout.releases.deviceTreeBtn;
+        const dtHover = this.getHoverSpring('device-tree').value;
+        const dtCol = dtHover > 0.2 ? p.onPrimaryContainer : p.onSecondaryContainer;
+        this.pushInteractiveCorners(
+          'device-tree',
+          dtBtn.x,
+          dtBtn.y - sy,
+          dtBtn.w,
+          dtBtn.h,
+          7,
+          lerp(22, 14, dtHover),
+          lerp(22, 14, dtHover),
+          7,
+          dtHover > 0.2 ? p.primaryContainer : p.secondaryContainer,
+        );
+        {
+          const lbl = 'Device Tree';
+          const lw = this.text.measureWidth(lbl, FONT_BTN);
+          const sx = dtBtn.x + (dtBtn.w - (15 + 7 + lw)) * 0.5;
+          this.sdf.pushIcon(SdfIconId.GitHub, sx + 7.5, dtBtn.y - sy + dtBtn.h * 0.5, 15, dtCol);
+          this.text.drawText(lbl, sx + 22, dtBtn.y - sy + (dtBtn.h - 14) * 0.5, FONT_BTN, dtCol);
+        }
       }
 
-      const dl = this.layout.releases.downloadBtn;
-      const dlHover = this.getHoverSpring('release-download').value;
-      const dlOuter = lerp(23, 16, dlHover);
-      const dlInner = lerp(7, 14, dlHover);
-      this.pushInteractiveCorners(
-        'release-download',
-        dl.x,
-        dl.y - sy,
-        dl.w,
-        dl.h,
-        dlOuter,
-        bp === 'mobile' ? dlOuter : dlInner,
-        dlInner,
-        bp === 'mobile' ? dlInner : dlOuter,
-        p.primary,
-      );
-      {
-        const dlLabelW = this.text.measureWidth('View Manifest', FONT_BTN);
-        const dlStartX = dl.x + (dl.w - (16 + 8 + dlLabelW)) * 0.5;
-        this.sdf.pushIcon(SdfIconId.Download, dlStartX + 8, dl.y - sy + dl.h * 0.5, 15, p.onPrimary);
-        this.text.drawText('View Manifest', dlStartX + 24, dl.y - sy + (dl.h - 14) * 0.5, FONT_BTN, p.onPrimary);
-      }
+      // Card 2: Open Maintainership (Public Multi-Device Expansion)
+      const cc = this.layout.releases.communityCard;
+      const ccy = cc.y - sy;
+      if (ccy + cc.h > -40 && ccy < h + 40) {
+        this.sdf.push({
+          x: cc.x,
+          y: ccy,
+          w: cc.w,
+          h: cc.h,
+          radius: 26,
+          borderWidth: 1.0,
+          fill: p.mode === 'light' ? withAlpha(p.surfaceContainerLow, 0.92) : p.surfaceContainerLow,
+          stroke: withAlpha(p.outlineVariant, 0.52),
+        });
 
-      const cp = this.layout.releases.copyShaBtn;
-      const cpHover = this.getHoverSpring('release-copy-sha').value;
-      const cpOuter = lerp(23, 16, cpHover);
-      const cpInner = lerp(7, 14, cpHover);
-      this.pushInteractiveCorners(
-        'release-copy-sha',
-        cp.x,
-        cp.y - sy,
-        cp.w,
-        cp.h,
-        cpInner,
-        bp === 'mobile' ? cpInner : cpOuter,
-        cpOuter,
-        bp === 'mobile' ? cpOuter : cpInner,
-        cpHover > 0.2 ? p.primaryContainer : p.secondaryContainer,
-      );
-      {
-        const cpLabelW = this.text.measureWidth('Copy repo init', FONT_BTN);
-        const cpStartX = cp.x + (cp.w - (15 + 8 + cpLabelW)) * 0.5;
-        const cpCol = cpHover > 0.2 ? p.onPrimaryContainer : p.onSecondaryContainer;
-        this.sdf.pushIcon(SdfIconId.Copy, cpStartX + 7.5, cp.y - sy + cp.h * 0.5, 15, cpCol);
-        this.text.drawText('Copy repo init', cpStartX + 23, cp.y - sy + (cp.h - 14) * 0.5, FONT_BTN, cpCol);
-      }
+        const cm = this.layout.releases.communityMockupRect;
+        const cmy = cm.y - sy;
+        this.sdf.push({
+          x: cm.x,
+          y: cmy,
+          w: cm.w,
+          h: cm.h,
+          radius: 18,
+          fill: p.surfaceContainer,
+        });
+        this.sdf.pushIcon(
+          SdfIconId.PhoneOutline,
+          cm.x + cm.w * 0.5,
+          cmy + cm.h * 0.5,
+          bp === 'mobile' ? 40 : 62,
+          p.onSurfaceVariant,
+        );
 
-      const reposHdrY = this.layout.releases.reposHeaderY - sy;
+        const cInfoX = bp === 'mobile' ? cm.x + cm.w + 14 : cm.x + cm.w + 18;
+        const cInfoY = ccy + 22;
+        const cInfoW = cc.x + cc.w - cInfoX - 20;
+
+        this.text.drawText('Open · Community', cInfoX, cInfoY, FONT_MONO_SM, p.onSurfaceVariant);
+        this.text.drawText(
+          'Bring Yasvara AOSP',
+          cInfoX,
+          cInfoY + 22,
+          { family: 'sans', weight: 700, size: bp === 'mobile' ? 19 : 21, letterSpacing: -0.4 },
+          p.onSurface,
+          'left',
+          cInfoW,
+        );
+
+        const cRowsX = bp === 'mobile' ? cc.x + 18 : cInfoX;
+        const cRowsW = bp === 'mobile' ? cc.w - 36 : cInfoW;
+        const cRowsY = bp === 'mobile' ? cmy + cm.h + 18 : cInfoY + 60;
+        const openSpecs: readonly [string, string][] = [
+          ['Base', 'CodeLinaro QSSI 17.0'],
+          ['Arch', 'arm64-v8a · A/B'],
+          ['Graphics', 'Vulkan 1.3 · framefx'],
+          ['Status', 'Accepting maintainers'],
+        ];
+        const rowStep = bp === 'mobile' ? 25 : 30;
+        const maxRows = bp === 'tablet' ? 2 : 4;
+        for (let i = 0; i < Math.min(openSpecs.length, maxRows); i++) {
+          const [k, v] = openSpecs[i];
+          const ry = cRowsY + i * rowStep;
+          if (i > 0) {
+            this.sdf.push({
+              x: cRowsX,
+              y: ry - 5,
+              w: cRowsW,
+              h: 1,
+              fill: withAlpha(p.outlineVariant, 0.38),
+            });
+          }
+          this.text.drawText(k, cRowsX, ry + 2, FONT_MONO_SM, p.onSurfaceVariant);
+          this.text.drawText(v, cRowsX + cRowsW, ry + 2, FONT_MONO_SM, p.onSurface, 'right', cRowsW - 76);
+        }
+
+        const subBtn = this.layout.releases.communitySubmitBtn;
+        const subHover = this.getHoverSpring('device-submit').value;
+        const subCol = subHover > 0.2 ? p.onPrimary : p.onSecondaryContainer;
+        this.pushInteractivePill(
+          'device-submit',
+          subBtn.x,
+          subBtn.y - sy,
+          subBtn.w,
+          subBtn.h,
+          lerp(22, 14, subHover),
+          subHover > 0.2 ? p.primary : p.secondaryContainer,
+        );
+        {
+          const lbl = 'Submit Device Tree';
+          const lw = this.text.measureWidth(lbl, FONT_BTN);
+          const sx = subBtn.x + (subBtn.w - (16 + 8 + lw)) * 0.5;
+          this.sdf.pushIcon(SdfIconId.GitHub, sx + 8, subBtn.y - sy + subBtn.h * 0.5, 16, subCol);
+          this.text.drawText(lbl, sx + 24, subBtn.y - sy + (subBtn.h - 14) * 0.5, FONT_BTN, subCol);
+        }
+      }
+    }
+
+    // ---- TEAM TAB: REPOSITORIES LIST ----
+    const reposHdrY = this.layout.releases.reposHeaderY - sy;
+    const reposBotScreen = this.layout.bounds.releasesEnd - sy;
+    if (tab === 'team' && reposBotScreen > -40 && reposHdrY < h + 40) {
       this.text.drawText('Repositories', this.layout.contentX, reposHdrY, FONT_CARD_TITLE, p.onSurface);
 
       const repoLen = this.repos.length;
@@ -1767,67 +2596,243 @@ export class YasvaraApp {
       }
     }
 
-    // ---- ACT 7: CLEAN FOOTER (ZERO TELEMETRY CLUTTER) ----
-    const footY = this.layout.footer.y - sy;
-    if (footY < h + 60) {
-      this.sdf.push({
-        x: this.layout.contentX,
-        y: this.layout.footer.dividerY - sy,
-        w: this.layout.contentW,
-        h: 1,
-        fill: withAlpha(p.outlineVariant, 0.7),
-      });
+    // ---- TEAM TAB: SOLO MAINTAINER (DYNAMIC GITHUB PROFILE) ----
+    let teamAvatarScreenRect: Rect | null = null;
+    const teamHdrY = this.layout.team.headerY - sy;
+    const teamCard = this.layout.team.card;
+    const teamCardY = teamCard.y - sy;
+    if (tab === 'team' && teamCardY + teamCard.h > -60 && teamHdrY < h + 60) {
+      this.text.drawText('Maintainer', this.layout.contentX, teamHdrY, FONT_CARD_TITLE, p.onSurface);
+      this.text.drawText(
+        'Independent solo project',
+        this.layout.contentX + this.layout.contentW,
+        teamHdrY + 4,
+        FONT_BODY_SM,
+        p.onSurfaceVariant,
+        'right',
+      );
 
+      const teamHover = this.getHoverSpring('team-github').value;
+      const cardR = lerp(28, 22, teamHover);
+      this.pushInteractivePill(
+        'team-github',
+        teamCard.x,
+        teamCardY,
+        teamCard.w,
+        teamCard.h,
+        cardR,
+        teamHover > 0.2 ? p.surfaceContainerHigh : p.surfaceContainerLow,
+        withAlpha(p.outlineVariant, 0.5),
+      );
+
+      const av = this.layout.team.avatarRect;
+      const avScreen: Rect = { x: av.x, y: av.y - sy, w: av.w, h: av.h };
+      teamAvatarScreenRect = avScreen;
+
+      // Subtle M3 tonal avatar backdrop + monogram fallback until live GitHub avatar finishes loading
+      this.sdf.push({
+        x: avScreen.x,
+        y: avScreen.y,
+        w: avScreen.w,
+        h: avScreen.h,
+        radius: avScreen.w * 0.5,
+        fill: p.primaryContainer,
+        stroke: withAlpha(teamHover > 0.2 ? p.primary : p.outlineVariant, 0.7),
+        borderWidth: 1.5,
+      });
+      if (!this.framefxMedia.isReady('maintainer')) {
+        const initials = this.maintainer.name
+          .split(/\s+/)
+          .filter(Boolean)
+          .slice(0, 2)
+          .map((part) => part[0]?.toUpperCase() ?? '')
+          .join('');
+        const monoFont: TextStyle = { family: 'sans', weight: 700, size: bp === 'mobile' ? 20 : 22 };
+        const iw = this.text.measureWidth(initials || 'IR', monoFont);
+        this.text.drawText(
+          initials || 'IR',
+          avScreen.x + (avScreen.w - iw) * 0.5,
+          avScreen.y + (avScreen.h - monoFont.size) * 0.5,
+          monoFont,
+          p.onPrimaryContainer,
+        );
+      }
+
+      const tBtn = this.layout.team.githubBtn;
+      const tBtnY = tBtn.y - sy;
       if (bp === 'mobile') {
-        this.text.drawWrappedText(
-          'Yasvara AOSP · Apache-2.0 & IRedDragonICY-NC-1.0 (framefx)',
-          this.layout.contentX,
-          footY,
-          this.layout.contentW,
-          FONT_BODY_SM,
+        const textX = avScreen.x + avScreen.w + 14;
+        const textW = teamCard.x + teamCard.w - 18 - textX;
+        const nameEndY = this.text.drawWrappedText(
+          this.maintainer.name,
+          textX,
+          avScreen.y + 2,
+          textW,
+          { family: 'sans', weight: 700, size: 16.5 },
           p.onSurface,
+          1.2,
+          2,
+        );
+        this.text.drawText(
+          `@${this.maintainer.login}`,
+          textX,
+          nameEndY + 4,
+          FONT_MONO_SM,
+          p.primary,
+          'left',
+          textW,
+        );
+        this.text.drawText(
+          this.maintainer.role,
+          textX,
+          nameEndY + 20,
+          { family: 'sans', weight: 500, size: 12.5 },
+          p.onSurfaceVariant,
+          'left',
+          textW,
+        );
+        this.text.drawWrappedText(
+          this.maintainer.summary,
+          teamCard.x + 20,
+          Math.max(avScreen.y + avScreen.h + 16, nameEndY + 44),
+          teamCard.w - 40,
+          FONT_BODY_SM,
+          p.onSurfaceVariant,
           1.4,
           2,
         );
       } else {
+        const textX = avScreen.x + avScreen.w + 22;
+        const textW = tBtn.x - 20 - textX;
         this.text.drawText(
-          'Yasvara AOSP  ·  Apache-2.0 & IRedDragonICY-NC-1.0 (framefx)',
-          this.layout.contentX,
-          footY,
-          FONT_BODY_SM,
+          this.maintainer.name,
+          textX,
+          teamCardY + 24,
+          FONT_CARD_TITLE,
           p.onSurface,
           'left',
-          this.layout.contentW,
+          textW,
+        );
+        this.text.drawText(
+          `@${this.maintainer.login}  ·  ${this.maintainer.role}`,
+          textX,
+          teamCardY + 51,
+          FONT_MONO_SM,
+          p.primary,
+          'left',
+          textW,
+        );
+        this.text.drawText(
+          this.maintainer.summary,
+          textX,
+          teamCardY + 76,
+          FONT_BODY_SM,
+          p.onSurfaceVariant,
+          'left',
+          textW,
         );
       }
 
-      const ghHover = this.getHoverSpring('footer-github').value;
-      this.text.drawText(
-        'github.com/Yasvara',
-        this.layout.footer.githubBtn.x,
-        this.layout.footer.githubBtn.y - sy + (bp === 'mobile' ? 10 : 4),
-        FONT_MONO_SM,
-        ghHover > 0.2 ? p.primary : p.onSurfaceVariant,
-      );
+      // Clean Material 3 Tonal GitHub profile button
+      this.sdf.push({
+        x: tBtn.x,
+        y: tBtnY,
+        w: tBtn.w,
+        h: tBtn.h,
+        radius: lerp(21, 14, teamHover),
+        fill: teamHover > 0.2 ? p.primary : p.secondaryContainer,
+      });
+      {
+        const lbl = 'GitHub';
+        const lw = this.text.measureWidth(lbl, FONT_BTN);
+        const sxBtn = tBtn.x + (tBtn.w - (16 + 8 + lw)) * 0.5;
+        const col = teamHover > 0.2 ? p.onPrimary : p.onSecondaryContainer;
+        this.sdf.pushIcon(SdfIconId.GitHub, sxBtn + 8, tBtnY + tBtn.h * 0.5, 16, col);
+        this.text.drawText(lbl, sxBtn + 24, tBtnY + (tBtn.h - 14) * 0.5, FONT_BTN, col);
+      }
+    }
 
-      // Clean device/branch attribution only — zero worker/ms/wasm telemetry clutter
-      const tp = this.layout.footer.telemetryPill;
-      this.text.drawText(
-        'POCO F7 (onyx) · yasvara-17.0',
-        bp === 'mobile' ? tp.x : tp.x + tp.w,
-        tp.y - sy + (tp.h - 12) * 0.5,
-        FONT_MONO_SM,
-        withAlpha(p.onSurfaceVariant, 0.78),
-        bp === 'mobile' ? 'left' : 'right',
-        tp.w,
-      );
+    // ---- CLEAN FOOTER (PIXELOS-STYLE SINGLE ROW ON HOME; UNIVERSAL PUBLIC COPY ZERO DEVICE LOCK) ----
+    const footY = this.layout.footer.y - sy;
+    const renderFooter = !(tab === 'home' && bp === 'mobile');
+    if (renderFooter && footY < h + 60) {
+      if (tab === 'home') {
+        this.sdf.push({
+          x: this.layout.contentX,
+          y: this.layout.footer.dividerY - sy,
+          w: this.layout.contentW,
+          h: 1,
+          fill: withAlpha(p.outlineVariant, 0.38),
+        });
+        this.drawYasvaraWordmark(
+          this.layout.contentX,
+          footY,
+          FONT_BODY_SM,
+          'asvara AOSP  ·  Apache-2.0',
+          p.primary,
+          p.onSurfaceVariant,
+        );
+        const ghBtn = this.layout.footer.githubBtn;
+        const ghHover = this.getHoverSpring('footer-github').value;
+        const ghCol = ghHover > 0.2 ? p.primary : p.onSurfaceVariant;
+        const ghText = 'github.com/Yasvara';
+        const ghTw = this.text.measureWidth(ghText, FONT_MONO_SM);
+        const ghRight = ghBtn.x + ghBtn.w;
+        this.sdf.pushIcon(SdfIconId.GitHub, ghRight - ghTw - 16, ghBtn.y - sy + ghBtn.h * 0.5, 15, ghCol);
+        this.text.drawText(
+          ghText,
+          ghRight,
+          ghBtn.y - sy + (ghBtn.h - 12) * 0.5,
+          FONT_MONO_SM,
+          ghCol,
+          'right',
+        );
+      } else {
+        this.sdf.push({
+          x: this.layout.contentX,
+          y: this.layout.footer.dividerY - sy,
+          w: this.layout.contentW,
+          h: 1,
+          fill: withAlpha(p.outlineVariant, 0.65),
+        });
+
+        this.drawYasvaraWordmark(
+          this.layout.contentX,
+          footY,
+          FONT_BODY_SM,
+          bp === 'mobile'
+            ? 'asvara AOSP · Apache-2.0'
+            : 'asvara AOSP  ·  Apache-2.0 & IRedDragonICY-NC-1.0 (framefx)',
+          p.primary,
+          p.onSurface,
+          this.layout.contentW,
+        );
+
+        const ghBtn = this.layout.footer.githubBtn;
+        const ghHover = this.getHoverSpring('footer-github').value;
+        const ghCol = ghHover > 0.2 ? p.primary : p.onSurfaceVariant;
+        const ghY = ghBtn.y - sy + (bp === 'mobile' ? 10 : 4);
+        this.sdf.pushIcon(SdfIconId.GitHub, ghBtn.x + 8, ghY + 6, 14, ghCol);
+        this.text.drawText('github.com/Yasvara', ghBtn.x + 22, ghY, FONT_MONO_SM, ghCol);
+
+        const tp = this.layout.footer.telemetryPill;
+        this.text.drawText(
+          'yasvara-17.0 · QSSI 17.0',
+          bp === 'mobile' ? tp.x : tp.x + tp.w,
+          tp.y - sy + (tp.h - 12) * 0.5,
+          FONT_MONO_SM,
+          withAlpha(p.onSurfaceVariant, 0.78),
+          bp === 'mobile' ? 'left' : 'right',
+          tp.w,
+        );
+      }
     }
 
     drawCalls += this.sdf.flush(w, h, this.elapsedSec);
 
     if (heroVisible) {
       const ps = this.layout.hero.phoneStage;
-      const topInset = bp === 'mobile' ? 30 : 38;
+      const topInset = bp === 'mobile' ? 40 : 46;
       const bottomInset = this.layout.hero.sandboxBtn.h + (bp === 'mobile' ? 22 : 26);
       const stageRect: Rect = {
         x: ps.x + 8,
@@ -1852,6 +2857,23 @@ export class YasvaraApp {
       activeShaders += 2;
     }
 
+    if (deviceMockupScreenRect) {
+      drawCalls += this.phone.render(
+        deviceMockupScreenRect,
+        w,
+        h,
+        this.pixelW,
+        this.pixelH,
+        this.elapsedSec,
+        0.0,
+        Math.PI - 0.34,
+        0.05,
+        p,
+        currentFbo,
+      );
+      activeShaders += 2;
+    }
+
     if (archVisible) {
       const sr = this.layout.archStage.rightSchematic;
       const rect: Rect = { x: sr.x, y: sr.y + archOffsetY, w: sr.w, h: sr.h };
@@ -1859,21 +2881,24 @@ export class YasvaraApp {
       const mediaId = mediaMap[choreo.archChapterIndex] ?? null;
 
       if (mediaId && this.framefxMedia.isReady(mediaId)) {
-        drawCalls += this.framefxMedia.render(mediaId, rect, w, h, p, 24);
-        const captions: Record<FramefxMediaId, string> = {
+        drawCalls += this.framefxMedia.render(mediaId, rect, w, h, p, 24, 'contain');
+        const captions: Partial<Record<FramefxMediaId, string>> = {
           gbuffer: 'On-device capture · G-Buffer, Depth, Velocity & Ray-Traced AO',
           luwes: 'On-device GIF · 30 FPS native vs 60 FPS HUD-clean frame gen',
           hud: 'On-device capture · Swapchain HUD warp vs framefx clean UI',
         };
-        this.text.drawText(
-          captions[mediaId],
-          rect.x + 16,
-          rect.y + rect.h - 24,
-          { family: 'mono', weight: 500, size: 11.5 },
-          [0.92, 0.96, 0.93, 0.88],
-          'left',
-          rect.w - 32,
-        );
+        const caption = captions[mediaId];
+        if (caption) {
+          this.text.drawText(
+            caption,
+            rect.x + 16,
+            rect.y + rect.h - 24,
+            { family: 'mono', weight: 500, size: 11.5 },
+            [0.92, 0.96, 0.93, 0.88],
+            'left',
+            rect.w - 32,
+          );
+        }
       } else {
         drawCalls += this.archShader.render(
           rect,
@@ -1917,6 +2942,18 @@ export class YasvaraApp {
       activeShaders++;
     }
 
+    if (teamAvatarScreenRect && this.framefxMedia.isReady('maintainer')) {
+      drawCalls += this.framefxMedia.render(
+        'maintainer',
+        teamAvatarScreenRect,
+        w,
+        h,
+        p,
+        teamAvatarScreenRect.w * 0.5,
+        'cover',
+      );
+    }
+
     drawCalls += this.text.flush(w, h);
 
     // =========================================================================
@@ -1925,7 +2962,7 @@ export class YasvaraApp {
     this.sdf.begin();
     this.text.begin();
 
-    this.pushFloatingNavbar(choreo);
+    this.pushFloatingNavbar();
 
     let modalShaderDrawRect: Rect | null = null;
     if (this.modalCardIndex !== null && this.modalSourceRect) {
@@ -2063,31 +3100,32 @@ export class YasvaraApp {
     return drawCalls;
   }
 
-  private pushFloatingNavbar(choreo: ScrollChoreography): void {
+  private pushFloatingNavbar(): void {
     const p = this.palette;
     const nav = this.layout.nav;
+    const scrolled = this.scroll.renderY > 12;
 
     if (nav.compact) {
-      // Mobile: Clean integrated M3 Top App Bar (no cramped bordered floating pill!)
-      const scrolled = this.scroll.renderY > 12;
-      this.sdf.push({
-        x: nav.pill.x,
-        y: nav.pill.y,
-        w: nav.pill.w,
-        h: nav.pill.h,
-        radius: 0,
-        fill: withAlpha(scrolled ? p.surfaceContainerLow : p.surface, 0.96),
-      });
+      // Mobile: Clean open Top App Bar (transparent at top over Expressive backdrop, crisp elevated surface when scrolled)
       if (scrolled) {
+        this.sdf.push({
+          x: nav.pill.x,
+          y: nav.pill.y,
+          w: nav.pill.w,
+          h: nav.pill.h,
+          radius: 0,
+          fill: withAlpha(p.surfaceContainerLow, 0.96),
+        });
         this.sdf.push({
           x: 0,
           y: nav.pill.h - 1,
           w: nav.pill.w,
           h: 1,
-          fill: withAlpha(p.outlineVariant, 0.5),
+          fill: withAlpha(p.outlineVariant, 0.45),
         });
       }
-    } else {
+    } else if (scrolled) {
+      // Desktop: Clean PixelOS-inspired open bar at top; subtle elevated pill only while scrolling
       this.sdf.push({
         x: nav.pill.x,
         y: nav.pill.y,
@@ -2095,47 +3133,46 @@ export class YasvaraApp {
         h: nav.pill.h,
         radius: nav.pill.h * 0.5,
         borderWidth: 1.0,
-        fill: withAlpha(p.mode === 'light' ? p.surfaceContainerLowest : p.surfaceContainerHigh, 0.97),
-        stroke: withAlpha(p.outlineVariant, 0.5),
+        fill: withAlpha(p.mode === 'light' ? p.surfaceContainerLowest : p.surfaceContainerHigh, 0.95),
+        stroke: withAlpha(p.outlineVariant, 0.42),
       });
     }
 
     const brandCy = nav.brand.y + nav.brand.h * 0.5;
-    this.sdf.pushIcon(SdfIconId.Emblem, nav.brand.x + 12, brandCy, 22, p.primary);
-    this.text.drawText('Yasvara AOSP', nav.brand.x + 32, brandCy - 9.5, FONT_BRAND, p.onSurface);
+    const bStyle = nav.compact ? FONT_BRAND_SM : FONT_BRAND;
+    this.drawYasvaraWordmark(
+      nav.brand.x + 2,
+      brandCy - bStyle.size * 0.51,
+      bStyle,
+      'asvara AOSP',
+      p.primary,
+      p.onSurface,
+    );
 
     if (!nav.compact && nav.items.length > 0) {
       const leadX = this.navLeadX.value;
-      const trailX = this.navTrailX.value;
-      const pillW = this.navPillW.value;
-      const pillH = nav.items[0].h;
-      const pillY = nav.items[0].y;
-      const stretchDist = Math.abs(leadX - trailX);
-      const smoothK = clamp(8 + stretchDist * 0.22, 8, 28);
-
+      const dotY = nav.items[0].y + 2;
+      // Clean PixelOS-inspired Material 3 Expressive sliding active indicator dot above active nav item
       this.sdf.push({
-        x: leadX - pillW * 0.5,
-        y: pillY,
-        w: pillW,
-        h: pillH,
-        radius: pillH * 0.5,
-        shapeType: SdfShapeType.LiquidMetaball,
-        fill: p.primaryContainer,
-        extra0: trailX - leadX,
-        extra1: pillW * 0.44,
-        extra2: smoothK,
+        x: leadX - 3.5,
+        y: dotY,
+        w: 7,
+        h: 7,
+        radius: 3.5,
+        fill: p.primary,
       });
 
+      const activeNavIdx = getTabIndex(this.activeTab);
       for (let i = 0; i < nav.items.length; i++) {
         const r = nav.items[i];
-        const active = i === choreo.activeNavIndex;
+        const active = i === activeNavIdx;
         const hover = this.getHoverSpring(`nav-item-${i}`).value;
-        const col = active ? p.onPrimaryContainer : hover > 0.2 ? p.onSurface : p.onSurfaceVariant;
+        const col = active ? p.onSurface : hover > 0.2 ? p.onSurface : p.onSurfaceVariant;
         this.text.drawText(
           NAV_ITEMS[i].label,
           r.x + r.w * 0.5,
-          r.y + (r.h - 14) * 0.5,
-          FONT_NAV,
+          r.y + (r.h - 12) * 0.5 + 2,
+          { family: 'sans', weight: active ? 700 : 500, size: 14 },
           col,
           'center',
           r.w - 8,
@@ -2224,9 +3261,8 @@ export class YasvaraApp {
         stroke: withAlpha(p.outlineVariant, 0.65),
       });
 
-      // Map activeNavIndex (0..4) to closest mobile toolbar tab
-      const activeNav = choreo.activeNavIndex;
-      const activeTabIdx = activeNav <= 0 ? 0 : activeNav === 1 ? 1 : activeNav <= 3 ? 2 : 3;
+      // Map directly 1:1 to active multi-page tab (Home, Features, Devices, Team)
+      const activeTabIdx = getTabIndex(this.activeTab);
 
       for (let i = 0; i < tb.tabs.length; i++) {
         const tab = tb.tabs[i];
@@ -2484,6 +3520,34 @@ export class YasvaraApp {
     }
   }
 
+  /**
+   * Renders the signature `<logo>asvara...` wordmark where the pure-math Yasvara Y SDF
+   * replaces the capital letter Y with exact optical cap-height alignment and tight Ya kerning.
+   */
+  private drawYasvaraWordmark(
+    x: number,
+    topY: number,
+    style: TextStyle,
+    suffix: string,
+    logoColor: RGBA,
+    textColor: RGBA,
+    maxWidth?: number,
+  ): void {
+    // Plus Jakarta Sans cap-height ≈ 0.735em, baseline = topY + 0.86em -> cap center = topY + 0.492em
+    // Bold pure-math Y mark (r=0.160) spans [-0.94, +0.94] vertically and [-0.84, +0.84] horizontally
+    const iconBox = style.size * 0.78;
+    const visibleW = iconBox * 0.85;
+    const cx = x + visibleW * 0.5;
+    const cy = topY + style.size * 0.456;
+    this.sdf.pushIcon(SdfIconId.Emblem, cx, cy, iconBox, logoColor);
+
+    // Optical Ya kerning tucks lowercase 'a' neatly under the right diagonal arm of Y
+    const kern = style.size * 0.088;
+    const textX = x + visibleW - kern + (style.letterSpacing ?? 0) * 0.25;
+    const remainingW = maxWidth !== undefined ? Math.max(24, maxWidth - (textX - x)) : undefined;
+    this.text.drawText(suffix, textX, topY, style, textColor, 'left', remainingW);
+  }
+
   private pushInteractivePill(
     id: string,
     x: number,
@@ -2555,6 +3619,11 @@ export class YasvaraApp {
     const vmRes = this.sandboxOverlay.getLastVmResult();
     return {
       thread: this.host.thread,
+      tab: this.activeTab,
+      searchQuery: this.featureSearchQuery,
+      searchCategory: this.featureCategory,
+      searchFocused: this.featureSearchFocused,
+      searchResults: this.filteredFeatures.length,
       seed: this.palette.seed,
       mode: this.palette.mode,
       act: this.lastChoreo.activeAct,
@@ -2597,6 +3666,9 @@ export class YasvaraApp {
     const kernel = getYasvaraWasmKernel();
     const dataset: Record<string, string> = {
       ready: this.bootProgress >= 1 ? 'true' : 'booting',
+      tab: this.activeTab,
+      searchFocused: this.featureSearchFocused ? '1' : '0',
+      searchQuery: this.featureSearchQuery,
       thread: this.host.thread,
       wasmSimd: kernel.simdEnabled ? 'true' : 'false',
       wasmBytes: String(kernel.byteLength),
@@ -2623,6 +3695,7 @@ export class YasvaraApp {
     }
     this.sdf.dispose();
     this.text.dispose();
+    this.backdrop.dispose();
     this.boot.dispose();
     this.wave.dispose();
     this.phone.dispose();

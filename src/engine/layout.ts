@@ -1,5 +1,12 @@
 import { ActBounds } from './scroll';
-import { BENTO_SUBSYSTEMS, LEPAS_SUPPORTED_GAMES, NAV_ITEMS, SECURITY_ROWS } from '../data/content';
+import {
+  BENTO_SUBSYSTEMS,
+  LEPAS_SUPPORTED_GAMES,
+  NAV_ITEMS,
+  PageTab,
+  SECURITY_ROWS,
+} from '../data/content';
+import { FEATURE_FILTER_CHIPS, FeatureCategoryFilter } from '../data/featureSearch';
 import { SeedId, YASVARA_SEEDS } from './m3Color';
 import { getYasvaraWasmKernel } from './wasmKernel';
 
@@ -21,18 +28,28 @@ export type HitTargetKind =
   | 'hero-github'
   | 'sandbox-launch'
   | 'sandbox-pentas'
+  | 'phone-flip-front'
+  | 'phone-flip-back'
   | 'phone-drag'
   | 'arch-tab'
   | 'arch-stage'
   | 'privacy-tab'
   | 'privacy-stage'
+  | 'feature-search'
+  | 'feature-search-clear'
+  | 'feature-chip'
+  | 'feature-result'
+  | 'feature-reset'
   | 'bento-card'
   | 'modal-backdrop'
   | 'modal-close'
   | 'modal-shader'
   | 'release-download'
   | 'release-copy-sha'
+  | 'device-tree'
+  | 'device-submit'
   | 'repo-row'
+  | 'team-github'
   | 'footer-github';
 
 export interface HitTarget {
@@ -74,6 +91,8 @@ export interface HeroLayout {
   readonly secondaryCta: Rect;
   readonly sandboxBtn: Rect;
   readonly sandboxPentasBtn: Rect;
+  readonly phoneFlipFrontBtn: Rect;
+  readonly phoneFlipBackBtn: Rect;
   readonly proofStrip: Rect | null;
 }
 
@@ -81,6 +100,25 @@ export interface SplitStageLayout {
   readonly leftPanel: Rect;
   readonly rightSchematic: Rect;
   readonly chapterTabs: readonly Rect[];
+}
+
+export interface FeatureSearchChipLayout {
+  readonly id: FeatureCategoryFilter;
+  readonly label: string;
+  readonly rect: Rect;
+}
+
+export interface FeatureSearchLayout {
+  readonly searchBar: Rect;
+  readonly clearBtn: Rect;
+  readonly chips: readonly FeatureSearchChipLayout[];
+  readonly endY: number;
+  readonly filtering: boolean;
+  readonly resultsHeaderY: number;
+  readonly resultCards: readonly Rect[];
+  readonly emptyCard: Rect;
+  readonly resetBtn: Rect;
+  readonly resultsEndY: number;
 }
 
 export interface BentoLayout {
@@ -107,8 +145,24 @@ export interface ReleasesLayout {
   readonly releaseCard: Rect;
   readonly downloadBtn: Rect;
   readonly copyShaBtn: Rect;
+  readonly devicesHeaderY: number;
+  readonly deviceCard: Rect;
+  readonly deviceMockupRect: Rect;
+  readonly deviceDownloadBtn: Rect;
+  readonly deviceTreeBtn: Rect;
+  readonly communityCard: Rect;
+  readonly communityMockupRect: Rect;
+  readonly communitySubmitBtn: Rect;
   readonly reposHeaderY: number;
   readonly repoRows: readonly Rect[];
+}
+
+export interface TeamLayout {
+  readonly headerY: number;
+  readonly card: Rect;
+  readonly avatarRect: Rect;
+  readonly githubBtn: Rect;
+  readonly endY: number;
 }
 
 export interface FooterLayout {
@@ -124,21 +178,31 @@ export interface ModalLayout {
   readonly closeBtn: Rect;
 }
 
+export interface PageHeaderLayout {
+  readonly titleY: number;
+  readonly subtitleY: number;
+  readonly endY: number;
+}
+
 export interface PageLayout {
+  readonly activeTab: PageTab;
   readonly width: number;
   readonly height: number;
   readonly breakpoint: Breakpoint;
   readonly contentX: number;
   readonly contentW: number;
   readonly nav: NavLayout;
+  readonly pageHeader: PageHeaderLayout;
   readonly bounds: ActBounds;
   readonly hero: HeroLayout;
+  readonly featureSearch: FeatureSearchLayout;
   readonly archStage: SplitStageLayout;
   readonly privacyStage: SplitStageLayout;
   readonly bento: BentoLayout;
   readonly lepasGames: LepasGamesLayout;
   readonly security: SecurityLayout;
   readonly releases: ReleasesLayout;
+  readonly team: TeamLayout;
   readonly footer: FooterLayout;
   readonly modal: ModalLayout;
   readonly mobileToolbar: MobileToolbarLayout | null;
@@ -159,6 +223,9 @@ export function computePageLayout(
   width: number,
   height: number,
   repoCount: number,
+  activeTab: PageTab = 'home',
+  searchFiltering = false,
+  searchResultCount = 0,
 ): PageLayout {
   const w = Math.max(320, width);
   const h = Math.max(540, height);
@@ -176,9 +243,9 @@ export function computePageLayout(
   const pill: Rect = { x: navX, y: navTop, w: navW, h: navH };
 
   const brand: Rect = {
-    x: navX + (bp === 'mobile' ? 16 : 16),
+    x: navX + 16,
     y: navTop + 8,
-    w: bp === 'mobile' ? 112 : 128,
+    w: bp === 'mobile' ? 112 : 138,
     h: navH - 16,
   };
 
@@ -211,7 +278,7 @@ export function computePageLayout(
     const availEnd = dotsStartX - 18;
     const availW = Math.max(240, availEnd - availStart);
     const itemCount = NAV_ITEMS.length;
-    const itemW = Math.min(108, Math.floor(availW / itemCount));
+    const itemW = Math.min(114, Math.floor(availW / itemCount));
     const totalItemsW = itemW * itemCount;
     const startX = availStart + Math.round((availW - totalItemsW) * 0.5);
     for (let i = 0; i < itemCount; i++) {
@@ -234,21 +301,15 @@ export function computePageLayout(
     const fabX = w - 16 - fabSize;
     const tbPillX = 16;
     const tbPillW = Math.max(200, fabX - tbPillX - 10);
-    const tbSpecs: readonly { label: string; navIndex: number }[] = [
-      { label: 'Home', navIndex: 0 },
-      { label: 'framefx', navIndex: 1 },
-      { label: 'Core', navIndex: 2 },
-      { label: 'F7', navIndex: 4 },
-    ];
     const innerPad = 5;
-    const tabW = Math.floor((tbPillW - innerPad * 2) / tbSpecs.length);
-    const tabs: MobileToolbarTab[] = tbSpecs.map((spec, i) => ({
-      label: spec.label,
-      navIndex: spec.navIndex,
+    const tabW = Math.floor((tbPillW - innerPad * 2) / NAV_ITEMS.length);
+    const tabs: MobileToolbarTab[] = NAV_ITEMS.map((spec, i) => ({
+      label: spec.shortLabel,
+      navIndex: i,
       rect: {
         x: tbPillX + innerPad + i * tabW,
         y: tbY + 5,
-        w: i === tbSpecs.length - 1 ? tbPillW - innerPad * 2 - tabW * (tbSpecs.length - 1) : tabW,
+        w: i === NAV_ITEMS.length - 1 ? tbPillW - innerPad * 2 - tabW * (NAV_ITEMS.length - 1) : tabW,
         h: tbH - 10,
       },
     }));
@@ -259,12 +320,13 @@ export function computePageLayout(
     };
   }
 
-  // ---- Act 1: Hero & POCO F7 (~180vh desktop, snappy ~110vh mobile) ----
+  // ---- Home Tab: Exact Single-Viewport Full-Page Showcase (Zero Scroll) ----
   const heroStart = 0;
-  const heroScrollSpan = bp === 'mobile' ? Math.round(h * 1.1) : Math.round(h * 1.8);
+  const heroScrollSpan = h;
   const heroEnd = heroStart + heroScrollSpan;
 
-  const topSafe = navTop + navH + (bp === 'mobile' ? 14 : 28);
+  const homeInlineFooterH = bp === 'mobile' ? mobileBottomPad : 56;
+  const topSafe = navTop + navH + (bp === 'mobile' ? 10 : 20);
   let heroLeft: Rect;
   let phoneStage: Rect;
   let primaryCta: Rect;
@@ -276,35 +338,35 @@ export function computePageLayout(
   if (bp === 'desktop') {
     const leftW = Math.round(contentW * 0.47);
     const rightW = contentW - leftW - 36;
-    const stageH = Math.max(500, h - topSafe - 32);
-    heroLeft = { x: contentX, y: topSafe + Math.round(stageH * 0.14), w: leftW, h: 376 };
+    const stageH = Math.max(460, h - topSafe - homeInlineFooterH - 12);
+    heroLeft = { x: contentX, y: topSafe + Math.round(stageH * 0.13), w: leftW, h: 370 };
     phoneStage = { x: contentX + leftW + 36, y: topSafe, w: rightW, h: stageH };
     // M3 Expressive Connected Button Group (3px seam)
-    primaryCta = { x: heroLeft.x, y: heroLeft.y + 220, w: 208, h: 54 };
-    secondaryCta = { x: primaryCta.x + primaryCta.w + 3, y: heroLeft.y + 220, w: 132, h: 54 };
-    proofStrip = { x: heroLeft.x, y: primaryCta.y + primaryCta.h + 34, w: Math.min(480, leftW), h: 58 };
-    // Connected Dual-Demo Dock inside Hardware Showcase Card (Laras Studio + Pentas HUD, 3px seam)
+    primaryCta = { x: heroLeft.x, y: heroLeft.y + 216, w: 208, h: 52 };
+    secondaryCta = { x: primaryCta.x + primaryCta.w + 3, y: heroLeft.y + 216, w: 136, h: 52 };
+    proofStrip = { x: heroLeft.x, y: primaryCta.y + primaryCta.h + 30, w: Math.min(480, leftW), h: 56 };
+    // Connected Dual-Demo Dock beneath floating 3D phone
     const dockX = phoneStage.x + 14;
     const dockW = phoneStage.w - 28;
-    const dockY = phoneStage.y + phoneStage.h - 14 - 62;
+    const dockY = phoneStage.y + phoneStage.h - 10 - 60;
     const halfW = Math.floor((dockW - 3) / 2);
-    sandboxBtn = { x: dockX, y: dockY, w: halfW, h: 62 };
-    sandboxPentasBtn = { x: dockX + halfW + 3, y: dockY, w: dockW - halfW - 3, h: 62 };
+    sandboxBtn = { x: dockX, y: dockY, w: halfW, h: 60 };
+    sandboxPentasBtn = { x: dockX + halfW + 3, y: dockY, w: dockW - halfW - 3, h: 60 };
   } else if (bp === 'tablet') {
     const leftW = Math.round(contentW * 0.50);
     const rightW = contentW - leftW - 24;
-    const stageH = Math.max(460, h - topSafe - 32);
-    heroLeft = { x: contentX, y: topSafe + 56, w: leftW, h: 340 };
+    const stageH = Math.max(440, h - topSafe - homeInlineFooterH - 12);
+    heroLeft = { x: contentX, y: topSafe + 48, w: leftW, h: 336 };
     phoneStage = { x: contentX + leftW + 24, y: topSafe, w: rightW, h: stageH };
-    primaryCta = { x: heroLeft.x, y: heroLeft.y + 214, w: 194, h: 50 };
-    secondaryCta = { x: primaryCta.x + primaryCta.w + 3, y: heroLeft.y + 214, w: 118, h: 50 };
-    proofStrip = { x: heroLeft.x, y: primaryCta.y + primaryCta.h + 26, w: leftW, h: 56 };
+    primaryCta = { x: heroLeft.x, y: heroLeft.y + 210, w: 194, h: 50 };
+    secondaryCta = { x: primaryCta.x + primaryCta.w + 3, y: heroLeft.y + 210, w: 122, h: 50 };
+    proofStrip = { x: heroLeft.x, y: primaryCta.y + primaryCta.h + 24, w: leftW, h: 54 };
     const dockX = phoneStage.x + 12;
     const dockW = phoneStage.w - 24;
-    const dockY = phoneStage.y + phoneStage.h - 12 - 58;
+    const dockY = phoneStage.y + phoneStage.h - 10 - 56;
     const halfW = Math.floor((dockW - 3) / 2);
-    sandboxBtn = { x: dockX, y: dockY, w: halfW, h: 58 };
-    sandboxPentasBtn = { x: dockX + halfW + 3, y: dockY, w: dockW - halfW - 3, h: 58 };
+    sandboxBtn = { x: dockX, y: dockY, w: halfW, h: 56 };
+    sandboxPentasBtn = { x: dockX + halfW + 3, y: dockY, w: dockW - halfW - 3, h: 56 };
   } else {
     heroLeft = { x: contentX, y: topSafe, w: contentW, h: 198 };
     const ctaGap = 3; // M3 Expressive Connected Button Group seam
@@ -332,10 +394,15 @@ export function computePageLayout(
     sandboxPentasBtn = { x: dockX + halfW + 3, y: dockY, w: dockW - halfW - 3, h: 54 };
   }
 
-  // ---- Act 2: System Architecture (Brisk ~290vh desktop, ~180vh mobile) ----
-  const archStart = heroEnd + (bp === 'mobile' ? 32 : 48);
-  const archSpan = bp === 'mobile' ? Math.round(h * 1.8) : Math.round(h * 2.9);
-  const archEnd = archStart + archSpan;
+  // Compact M3 segmented Front / Back 3D inspection toggle centered above POCO F7
+  const flipY = phoneStage.y + (bp === 'mobile' ? 8 : 10);
+  const flipH = bp === 'mobile' ? 28 : 30;
+  const flipSegW = bp === 'mobile' ? 54 : 60;
+  const flipSeam = 2;
+  const flipTotalW = flipSegW * 2 + flipSeam;
+  const flipStartX = phoneStage.x + Math.round((phoneStage.w - flipTotalW) * 0.5);
+  const phoneFlipFrontBtn: Rect = { x: flipStartX, y: flipY, w: flipSegW, h: flipH };
+  const phoneFlipBackBtn: Rect = { x: flipStartX + flipSegW + flipSeam, y: flipY, w: flipSegW, h: flipH };
 
   const makeSplitStage = (chapterCount: number): SplitStageLayout => {
     const stageTop = topSafe + (bp === 'mobile' ? 4 : 12);
@@ -386,14 +453,95 @@ export function computePageLayout(
 
   const archStage = makeSplitStage(4);
 
-  // ---- Act 3: Privacy & Attestation (~235vh desktop, ~150vh mobile) ----
-  const privacyStart = archEnd + (bp === 'mobile' ? 36 : 56);
-  const privacySpan = bp === 'mobile' ? Math.round(h * 1.5) : Math.round(h * 2.35);
+  // Clean editorial page header for Features / Devices / Team tabs
+  const pageHeaderTitleY = topSafe + (bp === 'mobile' ? 12 : 24);
+  const pageHeaderSubtitleY = pageHeaderTitleY + (bp === 'mobile' ? 38 : 46);
+  const pageHeaderEndY = pageHeaderSubtitleY + (bp === 'mobile' ? 44 : 40);
+  const pageHeader: PageHeaderLayout = {
+    titleY: pageHeaderTitleY,
+    subtitleY: pageHeaderSubtitleY,
+    endY: pageHeaderEndY,
+  };
+
+  // ---- Features Tab: Material 3 Expressive Live Search Bar + Category Filter Chips ----
+  const searchBarY = pageHeaderEndY + (bp === 'mobile' ? 6 : 10);
+  const searchBarH = bp === 'mobile' ? 48 : 54;
+  const searchBarW = bp === 'desktop' ? Math.min(680, contentW) : contentW;
+  const searchBar: Rect = { x: contentX, y: searchBarY, w: searchBarW, h: searchBarH };
+  const clearBtnSize = 32;
+  const clearBtn: Rect = {
+    x: searchBar.x + searchBar.w - clearBtnSize - 10,
+    y: searchBar.y + Math.round((searchBar.h - clearBtnSize) * 0.5),
+    w: clearBtnSize,
+    h: clearBtnSize,
+  };
+
+  const chipH = 34;
+  const chipGapX = 8;
+  const chipGapY = 8;
+  const chips: FeatureSearchChipLayout[] = [];
+  let cx = contentX;
+  let cy = searchBarY + searchBarH + 12;
+  for (const chip of FEATURE_FILTER_CHIPS) {
+    const chipW = Math.max(66, chip.label.length * 8 + 30);
+    if (cx > contentX && cx + chipW > contentX + contentW) {
+      cx = contentX;
+      cy += chipH + chipGapY;
+    }
+    chips.push({ id: chip.id, label: chip.label, rect: { x: cx, y: cy, w: chipW, h: chipH } });
+    cx += chipW + chipGapX;
+  }
+  const featureSearchEndY = cy + chipH + 8;
+
+  // Search results grid (active when query or category chip is filtering)
+  const resultsHeaderY = featureSearchEndY + 20;
+  const resultsTop = resultsHeaderY + 34;
+  const resGap = bp === 'mobile' ? 12 : 16;
+  const resCols = bp === 'mobile' ? 1 : 2;
+  const resCardW = Math.floor((contentW - resGap * (resCols - 1)) / resCols);
+  const resCardH = bp === 'mobile' ? 156 : 152;
+  const resultCards: Rect[] = [];
+  for (let i = 0; i < searchResultCount; i++) {
+    const col = i % resCols;
+    const row = Math.floor(i / resCols);
+    resultCards.push({
+      x: contentX + col * (resCardW + resGap),
+      y: resultsTop + row * (resCardH + resGap),
+      w: resCardW,
+      h: resCardH,
+    });
+  }
+  const emptyCard: Rect = { x: contentX, y: resultsTop, w: contentW, h: 152 };
+  const resetBtn: Rect = { x: contentX + 24, y: resultsTop + 92, w: 152, h: 40 };
+  const resultsRows = Math.max(1, Math.ceil(searchResultCount / resCols));
+  const resultsEndY =
+    searchResultCount > 0 ? resultsTop + resultsRows * (resCardH + resGap) - resGap + 24 : emptyCard.y + emptyCard.h + 24;
+
+  const featureSearch: FeatureSearchLayout = {
+    searchBar,
+    clearBtn,
+    chips,
+    endY: featureSearchEndY,
+    filtering: searchFiltering,
+    resultsHeaderY,
+    resultCards,
+    emptyCard,
+    resetBtn,
+    resultsEndY,
+  };
+
+  // ---- Features Tab: framefx Pipeline (Lapis, Luwes, Kelir, Lepas) + Core Rust & Privacy + Bento + Rule 0 ----
+  const archTopLocal = Math.min(archStage.rightSchematic.y, archStage.chapterTabs[0]?.y ?? archStage.rightSchematic.y);
+  const archStart = activeTab === 'features' ? Math.max(0, featureSearchEndY + 24 - archTopLocal) : heroEnd + (bp === 'mobile' ? 32 : 48);
+  const archSpan = bp === 'mobile' ? Math.round(h * 1.8) : Math.round(h * 2.7);
+  const archEnd = archStart + archSpan;
+
+  const privacyStart = archEnd + (bp === 'mobile' ? 40 : 64);
+  const privacySpan = bp === 'mobile' ? Math.round(h * 1.5) : Math.round(h * 2.2);
   const privacyEnd = privacyStart + privacySpan;
   const privacyStage = makeSplitStage(3);
 
-  // ---- Act 4: Subsystems Bento Grid (Calm, Tight Cards) ----
-  const bentoStart = privacyEnd + 76;
+  const bentoStart = privacyEnd + 64;
   const bentoHeaderY = bentoStart;
   const gridTop = bentoStart + 64;
   const gap = bp === 'mobile' ? 14 : 18;
@@ -451,8 +599,104 @@ export function computePageLayout(
   const lastBento = bentoCards[bentoCards.length - 1];
   const bentoEnd = lastBento.rect.y + lastBento.rect.h + 40;
 
-  // ---- Lepas 120 FPS Compatibility Table (Clean Material 3 Data Table) ----
-  const lepasHeaderY = bentoEnd + 68;
+  const securityStart = bentoEnd + 56;
+  const securityHeaderY = securityStart;
+  const tableTop = securityStart + 58;
+  const secRows: { rect: Rect; leftW: number }[] = [];
+  let curY = tableTop;
+  const leftColW = bp === 'desktop' ? Math.round(contentW * 0.34) : bp === 'tablet' ? Math.round(contentW * 0.38) : contentW;
+  const rowH = bp === 'mobile' ? 128 : 88;
+  const secGap = 3;
+
+  for (let i = 0; i < SECURITY_ROWS.length; i++) {
+    secRows.push({
+      rect: { x: contentX, y: curY, w: contentW, h: rowH },
+      leftW: leftColW,
+    });
+    curY += rowH + (i < SECURITY_ROWS.length - 1 ? secGap : 0);
+  }
+  const tableRect: Rect = { x: contentX, y: tableTop, w: contentW, h: curY - tableTop };
+  const securityEnd = curY + 36;
+
+  // ---- Devices Tab: Top Source Manifest + Supported Devices Roster (with Hardware Mockups) + Lepas Table ----
+  const releasesStart = activeTab === 'devices' ? pageHeaderEndY + 14 : securityEnd + 72;
+  const releasesHeaderY = releasesStart;
+  const releaseCardY = releasesStart + 36;
+  const releaseCardH = bp === 'mobile' ? 236 : 154;
+  const releaseCard: Rect = { x: contentX, y: releaseCardY, w: contentW, h: releaseCardH };
+
+  const btnY = bp === 'mobile' ? releaseCardY + 122 : releaseCardY + 88;
+  const downloadBtn: Rect = {
+    x: contentX + (bp === 'mobile' ? 18 : 26),
+    y: btnY,
+    w: bp === 'mobile' ? contentW - 36 : 194,
+    h: 44,
+  };
+  const copyShaBtn: Rect =
+    bp === 'mobile'
+      ? { x: contentX + 18, y: btnY + 44 + 3, w: contentW - 36, h: 44 }
+      : { x: downloadBtn.x + downloadBtn.w + 3, y: btnY, w: 176, h: 44 };
+
+  const devicesHeaderY = releaseCardY + releaseCardH + 40;
+  const devicesGridY = devicesHeaderY + 38;
+  let deviceCard: Rect;
+  let deviceMockupRect: Rect;
+  let deviceDownloadBtn: Rect;
+  let deviceTreeBtn: Rect;
+  let communityCard: Rect;
+  let communityMockupRect: Rect;
+  let communitySubmitBtn: Rect;
+
+  if (bp === 'desktop') {
+    const gap = 18;
+    const primaryW = Math.round((contentW - gap) * 0.58);
+    const secondaryW = contentW - gap - primaryW;
+    const cardH = 312;
+    deviceCard = { x: contentX, y: devicesGridY, w: primaryW, h: cardH };
+    deviceMockupRect = { x: deviceCard.x + 18, y: deviceCard.y + 18, w: 168, h: cardH - 36 };
+    const infoX = deviceMockupRect.x + deviceMockupRect.w + 22;
+    const infoW = deviceCard.x + deviceCard.w - infoX - 22;
+    const halfBtn = Math.floor((infoW - 3) / 2);
+    deviceDownloadBtn = { x: infoX, y: deviceCard.y + cardH - 20 - 44, w: halfBtn, h: 44 };
+    deviceTreeBtn = { x: infoX + halfBtn + 3, y: deviceCard.y + cardH - 20 - 44, w: infoW - halfBtn - 3, h: 44 };
+
+    communityCard = { x: contentX + primaryW + gap, y: devicesGridY, w: secondaryW, h: cardH };
+    communityMockupRect = { x: communityCard.x + 18, y: communityCard.y + 18, w: 112, h: cardH - 36 };
+    const cInfoX = communityMockupRect.x + communityMockupRect.w + 18;
+    const cInfoW = communityCard.x + communityCard.w - cInfoX - 20;
+    communitySubmitBtn = { x: cInfoX, y: communityCard.y + cardH - 20 - 44, w: cInfoW, h: 44 };
+  } else if (bp === 'tablet') {
+    const cardH = 296;
+    deviceCard = { x: contentX, y: devicesGridY, w: contentW, h: cardH };
+    deviceMockupRect = { x: deviceCard.x + 18, y: deviceCard.y + 18, w: 164, h: cardH - 36 };
+    const infoX = deviceMockupRect.x + deviceMockupRect.w + 22;
+    const infoW = deviceCard.x + deviceCard.w - infoX - 22;
+    const halfBtn = Math.floor((infoW - 3) / 2);
+    deviceDownloadBtn = { x: infoX, y: deviceCard.y + cardH - 20 - 44, w: halfBtn, h: 44 };
+    deviceTreeBtn = { x: infoX + halfBtn + 3, y: deviceCard.y + cardH - 20 - 44, w: infoW - halfBtn - 3, h: 44 };
+
+    communityCard = { x: contentX, y: devicesGridY + cardH + 16, w: contentW, h: 212 };
+    communityMockupRect = { x: communityCard.x + 18, y: communityCard.y + 18, w: 120, h: 212 - 36 };
+    const cInfoX = communityMockupRect.x + communityMockupRect.w + 20;
+    const cInfoW = communityCard.x + communityCard.w - cInfoX - 22;
+    communitySubmitBtn = { x: cInfoX, y: communityCard.y + 212 - 20 - 44, w: Math.min(240, cInfoW), h: 44 };
+  } else {
+    const dCardH = 446;
+    deviceCard = { x: contentX, y: devicesGridY, w: contentW, h: dCardH };
+    deviceMockupRect = { x: deviceCard.x + 16, y: deviceCard.y + 16, w: contentW - 32, h: 174 };
+    const halfBtn = Math.floor((contentW - 36 - 3) / 2);
+    deviceDownloadBtn = { x: deviceCard.x + 18, y: deviceCard.y + dCardH - 18 - 44, w: halfBtn, h: 44 };
+    deviceTreeBtn = { x: deviceDownloadBtn.x + halfBtn + 3, y: deviceCard.y + dCardH - 18 - 44, w: contentW - 36 - halfBtn - 3, h: 44 };
+
+    const cCardH = 264;
+    communityCard = { x: contentX, y: devicesGridY + dCardH + 14, w: contentW, h: cCardH };
+    communityMockupRect = { x: communityCard.x + 16, y: communityCard.y + 16, w: 68, h: 68 };
+    communitySubmitBtn = { x: communityCard.x + 18, y: communityCard.y + cCardH - 18 - 44, w: contentW - 36, h: 44 };
+  }
+
+  const devicesGridEndY = Math.max(deviceCard.y + deviceCard.h, communityCard.y + communityCard.h);
+
+  const lepasHeaderY = devicesGridEndY + 48;
   const lepasTableTop = lepasHeaderY + (bp === 'mobile' ? 56 : 52);
   const lepasHeaderRowH = bp === 'mobile' ? 40 : 44;
   const lepasRowH = bp === 'mobile' ? 54 : 50;
@@ -476,46 +720,23 @@ export function computePageLayout(
   };
   const lepasEndY = lepasCurY + 28;
 
-  // ---- Act 5: Security Model (Android 17 M3 Expressive Grouped Cards, 3px gap) ----
-  const securityStart = lepasEndY + 56;
-  const securityHeaderY = securityStart;
-  const tableTop = securityStart + 58;
-  const secRows: { rect: Rect; leftW: number }[] = [];
-  let curY = tableTop;
-  const leftColW = bp === 'desktop' ? Math.round(contentW * 0.34) : bp === 'tablet' ? Math.round(contentW * 0.38) : contentW;
-  const rowH = bp === 'mobile' ? 128 : 88;
-  const secGap = 3;
-
-  for (let i = 0; i < SECURITY_ROWS.length; i++) {
-    secRows.push({
-      rect: { x: contentX, y: curY, w: contentW, h: rowH },
-      leftW: leftColW,
-    });
-    curY += rowH + (i < SECURITY_ROWS.length - 1 ? secGap : 0);
-  }
-  const tableRect: Rect = { x: contentX, y: tableTop, w: contentW, h: curY - tableTop };
-  const securityEnd = curY + 36;
-
-  // ---- Act 6: POCO F7 Release & Source (M3 Expressive Connected Actions + Grouped Repo List) ----
-  const releasesStart = securityEnd + 72;
-  const releasesHeaderY = releasesStart;
-  const releaseCardY = releasesStart + 58;
-  const releaseCardH = bp === 'mobile' ? 264 : 204;
-  const releaseCard: Rect = { x: contentX, y: releaseCardY, w: contentW, h: releaseCardH };
-
-  const btnY = bp === 'mobile' ? releaseCardY + 148 : releaseCardY + 130;
-  const downloadBtn: Rect = {
-    x: contentX + (bp === 'mobile' ? 20 : 32),
-    y: btnY,
-    w: bp === 'mobile' ? contentW - 40 : 208,
-    h: 46,
-  };
-  const copyShaBtn: Rect =
+  // ---- Team Tab: Solo Maintainer Dynamic GitHub Card + Core Repositories ----
+  const teamHeaderY = activeTab === 'team' ? pageHeaderEndY + 14 : lepasEndY + 44;
+  const teamCardY = teamHeaderY + 42;
+  const teamCardH = bp === 'mobile' ? 238 : 124;
+  const teamCard: Rect = { x: contentX, y: teamCardY, w: contentW, h: teamCardH };
+  const avatarSize = bp === 'mobile' ? 68 : 76;
+  const avatarRect: Rect =
     bp === 'mobile'
-      ? { x: contentX + 20, y: btnY + 46 + 3, w: contentW - 40, h: 46 }
-      : { x: downloadBtn.x + downloadBtn.w + 3, y: btnY, w: 180, h: 46 };
+      ? { x: contentX + 20, y: teamCardY + 20, w: avatarSize, h: avatarSize }
+      : { x: contentX + 24, y: teamCardY + Math.round((teamCardH - avatarSize) * 0.5), w: avatarSize, h: avatarSize };
+  const teamGithubBtn: Rect =
+    bp === 'mobile'
+      ? { x: contentX + 20, y: teamCardY + teamCardH - 58, w: contentW - 40, h: 42 }
+      : { x: contentX + contentW - 24 - 146, y: teamCardY + Math.round((teamCardH - 42) * 0.5), w: 146, h: 42 };
+  const teamEndY = teamCardY + teamCardH + 28;
 
-  const reposHeaderY = releaseCardY + releaseCardH + 48;
+  const reposHeaderY = teamEndY + 34;
   const repoRows: Rect[] = [];
   let ry = reposHeaderY + 38;
   const repoRowH = bp === 'mobile' ? 76 : 60;
@@ -527,24 +748,42 @@ export function computePageLayout(
   }
   const releasesEnd = ry + 32;
 
-  // ---- Act 7: Quiet Zero-Pill Footer ----
-  const footerStart = releasesEnd + 24;
+  // ---- Active-Tab Footer Anchor (Home = Strict Single Full Page; Other Tabs = Clean Below-Content Footer) ----
+  const isHomeFullPage = activeTab === 'home';
+  const footerH = isHomeFullPage ? (bp === 'mobile' ? 0 : 54) : bp === 'mobile' ? 148 + mobileBottomPad : 96;
+  let contentBottomY: number;
+  switch (activeTab) {
+    case 'home':
+      contentBottomY = h - footerH;
+      break;
+    case 'features':
+      contentBottomY = searchFiltering ? resultsEndY + 40 : securityEnd + 36;
+      break;
+    case 'devices':
+      contentBottomY = lepasEndY + 40;
+      break;
+    case 'team':
+      contentBottomY = releasesEnd + 28;
+      break;
+  }
+  const footerStart = isHomeFullPage ? h - footerH : Math.max(h - footerH - 24, contentBottomY);
   const footerDividerY = footerStart;
-  const footerContentY = footerStart + 28;
-  const footerH = bp === 'mobile' ? 148 + mobileBottomPad : 104;
+  const footerContentY = isHomeFullPage ? footerStart + 18 : footerStart + 26;
 
-  const telemetryW = bp === 'mobile' ? contentW : 368;
-  const telemetryPill: Rect =
-    bp === 'mobile'
-      ? { x: contentX, y: footerContentY + 84, w: telemetryW, h: 32 }
-      : { x: contentX + contentW - telemetryW, y: footerContentY + 2, w: telemetryW, h: 32 };
+  const telemetryW = bp === 'mobile' ? contentW : 260;
+  const telemetryPill: Rect = isHomeFullPage
+    ? { x: contentX + contentW - telemetryW, y: footerStart + 12, w: telemetryW, h: 30 }
+    : bp === 'mobile'
+      ? { x: contentX, y: footerContentY + 80, w: telemetryW, h: 30 }
+      : { x: contentX + contentW - telemetryW, y: footerContentY + 2, w: telemetryW, h: 30 };
 
-  const githubBtn: Rect =
-    bp === 'mobile'
-      ? { x: contentX, y: footerContentY + 44, w: 184, h: 34 }
-      : { x: contentX, y: footerContentY + 28, w: 184, h: 28 };
+  const githubBtn: Rect = isHomeFullPage
+    ? { x: contentX + contentW - 188, y: footerStart + 12, w: 188, h: 30 }
+    : bp === 'mobile'
+      ? { x: contentX, y: footerContentY + 40, w: 196, h: 32 }
+      : { x: contentX, y: footerContentY + 28, w: 196, h: 28 };
 
-  const totalHeight = footerStart + footerH + 24;
+  const totalHeight = isHomeFullPage ? h : Math.max(h, footerStart + footerH + 24);
 
   // ---- Expanded Bento Shared-Element Sheet ----
   const modalW = Math.min(680, w - (bp === 'mobile' ? 24 : 64));
@@ -562,15 +801,10 @@ export function computePageLayout(
     closeBtn: { x: modalX + modalW - 54, y: modalY + 18, w: 36, h: 36 },
   };
 
-  const navScrollTargets = [
-    0,
-    archStart,
-    privacyStart,
-    bentoStart - 88,
-    releasesStart - 88,
-  ];
+  const navScrollTargets = [0, 0, 0, 0];
 
   return {
+    activeTab,
     width: w,
     height: h,
     breakpoint: bp,
@@ -584,6 +818,7 @@ export function computePageLayout(
       modeToggle,
       compact,
     },
+    pageHeader,
     bounds: {
       heroStart,
       heroEnd,
@@ -607,8 +842,11 @@ export function computePageLayout(
       secondaryCta,
       sandboxBtn,
       sandboxPentasBtn,
+      phoneFlipFrontBtn,
+      phoneFlipBackBtn,
       proofStrip,
     },
+    featureSearch,
     archStage,
     privacyStage,
     bento: {
@@ -632,8 +870,23 @@ export function computePageLayout(
       releaseCard,
       downloadBtn,
       copyShaBtn,
+      devicesHeaderY,
+      deviceCard,
+      deviceMockupRect,
+      deviceDownloadBtn,
+      deviceTreeBtn,
+      communityCard,
+      communityMockupRect,
+      communitySubmitBtn,
       reposHeaderY,
       repoRows,
+    },
+    team: {
+      headerY: teamHeaderY,
+      card: teamCard,
+      avatarRect,
+      githubBtn: teamGithubBtn,
+      endY: teamEndY,
     },
     footer: {
       y: footerContentY,
@@ -737,40 +990,125 @@ export function buildHitTargets(
     });
   }
 
-  targets.push({
-    id: 'release-download',
-    kind: 'release-download',
-    rect: layout.releases.downloadBtn,
-    fixed: false,
-    cursor: 'pointer',
-  });
-  targets.push({
-    id: 'release-copy-sha',
-    kind: 'release-copy-sha',
-    rect: layout.releases.copyShaBtn,
-    fixed: false,
-    cursor: 'pointer',
-  });
-  for (let i = 0; i < layout.releases.repoRows.length; i++) {
+  if (layout.activeTab === 'devices') {
     targets.push({
-      id: `repo-${i}`,
-      kind: 'repo-row',
-      rect: layout.releases.repoRows[i],
+      id: 'release-download',
+      kind: 'release-download',
+      rect: layout.releases.downloadBtn,
       fixed: false,
-      index: i,
-      url: repos[i]?.url ?? 'https://github.com/Yasvara',
+      cursor: 'pointer',
+    });
+    targets.push({
+      id: 'release-copy-sha',
+      kind: 'release-copy-sha',
+      rect: layout.releases.copyShaBtn,
+      fixed: false,
+      cursor: 'pointer',
+    });
+    targets.push({
+      id: 'device-download',
+      kind: 'release-download',
+      rect: layout.releases.deviceDownloadBtn,
+      fixed: false,
+      cursor: 'pointer',
+    });
+    targets.push({
+      id: 'device-tree',
+      kind: 'device-tree',
+      rect: layout.releases.deviceTreeBtn,
+      fixed: false,
+      url: 'https://github.com/Yasvara',
+      cursor: 'pointer',
+    });
+    targets.push({
+      id: 'device-submit',
+      kind: 'device-submit',
+      rect: layout.releases.communitySubmitBtn,
+      fixed: false,
+      url: 'https://github.com/Yasvara',
       cursor: 'pointer',
     });
   }
-  for (let i = 0; i < layout.bento.cards.length; i++) {
+  if (layout.activeTab === 'team') {
     targets.push({
-      id: `bento-${layout.bento.cards[i].id}`,
-      kind: 'bento-card',
-      rect: layout.bento.cards[i].rect,
+      id: 'team-github',
+      kind: 'team-github',
+      rect: layout.team.card,
       fixed: false,
-      index: i,
+      url: 'https://github.com/IRedDragonICY',
       cursor: 'pointer',
     });
+    for (let i = 0; i < layout.releases.repoRows.length; i++) {
+      targets.push({
+        id: `repo-${i}`,
+        kind: 'repo-row',
+        rect: layout.releases.repoRows[i],
+        fixed: false,
+        index: i,
+        url: repos[i]?.url ?? 'https://github.com/Yasvara',
+        cursor: 'pointer',
+      });
+    }
+  }
+  if (layout.activeTab === 'features') {
+    targets.push({
+      id: 'feature-search-clear',
+      kind: 'feature-search-clear',
+      rect: layout.featureSearch.clearBtn,
+      fixed: false,
+      cursor: 'pointer',
+    });
+    targets.push({
+      id: 'feature-search',
+      kind: 'feature-search',
+      rect: layout.featureSearch.searchBar,
+      fixed: false,
+      cursor: 'pointer',
+    });
+    for (let i = 0; i < layout.featureSearch.chips.length; i++) {
+      const chip = layout.featureSearch.chips[i];
+      targets.push({
+        id: `feature-chip-${chip.id}`,
+        kind: 'feature-chip',
+        rect: chip.rect,
+        fixed: false,
+        index: i,
+        cursor: 'pointer',
+      });
+    }
+    if (layout.featureSearch.filtering) {
+      if (layout.featureSearch.resultCards.length > 0) {
+        for (let i = 0; i < layout.featureSearch.resultCards.length; i++) {
+          targets.push({
+            id: `feature-result-${i}`,
+            kind: 'feature-result',
+            rect: layout.featureSearch.resultCards[i],
+            fixed: false,
+            index: i,
+            cursor: 'pointer',
+          });
+        }
+      } else {
+        targets.push({
+          id: 'feature-reset',
+          kind: 'feature-reset',
+          rect: layout.featureSearch.resetBtn,
+          fixed: false,
+          cursor: 'pointer',
+        });
+      }
+    } else {
+      for (let i = 0; i < layout.bento.cards.length; i++) {
+        targets.push({
+          id: `bento-${layout.bento.cards[i].id}`,
+          kind: 'bento-card',
+          rect: layout.bento.cards[i].rect,
+          fixed: false,
+          index: i,
+          cursor: 'pointer',
+        });
+      }
+    }
   }
   targets.push({
     id: 'footer-github',
@@ -814,60 +1152,80 @@ export function hitTestLayout(
     }
   }
 
-  const heroPrimary: Rect = {
-    x: layout.hero.primaryCta.x,
-    y: layout.hero.primaryCta.y + pinnedHeroOffsetY,
-    w: layout.hero.primaryCta.w,
-    h: layout.hero.primaryCta.h,
-  };
-  if (pointInRect(clientX, clientY, heroPrimary)) {
-    return { id: 'hero-download', kind: 'hero-download', rect: heroPrimary, fixed: true, cursor: 'pointer' };
-  }
-  const heroSecondary: Rect = {
-    x: layout.hero.secondaryCta.x,
-    y: layout.hero.secondaryCta.y + pinnedHeroOffsetY,
-    w: layout.hero.secondaryCta.w,
-    h: layout.hero.secondaryCta.h,
-  };
-  if (pointInRect(clientX, clientY, heroSecondary)) {
-    return {
-      id: 'hero-github',
-      kind: 'hero-github',
-      rect: heroSecondary,
-      fixed: true,
-      url: 'https://github.com/Yasvara',
-      cursor: 'pointer',
+  if (layout.activeTab === 'home') {
+    const heroPrimary: Rect = {
+      x: layout.hero.primaryCta.x,
+      y: layout.hero.primaryCta.y + pinnedHeroOffsetY,
+      w: layout.hero.primaryCta.w,
+      h: layout.hero.primaryCta.h,
     };
-  }
-  const heroSandbox: Rect = {
-    x: layout.hero.sandboxBtn.x,
-    y: layout.hero.sandboxBtn.y + pinnedHeroOffsetY,
-    w: layout.hero.sandboxBtn.w,
-    h: layout.hero.sandboxBtn.h,
-  };
-  if (pointInRect(clientX, clientY, heroSandbox)) {
-    return { id: 'sandbox-launch', kind: 'sandbox-launch', rect: heroSandbox, fixed: true, cursor: 'pointer' };
-  }
-  const heroPentas: Rect = {
-    x: layout.hero.sandboxPentasBtn.x,
-    y: layout.hero.sandboxPentasBtn.y + pinnedHeroOffsetY,
-    w: layout.hero.sandboxPentasBtn.w,
-    h: layout.hero.sandboxPentasBtn.h,
-  };
-  if (pointInRect(clientX, clientY, heroPentas)) {
-    return { id: 'sandbox-pentas', kind: 'sandbox-pentas', rect: heroPentas, fixed: true, cursor: 'pointer' };
-  }
-  const heroPhone: Rect = {
-    x: layout.hero.phoneStage.x,
-    y: layout.hero.phoneStage.y + pinnedHeroOffsetY,
-    w: layout.hero.phoneStage.w,
-    h: layout.hero.phoneStage.h,
-  };
-  if (pointInRect(clientX, clientY, heroPhone)) {
-    return { id: 'phone-drag', kind: 'phone-drag', rect: heroPhone, fixed: true, cursor: 'grab' };
+    if (pointInRect(clientX, clientY, heroPrimary)) {
+      return { id: 'hero-download', kind: 'hero-download', rect: heroPrimary, fixed: true, cursor: 'pointer' };
+    }
+    const heroSecondary: Rect = {
+      x: layout.hero.secondaryCta.x,
+      y: layout.hero.secondaryCta.y + pinnedHeroOffsetY,
+      w: layout.hero.secondaryCta.w,
+      h: layout.hero.secondaryCta.h,
+    };
+    if (pointInRect(clientX, clientY, heroSecondary)) {
+      return {
+        id: 'hero-github',
+        kind: 'hero-github',
+        rect: heroSecondary,
+        fixed: true,
+        url: 'https://github.com/Yasvara',
+        cursor: 'pointer',
+      };
+    }
+    const heroSandbox: Rect = {
+      x: layout.hero.sandboxBtn.x,
+      y: layout.hero.sandboxBtn.y + pinnedHeroOffsetY,
+      w: layout.hero.sandboxBtn.w,
+      h: layout.hero.sandboxBtn.h,
+    };
+    if (pointInRect(clientX, clientY, heroSandbox)) {
+      return { id: 'sandbox-launch', kind: 'sandbox-launch', rect: heroSandbox, fixed: true, cursor: 'pointer' };
+    }
+    const heroPentas: Rect = {
+      x: layout.hero.sandboxPentasBtn.x,
+      y: layout.hero.sandboxPentasBtn.y + pinnedHeroOffsetY,
+      w: layout.hero.sandboxPentasBtn.w,
+      h: layout.hero.sandboxPentasBtn.h,
+    };
+    if (pointInRect(clientX, clientY, heroPentas)) {
+      return { id: 'sandbox-pentas', kind: 'sandbox-pentas', rect: heroPentas, fixed: true, cursor: 'pointer' };
+    }
+    const flipFront: Rect = {
+      x: layout.hero.phoneFlipFrontBtn.x,
+      y: layout.hero.phoneFlipFrontBtn.y + pinnedHeroOffsetY,
+      w: layout.hero.phoneFlipFrontBtn.w,
+      h: layout.hero.phoneFlipFrontBtn.h,
+    };
+    if (pointInRect(clientX, clientY, flipFront)) {
+      return { id: 'phone-flip-front', kind: 'phone-flip-front', rect: flipFront, fixed: true, cursor: 'pointer' };
+    }
+    const flipBack: Rect = {
+      x: layout.hero.phoneFlipBackBtn.x,
+      y: layout.hero.phoneFlipBackBtn.y + pinnedHeroOffsetY,
+      w: layout.hero.phoneFlipBackBtn.w,
+      h: layout.hero.phoneFlipBackBtn.h,
+    };
+    if (pointInRect(clientX, clientY, flipBack)) {
+      return { id: 'phone-flip-back', kind: 'phone-flip-back', rect: flipBack, fixed: true, cursor: 'pointer' };
+    }
+    const heroPhone: Rect = {
+      x: layout.hero.phoneStage.x,
+      y: layout.hero.phoneStage.y + pinnedHeroOffsetY,
+      w: layout.hero.phoneStage.w,
+      h: layout.hero.phoneStage.h,
+    };
+    if (pointInRect(clientX, clientY, heroPhone)) {
+      return { id: 'phone-drag', kind: 'phone-drag', rect: heroPhone, fixed: true, cursor: 'grab' };
+    }
   }
 
-  if (archVisible) {
+  if (layout.activeTab === 'features' && !layout.featureSearch.filtering && archVisible) {
     for (let i = 0; i < layout.archStage.chapterTabs.length; i++) {
       const r = layout.archStage.chapterTabs[i];
       const shifted: Rect = { x: r.x, y: r.y + archPinOffsetY, w: r.w, h: r.h };
@@ -882,7 +1240,7 @@ export function hitTestLayout(
     }
   }
 
-  if (privacyVisible) {
+  if (layout.activeTab === 'features' && !layout.featureSearch.filtering && privacyVisible) {
     for (let i = 0; i < layout.privacyStage.chapterTabs.length; i++) {
       const r = layout.privacyStage.chapterTabs[i];
       const shifted: Rect = { x: r.x, y: r.y + privacyPinOffsetY, w: r.w, h: r.h };

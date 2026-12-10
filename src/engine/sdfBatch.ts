@@ -27,6 +27,9 @@ export const enum SdfIconId {
   RustGear = 10,
   Vulkan = 11,
   Android = 12,
+  Search = 13,
+  GitHub = 14,
+  PhoneOutline = 15,
 }
 
 export interface SdfInstanceOptions {
@@ -179,19 +182,70 @@ float sdExpressiveShape(vec2 p, float r, float morph) {
   return mix(dGem, dCircle, m - 2.0);
 }
 
+float sdBezier(vec2 pos, vec2 A, vec2 B, vec2 C) {
+  vec2 a = B - A;
+  vec2 b = A - 2.0 * B + C;
+  vec2 c = a * 2.0;
+  vec2 d = A - pos;
+  float kk = 1.0 / max(dot(b, b), 1e-6);
+  float kx = kk * dot(a, b);
+  float ky = kk * (2.0 * dot(a, a) + dot(d, b)) / 3.0;
+  float kz = kk * dot(d, a);
+  float res = 0.0;
+  float p = ky - kx * kx;
+  float p3 = p * p * p;
+  float q = kx * (2.0 * kx * kx - 3.0 * ky) + kz;
+  float h = q * q + 4.0 * p3;
+  if (h >= 0.0) {
+    h = sqrt(h);
+    vec2 x = (vec2(h, -h) - q) * 0.5;
+    vec2 uv = sign(x) * pow(abs(x), vec2(1.0 / 3.0));
+    float t = clamp(uv.x + uv.y - kx, 0.0, 1.0);
+    vec2 g = d + (c + b * t) * t;
+    res = dot(g, g);
+  } else {
+    float z = sqrt(-p);
+    float v = acos(clamp(q / (p * z * 2.0), -1.0, 1.0)) / 3.0;
+    float m = cos(v);
+    float n = sin(v) * 1.732050808;
+    vec3 t = clamp(vec3(m + m, -n - m, n - m) * z - kx, 0.0, 1.0);
+    vec2 g0 = d + (c + b * t.x) * t.x;
+    vec2 g1 = d + (c + b * t.y) * t.y;
+    res = min(dot(g0, g0), dot(g1, g1));
+  }
+  return sqrt(res);
+}
+
+// Pure-math analytical Yasvara Y logo SDF in canonical +y-up space (q in [-1, 1])
+float sdYasvaraMark(vec2 p) {
+  vec2 q = vec2(abs(p.x), p.y);
+  float r = 0.160;
+
+  // C1-continuous twin curved arms: bold smooth U-crotch sweeping into organic flared tips
+  vec2 A = vec2(0.000, -0.090);
+  vec2 B = vec2(0.240, -0.090);
+  vec2 C = vec2(0.440,  0.300);
+  vec2 D = vec2(0.560,  0.540);
+  vec2 E = vec2(0.680,  0.780);
+
+  float dLowerArm = sdBezier(q, A, B, C) - r;
+  float dUpperArm = sdBezier(q, C, D, E) - r;
+  float dArm = min(dLowerArm, dUpperArm);
+
+  // Straight vertical lower stem with rounded semicircular cap
+  float dStem = sdSegment(q, vec2(0.0, -0.110), vec2(0.0, -0.780)) - r;
+
+  // Smooth organic fillet where twin curved arms merge into vertical stem
+  return smin(dArm, dStem, 0.105);
+}
+
 float sdIcon(vec2 p, float s, float iconId, float param) {
-  vec2 q = p / max(s, 1.0); // normalized to [-1, 1]
+  vec2 q = p / max(s, 1.0); // normalized to [-1, 1] (+y down in screen space)
   float stroke = 0.145;
 
   if (iconId < 0.5) {
-    // 0: Yasvara Emblem — interlocking M3 expressive gem + inner chevron
-    float a = atan(q.y, q.x);
-    float outer = length(q) - (0.82 + 0.12 * cos(4.0 * a + 0.7854));
-    float inner = length(q) - 0.36;
-    float ring = max(outer, -inner);
-    float bar = sdSegment(q, vec2(-0.28, -0.18), vec2(0.0, 0.24)) - 0.11;
-    float bar2 = sdSegment(q, vec2(0.28, -0.18), vec2(0.0, 0.24)) - 0.11;
-    return min(ring, min(bar, bar2)) * s;
+    // 0: Pure-Math Yasvara Y Brand Mark (flip y to +y-up canonical space)
+    return sdYasvaraMark(vec2(q.x, -q.y)) * s;
   } else if (iconId < 1.5) {
     // 1: Morphing Sun (param=0) <-> Moon (param=1)
     float m = clamp(param, 0.0, 1.0);
@@ -315,7 +369,7 @@ float sdIcon(vec2 p, float s, float iconId, float param) {
     float arc = abs(length(q - vec2(0.0, -0.28)) - 0.50) - 0.075;
     arc = max(arc, q.y + 0.18);
     return min(min(lLeg, rLeg), arc) * s;
-  } else {
+  } else if (iconId < 12.5) {
     // 12: Clean Android dome head + antennae + eyes
     float dome = max(length(q - vec2(0.0, 0.36)) - 0.68, q.y - 0.36);
     float antL = sdSegment(q, vec2(-0.28, -0.24), vec2(-0.50, -0.58)) - 0.07;
@@ -324,6 +378,30 @@ float sdIcon(vec2 p, float s, float iconId, float param) {
     float eyeR = length(q - vec2(0.24, 0.08)) - 0.085;
     float head = min(dome, min(antL, antR));
     return max(head, -min(eyeL, eyeR)) * s;
+  } else if (iconId < 13.5) {
+    // 13: Crisp Material Symbols Search magnifying glass
+    float ring = abs(length(q - vec2(-0.14, -0.14)) - 0.44) - 0.095;
+    float handle = sdSegment(q, vec2(0.18, 0.18), vec2(0.64, 0.64)) - 0.105;
+    return min(ring, handle) * s;
+  } else if (iconId < 14.5) {
+    // 14: Pure-Math GitHub Invertocat Mark (circle badge with carved Octocat silhouette)
+    float outer = length(q) - 0.90;
+    vec2 hp = vec2(abs(q.x), q.y);
+    float head = length(vec2(hp.x * 0.86, (hp.y + 0.04) * 1.15)) - 0.44;
+    float ear = sdSegment(hp, vec2(0.23, -0.32), vec2(0.39, -0.52)) - 0.092;
+    float headEars = smin(head, ear, 0.085);
+    float torso = sdRoundedBox(vec2(q.x, q.y - 0.58), vec2(0.25, 0.46), 0.22);
+    float body = smin(headEars, torso, 0.075);
+    float tail = sdBezier(q, vec2(-0.18, 0.62), vec2(-0.48, 0.70), vec2(-0.62, 0.44)) - 0.072;
+    float cat = min(body, tail);
+    return max(outer, -cat) * s;
+  } else {
+    // 15: Minimal Smartphone Silhouette + Plus emblem (Open Maintainership)
+    float frame = abs(sdRoundedBox(q, vec2(0.46, 0.80), 0.16)) - 0.075;
+    float camDot = length(q - vec2(0.0, -0.60)) - 0.055;
+    float plusH = sdSegment(q, vec2(-0.18, 0.04), vec2(0.18, 0.04)) - 0.065;
+    float plusV = sdSegment(q, vec2(0.0, -0.14), vec2(0.0, 0.22)) - 0.065;
+    return min(min(frame, camDot), min(plusH, plusV)) * s;
   }
 }
 

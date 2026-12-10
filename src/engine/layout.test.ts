@@ -2,64 +2,100 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildHitTargets, computePageLayout, hitTestLayout } from './layout';
 import { computeScrollChoreography } from './scroll';
-import { FALLBACK_REPOS } from '../data/content';
+import { FALLBACK_REPOS, PageTab, parseTabFromPathname } from '../data/content';
 
-test('computePageLayout produces strictly ordered non-overlapping acts across desktop, tablet, mobile', () => {
+test('parseTabFromPathname resolves Home, Features, Devices, and Team routes cleanly', () => {
+  assert.equal(parseTabFromPathname('/'), 'home');
+  assert.equal(parseTabFromPathname('/features'), 'features');
+  assert.equal(parseTabFromPathname('/features/'), 'features');
+  assert.equal(parseTabFromPathname('/devices/'), 'devices');
+  assert.equal(parseTabFromPathname('/team/'), 'team');
+  assert.equal(parseTabFromPathname('/unknown'), 'home');
+});
+
+test('computePageLayout produces strictly ordered non-overlapping layouts across all 4 tabs and viewports', () => {
   const viewports: readonly [number, number][] = [
     [1440, 900],
     [834, 1194],
     [390, 844],
   ];
+  const tabs: readonly PageTab[] = ['home', 'features', 'devices', 'team'];
 
   for (const [w, h] of viewports) {
-    const layout = computePageLayout(w, h, FALLBACK_REPOS.length);
-    const b = layout.bounds;
+    for (const tab of tabs) {
+      const layout = computePageLayout(w, h, FALLBACK_REPOS.length, tab);
+      const b = layout.bounds;
 
-    assert.ok(b.heroEnd > b.heroStart, `${w}x${h} hero range`);
-    assert.ok(b.archStart > b.heroEnd, `${w}x${h} arch after hero`);
-    assert.ok(b.privacyStart > b.archEnd, `${w}x${h} privacy after arch`);
-    assert.ok(b.bentoStart > b.privacyEnd, `${w}x${h} bento after privacy`);
-    assert.equal(layout.lepasGames.rows.length, 7, `${w}x${h} all 7 Lepas 120 FPS table rows`);
-    assert.ok(layout.lepasGames.headerY > b.bentoEnd, `${w}x${h} lepasGames after bento`);
-    assert.ok(b.securityStart > layout.lepasGames.endY, `${w}x${h} security after lepasGames`);
-    assert.ok(b.releasesStart > b.securityEnd, `${w}x${h} releases after security`);
-    assert.ok(b.footerStart > b.releasesEnd, `${w}x${h} footer after releases`);
-    assert.ok(b.totalHeight > b.footerStart, `${w}x${h} totalHeight covers footer`);
+      assert.equal(layout.activeTab, tab);
+      if (tab === 'home') {
+        assert.equal(b.totalHeight, h, `${w}x${h} home fits cleanly in 1 full page`);
+        assert.ok(b.heroEnd === h, `${w}x${h} hero fills single viewport`);
+      } else if (tab === 'features') {
+        assert.ok(layout.featureSearch.searchBar.y > layout.pageHeader.endY, `${w}x${h} search after header`);
+        assert.ok(b.archEnd > b.archStart, `${w}x${h} framefx stage range on features`);
+        assert.ok(b.privacyStart > b.archEnd, `${w}x${h} privacy after framefx`);
+        assert.ok(b.bentoStart > b.privacyEnd, `${w}x${h} bento after privacy`);
+        assert.ok(b.securityStart > b.bentoEnd, `${w}x${h} security after bento`);
+        assert.ok(b.footerStart >= b.securityEnd, `${w}x${h} features footer after security`);
+      } else if (tab === 'devices') {
+        assert.equal(layout.lepasGames.rows.length, 7, `${w}x${h} all 7 Lepas 120 FPS table rows`);
+        assert.ok(layout.releases.releaseCard.y > layout.pageHeader.endY, `${w}x${h} manifest card after header`);
+        assert.ok(layout.releases.deviceCard.y > layout.releases.releaseCard.y + layout.releases.releaseCard.h, `${w}x${h} device cards after manifest`);
+        assert.ok(layout.lepasGames.headerY > layout.releases.deviceCard.y + layout.releases.deviceCard.h);
+        assert.ok(b.footerStart >= layout.lepasGames.endY, `${w}x${h} devices footer after lepas table`);
+      } else if (tab === 'team') {
+        assert.ok(layout.team.headerY > layout.pageHeader.endY, `${w}x${h} team after header`);
+        assert.ok(layout.releases.reposHeaderY > layout.team.endY, `${w}x${h} repos after team`);
+        assert.ok(b.footerStart >= b.releasesEnd, `${w}x${h} team footer after repos`);
+      }
 
-    // Navbar stays within viewport horizontally
-    assert.ok(layout.nav.pill.x >= 0 && layout.nav.pill.x + layout.nav.pill.w <= w);
-    // Mobile sticky nav stays well below 15% viewport height cap
-    assert.ok((layout.nav.pill.y + layout.nav.pill.h) / h < 0.14);
+      assert.ok(b.totalHeight >= h && b.totalHeight >= b.footerStart, `${w}x${h} ${tab} totalHeight covers footer`);
+      assert.ok(layout.nav.pill.x >= 0 && layout.nav.pill.x + layout.nav.pill.w <= w);
+      assert.ok((layout.nav.pill.y + layout.nav.pill.h) / h < 0.14);
+    }
   }
 });
 
-test('computeScrollChoreography tracks Acts 1..6 and chapter floats accurately', () => {
-  const layout = computePageLayout(1440, 900, FALLBACK_REPOS.length);
-  const start = computeScrollChoreography(0, 900, layout.bounds);
+test('computeScrollChoreography tracks Features framefx chapters and Home hero accurately', () => {
+  const homeLayout = computePageLayout(1440, 900, FALLBACK_REPOS.length, 'home');
+  const start = computeScrollChoreography(0, 900, homeLayout.bounds);
   assert.equal(start.activeAct, 1);
   assert.equal(start.heroProgress, 0);
 
-  const archMidY = (layout.bounds.archStart + layout.bounds.archEnd - 900) * 0.5;
-  const archMid = computeScrollChoreography(archMidY, 900, layout.bounds);
+  const featuresLayout = computePageLayout(1440, 900, FALLBACK_REPOS.length, 'features');
+  const archMidY = (featuresLayout.bounds.archStart + featuresLayout.bounds.archEnd - 900) * 0.5;
+  const archMid = computeScrollChoreography(archMidY, 900, featuresLayout.bounds);
   assert.equal(archMid.activeAct, 2);
   assert.ok(archMid.archChapterFloat > 1.2 && archMid.archChapterFloat < 1.8);
-
-  const rel = computeScrollChoreography(layout.bounds.releasesStart, 900, layout.bounds);
-  assert.equal(rel.activeAct, 6);
-  assert.equal(rel.activeNavIndex, 4);
 });
 
-test('hitTestLayout resolves seed dots, mode toggle, hero CTAs, and Bento cards accurately', () => {
-  const layout = computePageLayout(1440, 900, FALLBACK_REPOS.length);
-  const targets = buildHitTargets(layout, FALLBACK_REPOS, false);
+test('hitTestLayout resolves nav tabs, feature search/chips, seed dots, and tab-scoped Bento/Team targets accurately', () => {
+  const featuresLayout = computePageLayout(1440, 900, FALLBACK_REPOS.length, 'features');
+  const featuresTargets = buildHitTargets(featuresLayout, FALLBACK_REPOS, false);
 
-  const batu = layout.nav.seedDots.find((d) => d.id === 'batu')!;
+  const sb = featuresLayout.featureSearch.searchBar;
+  const searchHit = hitTestLayout(
+    sb.x + 40,
+    sb.y + sb.h * 0.5,
+    0,
+    featuresLayout,
+    featuresTargets,
+    false,
+    0,
+    false,
+    0,
+    false,
+    0,
+  );
+  assert.equal(searchHit?.kind, 'feature-search');
+
+  const batu = featuresLayout.nav.seedDots.find((d) => d.id === 'batu')!;
   const seedHit = hitTestLayout(
     batu.rect.x + batu.rect.w * 0.5,
     batu.rect.y + batu.rect.h * 0.5,
     0,
-    layout,
-    targets,
+    featuresLayout,
+    featuresTargets,
     false,
     0,
     false,
@@ -70,14 +106,14 @@ test('hitTestLayout resolves seed dots, mode toggle, hero CTAs, and Bento cards 
   assert.equal(seedHit?.kind, 'seed-dot');
   assert.equal(seedHit?.seedId, 'batu');
 
-  const bento0 = layout.bento.cards[0];
+  const bento0 = featuresLayout.bento.cards[0];
   const scrollToBento = bento0.rect.y - 200;
   const bentoHit = hitTestLayout(
     bento0.rect.x + 40,
     200 + 40,
     scrollToBento,
-    layout,
-    targets,
+    featuresLayout,
+    featuresTargets,
     false,
     -1000,
     false,
@@ -87,29 +123,70 @@ test('hitTestLayout resolves seed dots, mode toggle, hero CTAs, and Bento cards 
   );
   assert.equal(bentoHit?.kind, 'bento-card');
   assert.equal(bentoHit?.index, 0);
+
+  // Filtered Features layout produces crisp result card targets
+  const filteredLayout = computePageLayout(1440, 900, FALLBACK_REPOS.length, 'features', true, 3);
+  assert.equal(filteredLayout.featureSearch.resultCards.length, 3);
+  const filteredTargets = buildHitTargets(filteredLayout, FALLBACK_REPOS, false);
+  const r0 = filteredLayout.featureSearch.resultCards[0];
+  const resHit = hitTestLayout(
+    r0.x + 30,
+    r0.y + 30,
+    0,
+    filteredLayout,
+    filteredTargets,
+    false,
+    0,
+    false,
+    0,
+    false,
+    0,
+  );
+  assert.equal(resHit?.kind, 'feature-result');
+  assert.equal(resHit?.index, 0);
+
+  // Team tab resolves maintainer card
+  const teamLayout = computePageLayout(1440, 900, FALLBACK_REPOS.length, 'team');
+  const teamTargets = buildHitTargets(teamLayout, FALLBACK_REPOS, false);
+  const teamHit = hitTestLayout(
+    teamLayout.team.card.x + 40,
+    teamLayout.team.card.y + 40,
+    0,
+    teamLayout,
+    teamTargets,
+    false,
+    0,
+    false,
+    0,
+    false,
+    0,
+  );
+  assert.equal(teamHit?.kind, 'team-github');
 });
 
-test('mobile layout includes floating bottom toolbar + squircle FAB within 15% sticky viewport cap', () => {
-  const layout = computePageLayout(390, 844, FALLBACK_REPOS.length);
+test('mobile layout includes 4-tab floating bottom toolbar + squircle FAB within 15% sticky viewport cap', () => {
+  const layout = computePageLayout(390, 844, FALLBACK_REPOS.length, 'home');
   assert.ok(layout.mobileToolbar !== null, 'mobile toolbar should exist at 390x844');
   const tb = layout.mobileToolbar!;
   assert.equal(tb.tabs.length, 4);
+  assert.deepEqual(
+    tb.tabs.map((t) => t.label),
+    ['Home', 'Features', 'Devices', 'Team'],
+  );
   assert.ok(tb.fab.w >= 48 && tb.fab.h >= 48, 'FAB meets >= 48px touch target');
   assert.ok(tb.pill.x >= 0 && tb.fab.x + tb.fab.w <= 390, 'toolbar + FAB stay inside viewport');
 
-  // Combined sticky chrome (integrated top bar + bottom toolbar) stays under 15% of 844px
   const combinedStickyRatio = (layout.nav.pill.h + tb.pill.h) / 844;
   assert.ok(
     combinedStickyRatio < 0.15,
     `combined sticky ratio ${combinedStickyRatio.toFixed(3)} exceeds 15% cap`,
   );
 
-  // Hit-testing resolves floating toolbar tab and FAB
   const targets = buildHitTargets(layout, FALLBACK_REPOS, false);
-  const archTab = tb.tabs[1];
+  const featuresTab = tb.tabs[1];
   const tabHit = hitTestLayout(
-    archTab.rect.x + archTab.rect.w * 0.5,
-    archTab.rect.y + archTab.rect.h * 0.5,
+    featuresTab.rect.x + featuresTab.rect.w * 0.5,
+    featuresTab.rect.y + featuresTab.rect.h * 0.5,
     0,
     layout,
     targets,
@@ -138,8 +215,7 @@ test('mobile layout includes floating bottom toolbar + squircle FAB within 15% s
   );
   assert.equal(fabHit?.kind, 'sandbox-launch');
 
-  // Desktop does not render mobile floating toolbar
-  const desktop = computePageLayout(1440, 900, FALLBACK_REPOS.length);
+  const desktop = computePageLayout(1440, 900, FALLBACK_REPOS.length, 'home');
   assert.equal(desktop.mobileToolbar, null);
 });
 

@@ -1,5 +1,7 @@
 import { YasvaraApp } from '../app/YasvaraApp';
 import type { SandboxAppId } from '../app/sandboxState';
+import { getNavItemByTab, PageTab, parseTabFromPathname } from '../data/content';
+import type { FeatureCategoryFilter } from '../data/featureSearch';
 import { SeedId, ThemeMode } from './m3Color';
 import type { MainToWorkerMsg, WorkerToMainMsg } from './renderWorker';
 
@@ -8,6 +10,9 @@ declare global {
     __YASVARA__?: {
       scrollTo: (y: number, immediate?: boolean) => void;
       scrollToAct: (actIndex: number, immediate?: boolean) => void;
+      setTab: (tab: PageTab) => void;
+      setPhoneYaw: (yaw: number, immediate?: boolean) => void;
+      setFeatureSearch: (query: string, category?: FeatureCategoryFilter) => void;
       setSeed: (seed: SeedId) => void;
       setMode: (mode: ThemeMode) => void;
       openBento: (index: number) => void;
@@ -92,8 +97,28 @@ function copyToClipboard(text: string): void {
   }
 }
 
+function applyRouteMeta(tab: PageTab, pushHistory: boolean): void {
+  const nav = getNavItemByTab(tab);
+  document.title = nav.title;
+  const metaDesc = document.querySelector('meta[name="description"]');
+  if (metaDesc) metaDesc.setAttribute('content', nav.description);
+  const canonical = document.querySelector('link[rel="canonical"]');
+  if (canonical) canonical.setAttribute('href', `https://yasvara.github.io${nav.path}`);
+  if (pushHistory) {
+    try {
+      const current = parseTabFromPathname(window.location.pathname);
+      if (current !== tab) {
+        const search = window.location.search || '';
+        window.history.pushState({ tab }, '', `${nav.path}${search}`);
+      }
+    } catch {
+      // Ignore History API restrictions in sandboxed iframes
+    }
+  }
+}
+
 /**
- * Boots Yasvara OS inside a Dedicated OffscreenCanvas Render Worker so WebGL2,
+ * Boots Yasvara AOSP inside a Dedicated OffscreenCanvas Render Worker so WebGL2,
  * glyph atlas rasterization, and WAT SIMD physics take 0 ms on the main thread.
  * Automatically falls back to main-thread execution if OffscreenCanvas or Workers
  * are unavailable (or if ?thread=main is explicitly requested).
@@ -104,7 +129,11 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
   const mq = window.matchMedia?.('(prefers-reduced-motion: reduce)');
   const reducedMotion = Boolean(mq?.matches);
   const autostart = params.get('autostart') === '1' || reducedMotion;
-  const baseUrl = new URL('./', window.location.href).href;
+  const initialTab = parseTabFromPathname(window.location.pathname);
+  applyRouteMeta(initialTab, false);
+  // Always resolve public assets (/assets/..., /data/...) from root even on /devices/ or /team/
+  const viteBase = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
+  const baseUrl = new URL(viteBase, window.location.origin).href;
 
   const supportsWorker =
     !forceMain &&
@@ -156,6 +185,15 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
       case 'scrollToAct':
         mainApp.scrollToAct(msg.actIndex, msg.immediate);
         break;
+      case 'setTab':
+        mainApp.setTab(msg.tab, msg.notifyHost ?? false);
+        break;
+      case 'setPhoneYaw':
+        mainApp.setPhoneYaw(msg.yaw, msg.immediate ?? false);
+        break;
+      case 'setFeatureSearch':
+        mainApp.setFeatureSearch(msg.query, msg.category);
+        break;
       case 'setSeed':
         mainApp.setSeed(msg.seed);
         break;
@@ -199,6 +237,9 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
           case 'themeColor':
             applyThemeColor(msg.rgb);
             break;
+          case 'routeChange':
+            applyRouteMeta(msg.tab, true);
+            break;
           case 'state':
             mirroredState = msg.state;
             applyDataset(canvas, msg.dataset);
@@ -221,6 +262,7 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
           reducedMotion,
           autostart,
           baseUrl,
+          initialTab,
           initialPrefs: readAllPersistedVmPrefs(),
         } satisfies MainToWorkerMsg,
         [offscreen],
@@ -240,6 +282,7 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
       reducedMotion,
       autostart,
       baseUrl,
+      initialTab,
       thread: 'main',
       onCursor: (cursor) => {
         canvas.style.cursor = cursor;
@@ -247,6 +290,7 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
       onOpenUrl: openExternalUrl,
       onCopyText: copyToClipboard,
       onThemeColor: applyThemeColor,
+      onRouteChange: (tab) => applyRouteMeta(tab, true),
       onStateSync: (dataset, state) => {
         mirroredState = state;
         applyDataset(canvas, dataset);
@@ -302,6 +346,14 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
   };
 
   const onKeyDown = (e: KeyboardEvent): void => {
+    const typingSearch = canvas.dataset.searchFocused === '1';
+    if (typingSearch) {
+      if (e.key === 'Backspace' || e.key === ' ' || e.key === 'Escape') {
+        e.preventDefault();
+      }
+      dispatch({ type: 'keydown', key: e.key, shiftKey: e.shiftKey });
+      return;
+    }
     if (SCROLL_KEYS.has(e.key) || (e.key === 'Backspace' && canvas.dataset.sandbox === 'open')) {
       e.preventDefault();
     }
@@ -321,6 +373,12 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
     dispatch({ type: 'visibility', hidden: document.hidden });
   };
 
+  const onPopState = (): void => {
+    const nextTab = parseTabFromPathname(window.location.pathname);
+    applyRouteMeta(nextTab, false);
+    dispatch({ type: 'setTab', tab: nextTab, notifyHost: false });
+  };
+
   canvas.addEventListener('wheel', onWheel, { passive: false });
   canvas.addEventListener('pointerdown', onPointerDown);
   window.addEventListener('pointermove', onPointerMove);
@@ -329,12 +387,21 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
   canvas.addEventListener('pointerleave', onPointerLeave);
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('resize', onResize);
+  window.addEventListener('popstate', onPopState);
   document.addEventListener('visibilitychange', onVisibility);
 
   window.__YASVARA__ = {
     scrollTo: (y: number, immediate = true) => dispatch({ type: 'scrollTo', y, immediate }),
     scrollToAct: (actIndex: number, immediate = true) =>
       dispatch({ type: 'scrollToAct', actIndex, immediate }),
+    setTab: (tab: PageTab) => {
+      applyRouteMeta(tab, true);
+      dispatch({ type: 'setTab', tab, notifyHost: false });
+    },
+    setPhoneYaw: (yaw: number, immediate = false) =>
+      dispatch({ type: 'setPhoneYaw', yaw, immediate }),
+    setFeatureSearch: (query: string, category?: FeatureCategoryFilter) =>
+      dispatch({ type: 'setFeatureSearch', query, category }),
     setSeed: (seed: SeedId) => dispatch({ type: 'setSeed', seed }),
     setMode: (mode: ThemeMode) => dispatch({ type: 'setMode', mode }),
     openBento: (index: number) => dispatch({ type: 'openBento', index }),
@@ -355,6 +422,7 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
       canvas.removeEventListener('pointerleave', onPointerLeave);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('resize', onResize);
+      window.removeEventListener('popstate', onPopState);
       document.removeEventListener('visibilitychange', onVisibility);
       dispatch({ type: 'dispose' });
       worker?.terminate();

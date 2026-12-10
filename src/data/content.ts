@@ -1,6 +1,12 @@
+export type PageTab = 'home' | 'features' | 'devices' | 'team';
+
 export interface NavItemSpec {
-  readonly id: string;
+  readonly id: PageTab;
   readonly label: string;
+  readonly shortLabel: string;
+  readonly path: string;
+  readonly title: string;
+  readonly description: string;
   readonly act: number;
 }
 
@@ -65,20 +71,90 @@ export interface RepoEntry {
   readonly url: string;
 }
 
+export interface TeamMemberSpec {
+  readonly login: string;
+  readonly name: string;
+  readonly role: string;
+  readonly summary: string;
+  readonly profileUrl: string;
+  readonly avatarUrl: string;
+}
+
+export const FOUNDER_PROFILE: TeamMemberSpec = {
+  login: 'IRedDragonICY',
+  name: 'Mohammad Farid Hendianto',
+  role: 'Founder & Maintainer',
+  summary: 'Building Yasvara AOSP, framefx Vulkan graphics, and Rust Android system tooling in the open.',
+  profileUrl: 'https://github.com/IRedDragonICY',
+  avatarUrl: 'https://avatars.githubusercontent.com/IRedDragonICY?size=256',
+} as const;
+
 export const NAV_ITEMS: readonly NavItemSpec[] = [
-  { id: 'overview', label: 'Overview', act: 1 },
-  { id: 'framefx', label: 'framefx', act: 2 },
-  { id: 'core', label: 'Core', act: 3 },
-  { id: 'subsystems', label: 'Subsystems', act: 4 },
-  { id: 'poco-f7', label: 'POCO F7', act: 6 },
+  {
+    id: 'home',
+    label: 'Home',
+    shortLabel: 'Home',
+    path: '/',
+    title: 'Yasvara AOSP — Rust-Native Android 17 Custom ROM & framefx',
+    description:
+      'Yasvara AOSP: CodeLinaro QSSI 17.0 Rust-native custom ROM with in-process framefx Vulkan frame generation and Lepas 120 FPS unlocking.',
+    act: 1,
+  },
+  {
+    id: 'features',
+    label: 'Features',
+    shortLabel: 'Features',
+    path: '/features/',
+    title: 'Features — Yasvara AOSP (framefx, Rust Core & Subsystems)',
+    description:
+      'Explore Yasvara AOSP features: Akar Rust capability broker, Saring DNS sinkhole, Laras Material 3 studio, Nada FastMixer DSP, Hentak CDSP haptics, Pentas HUD, MiThermalEngine, and Rule 0 security.',
+    act: 3,
+  },
+  {
+    id: 'devices',
+    label: 'Devices',
+    shortLabel: 'Devices',
+    path: '/devices/',
+    title: 'Devices & Manifest — Yasvara AOSP',
+    description:
+      'Official Yasvara AOSP yasvara-17.0 source manifest, supported devices including POCO F7 (onyx), and verified Lepas 120 FPS supported games.',
+    act: 6,
+  },
+  {
+    id: 'team',
+    label: 'Team',
+    shortLabel: 'Team',
+    path: '/team/',
+    title: 'Team & Source — Yasvara AOSP (@IRedDragonICY)',
+    description:
+      'Independent solo maintainer Mohammad Farid Hendianto (@IRedDragonICY) and official Yasvara AOSP open-source repositories on GitHub.',
+    act: 7,
+  },
 ] as const;
 
+export function parseTabFromPathname(pathname: string): PageTab {
+  const clean = pathname.replace(/\/+$/, '').toLowerCase();
+  if (clean.endsWith('/features')) return 'features';
+  if (clean.endsWith('/devices')) return 'devices';
+  if (clean.endsWith('/team')) return 'team';
+  return 'home';
+}
+
+export function getNavItemByTab(tab: PageTab): NavItemSpec {
+  return NAV_ITEMS.find((item) => item.id === tab) ?? NAV_ITEMS[0];
+}
+
+export function getTabIndex(tab: PageTab): number {
+  const idx = NAV_ITEMS.findIndex((item) => item.id === tab);
+  return idx >= 0 ? idx : 0;
+}
+
 export const HERO_SPEC = {
-  kicker: 'CodeLinaro QSSI 17.0  ·  yasvara-17.0  ·  POCO F7',
+  kicker: '',
   headline: 'Yasvara AOSP',
   subline:
-    'Rust-native AOSP distribution with in-process Vulkan frame generation, Material 3 Expressive tooling, and engine-agnostic 120 FPS unlocking.',
-  primaryCta: 'POCO F7 Source',
+    'Yasvara AOSP is a CodeLinaro QSSI 17.0 custom ROM built with Rust system services, in-process framefx Vulkan frame generation, and Lepas 120 FPS unlocking.',
+  primaryCta: 'Get Yasvara AOSP',
   secondaryCta: 'GitHub',
 } as const;
 

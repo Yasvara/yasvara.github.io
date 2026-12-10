@@ -2,7 +2,10 @@ import { createProgram } from './glUtils';
 import { M3Palette } from './m3Color';
 import { Rect } from './layout';
 
-export type FramefxMediaId = 'gbuffer' | 'luwes' | 'hud';
+import { FOUNDER_PROFILE } from '../data/content';
+
+export type FramefxMediaId = 'gbuffer' | 'luwes' | 'hud' | 'maintainer';
+export type MediaFitMode = 'contain' | 'cover';
 
 interface DecodedGifFrame {
   readonly bitmap: ImageBitmap;
@@ -11,7 +14,7 @@ interface DecodedGifFrame {
 
 interface MediaSlot {
   readonly id: FramefxMediaId;
-  readonly relPath: string;
+  relPath: string;
   readonly animated: boolean;
   texture: WebGLTexture | null;
   width: number;
@@ -49,6 +52,7 @@ uniform sampler2D uTex;
 uniform vec2 uRectSize;
 uniform vec2 uTexSize;
 uniform float uRadius;
+uniform float uFitMode;
 uniform vec4 uBgColor;
 uniform vec4 uBorderColor;
 
@@ -67,7 +71,6 @@ void main() {
   float mask = 1.0 - smoothstep(-aa * 0.5, aa * 0.5, d);
   if (mask <= 0.002) discard;
 
-  // Aspect-preserving contain inside rounded theater frame (zero cropping of on-device HUD)
   float rectAspect = uRectSize.x / max(uRectSize.y, 1.0);
   float texAspect = uTexSize.x / max(uTexSize.y, 1.0);
 
@@ -75,23 +78,33 @@ void main() {
   vec2 scaledUv = uv;
   bool insideImage = true;
 
-  if (texAspect > rectAspect) {
-    // Letterbox top/bottom
-    float scaleY = rectAspect / texAspect;
-    float pad = (1.0 - scaleY) * 0.5;
-    if (uv.y < pad || uv.y > 1.0 - pad) {
-      insideImage = false;
+  if (uFitMode > 0.5) {
+    // Aspect-preserving cover (avatars / thumbnails)
+    if (texAspect > rectAspect) {
+      float scaleX = rectAspect / texAspect;
+      scaledUv.x = (uv.x - 0.5) * scaleX + 0.5;
     } else {
-      scaledUv.y = (uv.y - pad) / scaleY;
+      float scaleY = texAspect / rectAspect;
+      scaledUv.y = (uv.y - 0.5) * scaleY + 0.5;
     }
   } else {
-    // Pillarbox left/right
-    float scaleX = texAspect / rectAspect;
-    float pad = (1.0 - scaleX) * 0.5;
-    if (uv.x < pad || uv.x > 1.0 - pad) {
-      insideImage = false;
+    // Aspect-preserving contain inside rounded theater frame (zero cropping of on-device HUD)
+    if (texAspect > rectAspect) {
+      float scaleY = rectAspect / texAspect;
+      float pad = (1.0 - scaleY) * 0.5;
+      if (uv.y < pad || uv.y > 1.0 - pad) {
+        insideImage = false;
+      } else {
+        scaledUv.y = (uv.y - pad) / scaleY;
+      }
     } else {
-      scaledUv.x = (uv.x - pad) / scaleX;
+      float scaleX = texAspect / rectAspect;
+      float pad = (1.0 - scaleX) * 0.5;
+      if (uv.x < pad || uv.x > 1.0 - pad) {
+        insideImage = false;
+      } else {
+        scaledUv.x = (uv.x - pad) / scaleX;
+      }
     }
   }
 
@@ -100,8 +113,8 @@ void main() {
     col = texture(uTex, clamp(scaledUv, vec2(0.0), vec2(1.0)));
   }
 
-  // Subtle 1px inner border along rounded outer contour
-  float borderMask = 1.0 - smoothstep(-aa * 0.5, aa * 0.5, abs(d + 0.5) - 0.5);
+  // Subtle crisp inner border along rounded outer contour
+  float borderMask = 1.0 - smoothstep(-aa * 0.5, aa * 0.5, abs(d + 0.75) - 0.75);
   col.rgb = mix(col.rgb, uBorderColor.rgb, borderMask * uBorderColor.a);
   fragColor = vec4(col.rgb, col.a * mask);
 }
@@ -137,6 +150,7 @@ export class FramefxMediaRenderer {
   private readonly uRectSize: WebGLUniformLocation | null;
   private readonly uTexSize: WebGLUniformLocation | null;
   private readonly uRadius: WebGLUniformLocation | null;
+  private readonly uFitMode: WebGLUniformLocation | null;
   private readonly uBgColor: WebGLUniformLocation | null;
   private readonly uBorderColor: WebGLUniformLocation | null;
 
@@ -156,6 +170,7 @@ export class FramefxMediaRenderer {
     this.uRectSize = gl.getUniformLocation(this.program, 'uRectSize');
     this.uTexSize = gl.getUniformLocation(this.program, 'uTexSize');
     this.uRadius = gl.getUniformLocation(this.program, 'uRadius');
+    this.uFitMode = gl.getUniformLocation(this.program, 'uFitMode');
     this.uBgColor = gl.getUniformLocation(this.program, 'uBgColor');
     this.uBorderColor = gl.getUniformLocation(this.program, 'uBorderColor');
 
@@ -163,6 +178,7 @@ export class FramefxMediaRenderer {
       gbuffer: this.createSlot('gbuffer', 'assets/framefx/lapis-gbuffer.jpg', false),
       luwes: this.createSlot('luwes', 'assets/framefx/luwes-30v60.gif', true),
       hud: this.createSlot('hud', 'assets/framefx/lapis-hud.jpg', false),
+      maintainer: this.createSlot('maintainer', FOUNDER_PROFILE.avatarUrl, false),
     };
   }
 
@@ -187,6 +203,16 @@ export class FramefxMediaRenderer {
     this.ensureLoaded('gbuffer');
     this.ensureLoaded('hud');
     this.ensureLoaded('luwes');
+    this.ensureLoaded('maintainer');
+  }
+
+  public updateUrl(id: FramefxMediaId, nextUrl: string): void {
+    const slot = this.slots[id];
+    if (!nextUrl || slot.relPath === nextUrl || this.destroyed) return;
+    slot.relPath = nextUrl;
+    slot.ready = false;
+    slot.loading = false;
+    this.ensureLoaded(id);
   }
 
   public isReady(id: FramefxMediaId): boolean {
@@ -224,9 +250,13 @@ export class FramefxMediaRenderer {
 
   private async loadSlot(slot: MediaSlot): Promise<void> {
     try {
-      const url = new URL(slot.relPath, this.baseUrl).href;
-      const res = await fetch(url);
-      if (!res.ok || this.destroyed) return;
+      const isExternal = /^https?:\/\//i.test(slot.relPath);
+      const url = isExternal ? slot.relPath : new URL(slot.relPath, this.baseUrl).href;
+      const res = await fetch(url, isExternal ? { mode: 'cors', referrerPolicy: 'no-referrer' } : undefined);
+      if (!res.ok || this.destroyed) {
+        slot.loading = false;
+        return;
+      }
 
       if (slot.animated) {
         const buf = await res.arrayBuffer();
@@ -331,6 +361,7 @@ export class FramefxMediaRenderer {
     viewportH: number,
     palette: M3Palette,
     radius = 24,
+    fitMode: MediaFitMode = 'contain',
   ): number {
     this.ensureLoaded(id);
     const slot = this.slots[id];
@@ -360,15 +391,33 @@ export class FramefxMediaRenderer {
     gl.uniform2f(this.uRectSize, rect.w, rect.h);
     gl.uniform2f(this.uTexSize, slot.width, slot.height);
     gl.uniform1f(this.uRadius, radius);
+    gl.uniform1f(this.uFitMode, fitMode === 'cover' ? 1.0 : 0.0);
     // Clean dark theater matte behind letterboxed on-device gameplay frames
-    gl.uniform4f(this.uBgColor, 0.055, 0.075, 0.062, 1.0);
-    gl.uniform4f(
-      this.uBorderColor,
-      palette.outlineVariant[0],
-      palette.outlineVariant[1],
-      palette.outlineVariant[2],
-      0.55,
-    );
+    if (fitMode === 'cover') {
+      gl.uniform4f(
+        this.uBgColor,
+        palette.primaryContainer[0],
+        palette.primaryContainer[1],
+        palette.primaryContainer[2],
+        1.0,
+      );
+      gl.uniform4f(
+        this.uBorderColor,
+        palette.outlineVariant[0],
+        palette.outlineVariant[1],
+        palette.outlineVariant[2],
+        0.75,
+      );
+    } else {
+      gl.uniform4f(this.uBgColor, 0.055, 0.075, 0.062, 1.0);
+      gl.uniform4f(
+        this.uBorderColor,
+        palette.outlineVariant[0],
+        palette.outlineVariant[1],
+        palette.outlineVariant[2],
+        0.55,
+      );
+    }
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
@@ -378,7 +427,7 @@ export class FramefxMediaRenderer {
   public destroy(): void {
     this.destroyed = true;
     const gl = this.gl;
-    for (const key of ['gbuffer', 'luwes', 'hud'] as const) {
+    for (const key of ['gbuffer', 'luwes', 'hud', 'maintainer'] as const) {
       const slot = this.slots[key];
       if (slot.texture) {
         gl.deleteTexture(slot.texture);
