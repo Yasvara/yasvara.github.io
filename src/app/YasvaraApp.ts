@@ -27,6 +27,18 @@ import {
 import { FramefxMediaId, FramefxMediaRenderer } from '../engine/framefxMedia';
 import { detectSoftwareWebGL } from '../engine/glUtils';
 import { InputController } from '../engine/input';
+import { KacaBackdropPipeline } from '../engine/kacaBlur';
+import {
+  computeLayerParallaxPx,
+  createParallaxState,
+  evaluateStaggerReveal,
+  getKacaArchetypeSpec,
+  KACA_ARCHETYPE_SPECS,
+  KacaArchetype,
+  parseKacaArchetype,
+  solveKacaUniforms,
+  stepParallaxState,
+} from '../engine/kacaEngine';
 import {
   buildHitTargets,
   computePageLayout,
@@ -110,6 +122,7 @@ export class YasvaraApp {
   private readonly sdf: SdfBatchRenderer;
   private readonly text: TextEngine;
   private readonly backdrop: ExpressiveBackdropRenderer;
+  private readonly kacaPipeline: KacaBackdropPipeline;
   private readonly boot: BootRevealRenderer;
   private readonly wave: RadialWaveTransition;
   private readonly phone: PhoneHardwareRenderer;
@@ -131,6 +144,11 @@ export class YasvaraApp {
   private filteredFeatures: readonly SearchableFeature[] = FEATURE_CATALOG;
   private pointerNormX = 0.5;
   private pointerNormY = 0.5;
+  private readonly parallax = createParallaxState();
+  private kacaArchetype: KacaArchetype = KacaArchetype.LiquidRegular;
+  private glassMenuOpen = false;
+  private readonly glassMenuSpring = new Spring(0, SPRING_PRESETS.snappy);
+  private tabRevealProgress = 1;
   private readonly backdropTabSpring = new Spring(0, SPRING_PRESETS.expressiveSpatial);
   private palette: M3Palette = generateM3Palette('rimba', 'light');
   private devices: readonly DeviceRelease[] = FALLBACK_DEVICES;
@@ -194,6 +212,7 @@ export class YasvaraApp {
   private lastFrameMs = 0;
   private smoothedFps = 60;
   private activeShadersCount = 0;
+  private stateSyncAccum = 0;
 
   private lastPinnedHeroY = 0;
   private lastArchVisible = false;
@@ -213,7 +232,8 @@ export class YasvaraApp {
       depth: false,
       stencil: false,
       powerPreference: 'high-performance',
-      preserveDrawingBuffer: true,
+      preserveDrawingBuffer: false,
+      desynchronized: true,
     }) as WebGL2RenderingContext | null;
     if (!gl) {
       throw new Error('WebGL2 context unavailable in this browser.');
@@ -239,6 +259,7 @@ export class YasvaraApp {
     this.sdf = new SdfBatchRenderer(gl);
     this.text = new TextEngine(gl, atlasDpr);
     this.backdrop = new ExpressiveBackdropRenderer(gl);
+    this.kacaPipeline = new KacaBackdropPipeline(gl);
     this.boot = new BootRevealRenderer(gl);
     this.wave = new RadialWaveTransition(gl);
     this.phone = new PhoneHardwareRenderer(gl, this.isSoftwareGl, host.baseUrl, () => this.wake(0.8));
@@ -393,12 +414,23 @@ export class YasvaraApp {
       }
       return;
     }
+    if (this.glassMenuOpen) {
+      const m = this.layout.nav.glassMenu;
+      const t = this.layout.nav.glassToggle;
+      const inMenu = x >= m.x && x <= m.x + m.w && y >= m.y && y <= m.y + m.h;
+      const inToggle = x >= t.x && x <= t.x + t.w && y >= t.y && y <= t.y + t.h;
+      if (!inMenu && !inToggle) {
+        this.setGlassMenu(false);
+      }
+    }
     this.input.handlePointerDown(pointerId, x, y, pointerType);
   }
 
   public onPointerMove(pointerId: number, x: number, y: number): void {
     this.pointerNormX = clamp(x / Math.max(1, this.viewportW), 0, 1);
     this.pointerNormY = clamp(y / Math.max(1, this.viewportH), 0, 1);
+    this.parallax.targetX = clamp((this.pointerNormX - 0.5) * 2, -1, 1);
+    this.parallax.targetY = clamp((this.pointerNormY - 0.5) * 2, -1, 1);
     if (this.sandbox.open) {
       const res = this.sandboxOverlay.handlePointerMove(x, y, this.sandbox);
       this.host.onCursor(res.cursor);
@@ -406,6 +438,9 @@ export class YasvaraApp {
       return;
     }
     this.input.handlePointerMove(pointerId, x, y);
+    if (!this.reducedMotion) {
+      this.wake(0.6);
+    }
   }
 
   public onPointerUp(pointerId: number, x: number, y: number): void {
@@ -419,12 +454,15 @@ export class YasvaraApp {
   }
 
   public onPointerLeave(): void {
+    this.parallax.targetX = 0;
+    this.parallax.targetY = 0;
     if (this.sandbox.open) {
       this.sandboxOverlay.handlePointerUp();
       this.host.onCursor('default');
       return;
     }
     this.input.handlePointerLeave();
+    this.wake(0.8);
   }
 
   public onKeyDown(key: string, shiftKey: boolean): boolean {
@@ -438,6 +476,10 @@ export class YasvaraApp {
         return true;
       }
       return false;
+    }
+    if (key === 'Escape' && this.glassMenuOpen) {
+      this.setGlassMenu(false);
+      return true;
     }
     return this.input.handleKeyDown(key, shiftKey);
   }
@@ -464,11 +506,16 @@ export class YasvaraApp {
     this.modalCardIndex = null;
     this.modalSourceRect = null;
     this.modalSpring.snap(0);
+    if (this.glassMenuOpen) {
+      this.glassMenuOpen = false;
+      this.glassMenuSpring.setTarget(0);
+    }
     if (this.sandbox.open) {
       this.sandbox.open = false;
     }
     this.activeTab = tab;
     this.featureSearchFocused = false;
+    this.tabRevealProgress = this.reducedMotion ? 1 : 0;
     this.backdropTabSpring.setTarget(getTabIndex(tab));
     this.recomputeLayout();
     this.scroll.scrollTo(0, true);
@@ -477,6 +524,31 @@ export class YasvaraApp {
     }
     this.syncDataAttributes();
     this.wake(1.2);
+  }
+
+  public setGlass(archetype: KacaArchetype | string): void {
+    this.skipBootIfRunning();
+    const next = parseKacaArchetype(archetype, this.kacaArchetype);
+    this.kacaArchetype = next;
+    if (this.glassMenuOpen) {
+      this.glassMenuOpen = false;
+      this.glassMenuSpring.setTarget(0);
+      this.rebuildHitTargets();
+    }
+    const spec = getKacaArchetypeSpec(next);
+    this.showToast(`Kaca · ${spec.label}`);
+    this.syncDataAttributes();
+    this.wake(1.0);
+  }
+
+  public setGlassMenu(open: boolean): void {
+    this.skipBootIfRunning();
+    if (this.glassMenuOpen === open) return;
+    this.glassMenuOpen = open;
+    this.glassMenuSpring.setTarget(open ? 1 : 0);
+    this.rebuildHitTargets();
+    this.syncDataAttributes();
+    this.wake(0.9);
   }
 
   public setFeatureSearch(query: string, category?: FeatureCategoryFilter): void {
@@ -552,7 +624,12 @@ export class YasvaraApp {
   }
 
   private rebuildHitTargets(): void {
-    this.hitTargets = buildHitTargets(this.layout, this.repos, this.modalCardIndex !== null);
+    this.hitTargets = buildHitTargets(
+      this.layout,
+      this.repos,
+      this.modalCardIndex !== null,
+      this.glassMenuOpen,
+    );
   }
 
   private async loadData(): Promise<void> {
@@ -729,6 +806,14 @@ export class YasvaraApp {
       case 'seed-dot':
         if (target.seedId) {
           this.switchTheme(target.seedId, this.palette.mode, cx, cy);
+        }
+        break;
+      case 'glass-toggle':
+        this.setGlassMenu(!this.glassMenuOpen);
+        break;
+      case 'glass-option':
+        if (target.glassArchetype !== undefined) {
+          this.setGlass(target.glassArchetype);
         }
         break;
       case 'mode-toggle': {
@@ -970,7 +1055,14 @@ export class YasvaraApp {
     const frameMs = performance.now() - frameStart;
     this.lastFrameMs = this.lastFrameMs * 0.8 + frameMs * 0.2;
     this.smoothedFps = this.smoothedFps * 0.85 + Math.min(120, 1 / rawDt) * 0.15;
-    this.syncDataAttributes();
+
+    // Throttle Worker<->Main telemetry sync to ~4Hz during smooth animation so structured-clone
+    // postMessage never causes GC micro-stutter at 60-120Hz (discrete state changes sync immediately).
+    this.stateSyncAccum += rawDt;
+    if (this.stateSyncAccum >= 0.25 || !stillAnimating) {
+      this.stateSyncAccum = 0;
+      this.syncDataAttributes();
+    }
 
     this.idleCooldown = Math.max(0, this.idleCooldown - rawDt);
 
@@ -1007,6 +1099,12 @@ export class YasvaraApp {
     if (this.input.stepRipple(dt)) active = true;
     if (this.wave.step(dt)) active = true;
     if (this.modeIconSpring.step(dt, this.reducedMotion)) active = true;
+    if (this.glassMenuSpring.step(dt, this.reducedMotion)) active = true;
+    if (stepParallaxState(this.parallax, dt, this.reducedMotion)) active = true;
+    if (this.tabRevealProgress < 1) {
+      this.tabRevealProgress = this.reducedMotion ? 1 : Math.min(1, this.tabRevealProgress + dt * 2.4);
+      active = true;
+    }
     if (this.phoneYawOffset.step(dt, this.reducedMotion)) active = true;
     if (this.phonePitchOffset.step(dt, this.reducedMotion)) active = true;
     if (this.backdropTabSpring.step(dt, this.reducedMotion)) active = true;
@@ -1177,18 +1275,29 @@ export class YasvaraApp {
       return drawCalls;
     }
 
-    // Dynamic PixelOS-inspired Material 3 Expressive organic sculptural background
-    drawCalls += this.backdrop.render(
-      w,
-      h,
-      this.reducedMotion ? 0 : this.elapsedSec,
-      sy,
-      this.pointerNormX,
-      this.pointerNormY,
-      this.backdropTabSpring.value,
-      p,
+    // Dynamic 3-Plane WallpaperParallax Material 3 Expressive Backdrop + Kaca Dual-Kawase R8 Blur Pyramid
+    const kacaUniforms = solveKacaUniforms(this.kacaArchetype, p);
+    const { sharpTex, blurTex } = this.kacaPipeline.captureAndBlur(
+      this.pixelW,
+      this.pixelH,
+      kacaUniforms.blurRadiusPx,
+      () => {
+        drawCalls += this.backdrop.render(
+          w,
+          h,
+          this.reducedMotion ? 0 : this.elapsedSec,
+          sy,
+          this.parallax.x,
+          this.parallax.y,
+          this.backdropTabSpring.value,
+          p,
+        );
+      },
+      currentFbo,
+      this.isSoftwareGl,
     );
-    activeShaders++;
+    this.sdf.setKacaBackdrop(sharpTex, blurTex, kacaUniforms, this.parallax.x, this.parallax.y);
+    activeShaders += kacaUniforms.blurRadiusPx > 0 ? 2 : 1;
 
     this.sdf.begin();
     this.text.begin();
@@ -1196,14 +1305,15 @@ export class YasvaraApp {
     const tab = this.activeTab;
 
     // ---- EDITORIAL PAGE HEADER FOR FEATURES / DEVICES / TEAM TABS ----
+    const hdrReveal = tab !== 'home' ? evaluateStaggerReveal(this.tabRevealProgress, 0) : { alpha: 1, translateY: 0 };
     if (tab !== 'home') {
       const ph = this.layout.pageHeader;
-      const titleY = ph.titleY - sy;
+      const titleY = ph.titleY - sy + hdrReveal.translateY;
       if (ph.endY - sy > -40 && titleY < h + 40) {
         const pageMeta: Record<Exclude<PageTab, 'home'>, { title: string; subtitle: string }> = {
           features: {
             title: 'Features',
-            subtitle: 'Search framefx graphics, Rust core daemons, platform subsystems, and Rule 0 security.',
+            subtitle: 'Search framefx graphics, Kaca glass, Rust core daemons, and Rule 0 security.',
           },
           devices: {
             title: 'Devices',
@@ -1221,14 +1331,14 @@ export class YasvaraApp {
           size: bp === 'desktop' ? 42 : bp === 'tablet' ? 36 : 30,
           letterSpacing: bp === 'mobile' ? -0.8 : -1.2,
         };
-        this.text.drawText(meta.title, this.layout.contentX, titleY, headStyle, p.onSurface);
+        this.text.drawText(meta.title, this.layout.contentX, titleY, headStyle, withAlpha(p.onSurface, hdrReveal.alpha));
         this.text.drawWrappedText(
           meta.subtitle,
           this.layout.contentX,
-          ph.subtitleY - sy,
+          ph.subtitleY - sy + hdrReveal.translateY,
           Math.min(680, this.layout.contentW),
           bp === 'mobile' ? FONT_BODY_SM : FONT_BODY,
-          p.onSurfaceVariant,
+          withAlpha(p.onSurfaceVariant, hdrReveal.alpha),
           1.45,
           2,
         );
@@ -1239,7 +1349,8 @@ export class YasvaraApp {
     const filteringFeatures = this.isSearchingFeatures();
     if (tab === 'features') {
       const fs = this.layout.featureSearch;
-      const barY = fs.searchBar.y - sy;
+      const fsRev = evaluateStaggerReveal(this.tabRevealProgress, 1);
+      const barY = fs.searchBar.y - sy + fsRev.translateY;
       if (fs.endY - sy > -40 && barY < h + 40) {
         const searchHover = this.getHoverSpring('feature-search').value;
         this.sdf.push({
@@ -1255,6 +1366,7 @@ export class YasvaraApp {
             : searchHover > 0.2
               ? p.outline
               : withAlpha(p.outlineVariant, 0.72),
+          glass: 1.0,
         });
         this.sdf.pushIcon(
           SdfIconId.Search,
@@ -1278,7 +1390,7 @@ export class YasvaraApp {
             'left',
             textMaxW,
           );
-          const clearY = fs.clearBtn.y - sy;
+          const clearY = fs.clearBtn.y - sy + fsRev.translateY;
           const clearHover = this.getHoverSpring('feature-search-clear').value;
           this.pushInteractivePill(
             'feature-search-clear',
@@ -1319,7 +1431,7 @@ export class YasvaraApp {
         // Category Filter Chips
         for (let i = 0; i < fs.chips.length; i++) {
           const chip = fs.chips[i];
-          const cy = chip.rect.y - sy;
+          const cy = chip.rect.y - sy + fsRev.translateY;
           const selected = chip.id === this.featureCategory;
           const cHover = this.getHoverSpring(`feature-chip-${chip.id}`).value;
           this.pushInteractivePill(
@@ -1451,6 +1563,7 @@ export class YasvaraApp {
             borderWidth: 1,
             fill: p.mode === 'light' ? p.surfaceContainerLowest : p.surfaceContainer,
             stroke: withAlpha(p.outlineVariant, 0.55),
+            glass: 1.0,
           });
           this.text.drawText(
             `No features matched "${this.featureSearchQuery}"`,
@@ -1535,6 +1648,9 @@ export class YasvaraApp {
         pInner,
         pOuter,
         p.primary,
+        undefined,
+        0,
+        0.28,
       );
       {
         const pLabelW = this.text.measureWidth(HERO_SPEC.primaryCta, FONT_BTN);
@@ -1609,6 +1725,7 @@ export class YasvaraApp {
             h: iconBox,
             radius: 12,
             fill: item.accent ? p.primaryContainer : p.surfaceContainerHigh,
+            glass: item.accent ? 0.65 : 0.96,
           });
           this.sdf.pushIcon(
             item.icon,
@@ -1664,6 +1781,9 @@ export class YasvaraApp {
         showingBack ? segInnerR : lerp(segInnerR, 9, fHover),
         segOuterR,
         !showingBack ? p.primary : fHover > 0.2 ? p.surfaceContainerHighest : p.surfaceContainerHigh,
+        undefined,
+        0,
+        !showingBack ? 0.28 : 0.95,
       );
       this.text.drawText(
         'Front',
@@ -1685,6 +1805,9 @@ export class YasvaraApp {
         segOuterR,
         showingBack ? lerp(segInnerR, 9, bHover) : segInnerR,
         showingBack ? p.primary : bHover > 0.2 ? p.surfaceContainerHighest : p.surfaceContainerHigh,
+        undefined,
+        0,
+        showingBack ? 0.28 : 0.95,
       );
       this.text.drawText(
         'Back',
@@ -1948,7 +2071,7 @@ export class YasvaraApp {
       const ty = tr.y - sy;
       const hyRow = hr.y - sy;
 
-      // Unified Material 3 Table Surface
+      // Unified Material 3 Table Surface with Kaca Glass Optics
       this.sdf.push({
         x: tr.x,
         y: ty,
@@ -1958,6 +2081,7 @@ export class YasvaraApp {
         borderWidth: 1,
         fill: p.surfaceContainerLow,
         stroke: withAlpha(p.outlineVariant, 0.55),
+        glass: 1.0,
       });
 
       // Tonal Table Header Row
@@ -1972,6 +2096,7 @@ export class YasvaraApp {
         extra2: 0,
         extra3: 0,
         fill: p.surfaceContainer,
+        glass: 0.55,
       });
 
       const padX = bp === 'mobile' ? 16 : 24;
@@ -2111,6 +2236,7 @@ export class YasvaraApp {
           extra2: botR,
           extra3: botR,
           fill: p.surfaceContainerLow,
+          glass: 0.96,
         });
 
         const pad = bp === 'mobile' ? 18 : 24;
@@ -2154,8 +2280,9 @@ export class YasvaraApp {
         'right',
       );
 
+      const manRev = evaluateStaggerReveal(this.tabRevealProgress, 1);
       const rc = this.layout.releases.releaseCard;
-      const rcy = rc.y - sy;
+      const rcy = rc.y - sy + manRev.translateY;
       if (rcy + rc.h > -40 && rcy < h + 40) {
         this.sdf.push({
           x: rc.x,
@@ -2166,6 +2293,7 @@ export class YasvaraApp {
           borderWidth: 1.0,
           fill: p.mode === 'light' ? withAlpha(p.surfaceContainerLowest, 0.94) : p.surfaceContainer,
           stroke: withAlpha(p.outlineVariant, 0.55),
+          glass: 1.0,
         });
 
         const pad = bp === 'mobile' ? 18 : 26;
@@ -2178,6 +2306,7 @@ export class YasvaraApp {
           h: codeWellH,
           radius: 14,
           fill: p.mode === 'light' ? p.surfaceContainerLow : p.surfaceContainerHigh,
+          glass: 0.7,
         });
         if (bp === 'mobile') {
           this.text.drawWrappedText(
@@ -2209,7 +2338,7 @@ export class YasvaraApp {
         this.pushInteractiveCorners(
           'release-download',
           dl.x,
-          dl.y - sy,
+          dl.y - sy + manRev.translateY,
           dl.w,
           dl.h,
           dlOuter,
@@ -2217,22 +2346,27 @@ export class YasvaraApp {
           dlInner,
           bp === 'mobile' ? dlInner : dlOuter,
           p.primary,
+          undefined,
+          0,
+          0.28,
         );
         {
           const dlLabelW = this.text.measureWidth('View Manifest', FONT_BTN);
           const dlStartX = dl.x + (dl.w - (16 + 8 + dlLabelW)) * 0.5;
-          this.sdf.pushIcon(SdfIconId.GitHub, dlStartX + 8, dl.y - sy + dl.h * 0.5, 16, p.onPrimary);
-          this.text.drawText('View Manifest', dlStartX + 24, dl.y - sy + (dl.h - 14) * 0.5, FONT_BTN, p.onPrimary);
+          const dlY = dl.y - sy + manRev.translateY;
+          this.sdf.pushIcon(SdfIconId.GitHub, dlStartX + 8, dlY + dl.h * 0.5, 16, p.onPrimary);
+          this.text.drawText('View Manifest', dlStartX + 24, dlY + (dl.h - 14) * 0.5, FONT_BTN, p.onPrimary);
         }
 
         const cp = this.layout.releases.copyShaBtn;
         const cpHover = this.getHoverSpring('release-copy-sha').value;
         const cpOuter = lerp(22, 15, cpHover);
         const cpInner = lerp(7, 13, cpHover);
+        const cpY = cp.y - sy + manRev.translateY;
         this.pushInteractiveCorners(
           'release-copy-sha',
           cp.x,
-          cp.y - sy,
+          cpY,
           cp.w,
           cp.h,
           cpInner,
@@ -2245,15 +2379,15 @@ export class YasvaraApp {
           const cpLabelW = this.text.measureWidth('Copy repo init', FONT_BTN);
           const cpStartX = cp.x + (cp.w - (15 + 8 + cpLabelW)) * 0.5;
           const cpCol = cpHover > 0.2 ? p.onPrimaryContainer : p.onSecondaryContainer;
-          this.sdf.pushIcon(SdfIconId.Copy, cpStartX + 7.5, cp.y - sy + cp.h * 0.5, 15, cpCol);
-          this.text.drawText('Copy repo init', cpStartX + 23, cp.y - sy + (cp.h - 14) * 0.5, FONT_BTN, cpCol);
+          this.sdf.pushIcon(SdfIconId.Copy, cpStartX + 7.5, cpY + cp.h * 0.5, 15, cpCol);
+          this.text.drawText('Copy repo init', cpStartX + 23, cpY + (cp.h - 14) * 0.5, FONT_BTN, cpCol);
         }
 
         if (bp !== 'mobile') {
           this.text.drawText(
             dev.installPath,
             cp.x + cp.w + 20,
-            dl.y - sy + 14,
+            dl.y - sy + manRev.translateY + 14,
             FONT_BODY_SM,
             p.onSurfaceVariant,
             'left',
@@ -2274,9 +2408,10 @@ export class YasvaraApp {
         'right',
       );
 
-      // Card 1: POCO F7 (onyx) with Live 3D Hardware Mockup
+      // Card 1: POCO F7 (onyx) with Live 3D Hardware Mockup & Kaca Glass
+      const devRev1 = evaluateStaggerReveal(this.tabRevealProgress, 2);
       const dc = this.layout.releases.deviceCard;
-      const dcy = dc.y - sy;
+      const dcy = dc.y - sy + devRev1.translateY;
       if (dcy + dc.h > -40 && dcy < h + 40) {
         this.sdf.push({
           x: dc.x,
@@ -2287,10 +2422,11 @@ export class YasvaraApp {
           borderWidth: 1.0,
           fill: p.mode === 'light' ? withAlpha(p.surfaceContainerLowest, 0.94) : p.surfaceContainer,
           stroke: withAlpha(p.outlineVariant, 0.55),
+          glass: 1.0,
         });
 
         const dm = this.layout.releases.deviceMockupRect;
-        const dmy = dm.y - sy;
+        const dmy = dm.y - sy + devRev1.translateY;
         this.sdf.push({
           x: dm.x,
           y: dmy,
@@ -2298,6 +2434,7 @@ export class YasvaraApp {
           h: dm.h,
           radius: 18,
           fill: p.surfaceContainerLow,
+          glass: 0.55,
         });
         deviceMockupScreenRect = {
           x: dm.x + 6,
@@ -2374,7 +2511,7 @@ export class YasvaraApp {
         this.pushInteractiveCorners(
           'device-download',
           ddBtn.x,
-          ddBtn.y - sy,
+          ddBtn.y - sy + devRev1.translateY,
           ddBtn.w,
           ddBtn.h,
           lerp(22, 14, ddHover),
@@ -2382,22 +2519,27 @@ export class YasvaraApp {
           7,
           lerp(22, 14, ddHover),
           p.primary,
+          undefined,
+          0,
+          0.28,
         );
         {
           const lbl = 'Get Build';
           const lw = this.text.measureWidth(lbl, FONT_BTN);
           const sx = ddBtn.x + (ddBtn.w - (15 + 7 + lw)) * 0.5;
-          this.sdf.pushIcon(SdfIconId.Download, sx + 7.5, ddBtn.y - sy + ddBtn.h * 0.5, 14, p.onPrimary);
-          this.text.drawText(lbl, sx + 22, ddBtn.y - sy + (ddBtn.h - 14) * 0.5, FONT_BTN, p.onPrimary);
+          const ddY = ddBtn.y - sy + devRev1.translateY;
+          this.sdf.pushIcon(SdfIconId.Download, sx + 7.5, ddY + ddBtn.h * 0.5, 14, p.onPrimary);
+          this.text.drawText(lbl, sx + 22, ddY + (ddBtn.h - 14) * 0.5, FONT_BTN, p.onPrimary);
         }
 
         const dtBtn = this.layout.releases.deviceTreeBtn;
         const dtHover = this.getHoverSpring('device-tree').value;
         const dtCol = dtHover > 0.2 ? p.onPrimaryContainer : p.onSecondaryContainer;
+        const dtY = dtBtn.y - sy + devRev1.translateY;
         this.pushInteractiveCorners(
           'device-tree',
           dtBtn.x,
-          dtBtn.y - sy,
+          dtY,
           dtBtn.w,
           dtBtn.h,
           7,
@@ -2410,14 +2552,15 @@ export class YasvaraApp {
           const lbl = 'Device Tree';
           const lw = this.text.measureWidth(lbl, FONT_BTN);
           const sx = dtBtn.x + (dtBtn.w - (15 + 7 + lw)) * 0.5;
-          this.sdf.pushIcon(SdfIconId.GitHub, sx + 7.5, dtBtn.y - sy + dtBtn.h * 0.5, 15, dtCol);
-          this.text.drawText(lbl, sx + 22, dtBtn.y - sy + (dtBtn.h - 14) * 0.5, FONT_BTN, dtCol);
+          this.sdf.pushIcon(SdfIconId.GitHub, sx + 7.5, dtY + dtBtn.h * 0.5, 15, dtCol);
+          this.text.drawText(lbl, sx + 22, dtY + (dtBtn.h - 14) * 0.5, FONT_BTN, dtCol);
         }
       }
 
       // Card 2: Open Maintainership (Public Multi-Device Expansion)
+      const devRev2 = evaluateStaggerReveal(this.tabRevealProgress, 3);
       const cc = this.layout.releases.communityCard;
-      const ccy = cc.y - sy;
+      const ccy = cc.y - sy + devRev2.translateY;
       if (ccy + cc.h > -40 && ccy < h + 40) {
         this.sdf.push({
           x: cc.x,
@@ -2428,10 +2571,11 @@ export class YasvaraApp {
           borderWidth: 1.0,
           fill: p.mode === 'light' ? withAlpha(p.surfaceContainerLow, 0.92) : p.surfaceContainerLow,
           stroke: withAlpha(p.outlineVariant, 0.52),
+          glass: 1.0,
         });
 
         const cm = this.layout.releases.communityMockupRect;
-        const cmy = cm.y - sy;
+        const cmy = cm.y - sy + devRev2.translateY;
         this.sdf.push({
           x: cm.x,
           y: cmy,
@@ -2439,6 +2583,7 @@ export class YasvaraApp {
           h: cm.h,
           radius: 18,
           fill: p.surfaceContainer,
+          glass: 0.55,
         });
         this.sdf.pushIcon(
           SdfIconId.PhoneOutline,
@@ -2493,10 +2638,11 @@ export class YasvaraApp {
         const subBtn = this.layout.releases.communitySubmitBtn;
         const subHover = this.getHoverSpring('device-submit').value;
         const subCol = subHover > 0.2 ? p.onPrimary : p.onSecondaryContainer;
+        const subY = subBtn.y - sy + devRev2.translateY;
         this.pushInteractivePill(
           'device-submit',
           subBtn.x,
-          subBtn.y - sy,
+          subY,
           subBtn.w,
           subBtn.h,
           lerp(22, 14, subHover),
@@ -2506,8 +2652,8 @@ export class YasvaraApp {
           const lbl = 'Submit Device Tree';
           const lw = this.text.measureWidth(lbl, FONT_BTN);
           const sx = subBtn.x + (subBtn.w - (16 + 8 + lw)) * 0.5;
-          this.sdf.pushIcon(SdfIconId.GitHub, sx + 8, subBtn.y - sy + subBtn.h * 0.5, 16, subCol);
-          this.text.drawText(lbl, sx + 24, subBtn.y - sy + (subBtn.h - 14) * 0.5, FONT_BTN, subCol);
+          this.sdf.pushIcon(SdfIconId.GitHub, sx + 8, subY + subBtn.h * 0.5, 16, subCol);
+          this.text.drawText(lbl, sx + 24, subY + (subBtn.h - 14) * 0.5, FONT_BTN, subCol);
         }
       }
     }
@@ -2741,6 +2887,7 @@ export class YasvaraApp {
         h: tBtn.h,
         radius: lerp(21, 14, teamHover),
         fill: teamHover > 0.2 ? p.primary : p.secondaryContainer,
+        glass: teamHover > 0.2 ? 0.3 : 0.92,
       });
       {
         const lbl = 'GitHub';
@@ -2834,9 +2981,10 @@ export class YasvaraApp {
       const ps = this.layout.hero.phoneStage;
       const topInset = bp === 'mobile' ? 40 : 46;
       const bottomInset = this.layout.hero.sandboxBtn.h + (bp === 'mobile' ? 22 : 26);
+      const phoneShift = computeLayerParallaxPx(this.parallax.x, this.parallax.y, 0.34, 12);
       const stageRect: Rect = {
-        x: ps.x + 8,
-        y: ps.y + heroOffsetY + topInset,
+        x: ps.x + 8 + phoneShift.dx,
+        y: ps.y + heroOffsetY + topInset + phoneShift.dy,
         w: ps.w - 16,
         h: Math.max(160, ps.h - topInset - bottomInset),
       };
@@ -2849,8 +2997,8 @@ export class YasvaraApp {
         this.pixelH,
         this.elapsedSec,
         choreo.heroProgress,
-        baseYaw + this.phoneYawOffset.value,
-        this.phonePitchOffset.value,
+        baseYaw + this.phoneYawOffset.value + this.parallax.x * 0.16,
+        this.phonePitchOffset.value + this.parallax.y * 0.08,
         p,
         currentFbo,
       );
@@ -2866,8 +3014,8 @@ export class YasvaraApp {
         this.pixelH,
         this.elapsedSec,
         0.0,
-        Math.PI - 0.34,
-        0.05,
+        Math.PI - 0.34 + this.parallax.x * 0.18,
+        0.05 + this.parallax.y * 0.08,
         p,
         currentFbo,
       );
@@ -2963,6 +3111,9 @@ export class YasvaraApp {
     this.text.begin();
 
     this.pushFloatingNavbar();
+    if (this.modalCardIndex === null && this.glassMenuSpring.value > 0.02) {
+      this.pushGlassPopoverMenu();
+    }
 
     let modalShaderDrawRect: Rect | null = null;
     if (this.modalCardIndex !== null && this.modalSourceRect) {
@@ -2986,6 +3137,7 @@ export class YasvaraApp {
         radius: 28,
         borderWidth: 0,
         fill: p.surfaceContainerHigh,
+        glass: 0.96,
       });
 
       if (t > 0.35) {
@@ -3061,6 +3213,7 @@ export class YasvaraApp {
         h: th,
         radius: th * 0.5,
         fill: withAlpha(p.inverseSurface, tv),
+        glass: 0.65,
       });
       this.sdf.pushIcon(SdfIconId.Check, tx + 22, ty + th * 0.5, 13, withAlpha(p.inversePrimary, tv));
       this.text.drawText(
@@ -3106,7 +3259,7 @@ export class YasvaraApp {
     const scrolled = this.scroll.renderY > 12;
 
     if (nav.compact) {
-      // Mobile: Clean open Top App Bar (transparent at top over Expressive backdrop, crisp elevated surface when scrolled)
+      // Mobile: Clean open Top App Bar (transparent at top over Expressive backdrop, Kaca glass when scrolled)
       if (scrolled) {
         this.sdf.push({
           x: nav.pill.x,
@@ -3115,6 +3268,7 @@ export class YasvaraApp {
           h: nav.pill.h,
           radius: 0,
           fill: withAlpha(p.surfaceContainerLow, 0.96),
+          glass: 1.0,
         });
         this.sdf.push({
           x: 0,
@@ -3125,7 +3279,7 @@ export class YasvaraApp {
         });
       }
     } else if (scrolled) {
-      // Desktop: Clean PixelOS-inspired open bar at top; subtle elevated pill only while scrolling
+      // Desktop: Clean PixelOS-inspired open bar at top; Kaca glass pill while scrolling
       this.sdf.push({
         x: nav.pill.x,
         y: nav.pill.y,
@@ -3135,6 +3289,7 @@ export class YasvaraApp {
         borderWidth: 1.0,
         fill: withAlpha(p.mode === 'light' ? p.surfaceContainerLowest : p.surfaceContainerHigh, 0.95),
         stroke: withAlpha(p.outlineVariant, 0.42),
+        glass: 1.0,
       });
     }
 
@@ -3217,6 +3372,50 @@ export class YasvaraApp {
       }
     }
 
+    // Live Kaca Glass Archetype Selector Pill (cycles / opens 7 real Yasvara Kaca presets)
+    const gt = nav.glassToggle;
+    const gHover = this.getHoverSpring('glass-toggle').value;
+    const gActive = this.glassMenuOpen;
+    this.pushInteractivePill(
+      'glass-toggle',
+      gt.x,
+      gt.y,
+      gt.w,
+      gt.h,
+      lerp(14, gt.h * 0.5, Math.max(gHover, gActive ? 1 : 0)),
+      gActive ? p.primaryContainer : gHover > 0.2 ? p.surfaceContainerHighest : p.surfaceContainerHigh,
+      gActive ? withAlpha(p.primary, 0.55) : withAlpha(p.outlineVariant, 0.45),
+      gActive ? 1.2 : 0.8,
+      0.96,
+    );
+    if (nav.compact) {
+      this.sdf.pushIcon(
+        SdfIconId.Glass,
+        gt.x + gt.w * 0.5,
+        gt.y + gt.h * 0.5,
+        18,
+        gActive ? p.onPrimaryContainer : p.primary,
+      );
+    } else {
+      const glassSpec = getKacaArchetypeSpec(this.kacaArchetype);
+      this.sdf.pushIcon(
+        SdfIconId.Glass,
+        gt.x + 17,
+        gt.y + gt.h * 0.5,
+        16,
+        gActive ? p.onPrimaryContainer : p.primary,
+      );
+      this.text.drawText(
+        glassSpec.shortLabel,
+        gt.x + 31,
+        gt.y + Math.round((gt.h - 13) * 0.5),
+        { family: 'sans', weight: 600, size: 12.5 },
+        gActive ? p.onPrimaryContainer : p.onSurface,
+        'left',
+        gt.w - 38,
+      );
+    }
+
     // M3 Expressive Squircle Theme Toggle
     const mt = nav.modeToggle;
     const mHover = this.getHoverSpring('mode-toggle').value;
@@ -3238,7 +3437,7 @@ export class YasvaraApp {
       this.modeIconSpring.value,
     );
 
-    // Mobile M3 Expressive Floating Bottom Toolbar + Adjacent Squircle FAB (100% opaque + soft elevation shadow)
+    // Mobile M3 Expressive Floating Bottom Toolbar + Adjacent Squircle FAB (Live Kaca Glass + Elevation)
     const tb = this.layout.mobileToolbar;
     if (tb && this.modalCardIndex === null) {
       const shadowCol = withAlpha(p.scrim, p.mode === 'light' ? 0.14 : 0.36);
@@ -3259,6 +3458,7 @@ export class YasvaraApp {
         borderWidth: 1.0,
         fill: p.mode === 'light' ? p.surfaceContainerHigh : p.surfaceContainerHighest,
         stroke: withAlpha(p.outlineVariant, 0.65),
+        glass: 1.0,
       });
 
       // Map directly 1:1 to active multi-page tab (Home, Features, Devices, Team)
@@ -3308,6 +3508,9 @@ export class YasvaraApp {
         tb.fab.h,
         fabR,
         p.primary,
+        undefined,
+        0,
+        0.3,
       );
       this.sdf.pushIcon(
         SdfIconId.Play,
@@ -3316,6 +3519,120 @@ export class YasvaraApp {
         16,
         p.onPrimary,
       );
+    }
+  }
+
+  private pushGlassPopoverMenu(): void {
+    const p = this.palette;
+    const nav = this.layout.nav;
+    const gm = nav.glassMenu;
+    const t = clamp(this.glassMenuSpring.value, 0, 1);
+    const slideY = (1 - t) * -10;
+    const my = gm.y + slideY;
+
+    // Soft floating elevation shadow
+    this.sdf.push({
+      x: gm.x + 2,
+      y: my + 6,
+      w: gm.w - 4,
+      h: gm.h,
+      radius: 22,
+      fill: withAlpha(p.scrim, (p.mode === 'light' ? 0.14 : 0.42) * t),
+    });
+
+    // Main Kaca Glass Popover Surface
+    this.sdf.push({
+      x: gm.x,
+      y: my,
+      w: gm.w,
+      h: gm.h,
+      radius: 22,
+      borderWidth: 1.0,
+      fill: withAlpha(p.mode === 'light' ? p.surfaceContainerLowest : p.surfaceContainerHigh, t),
+      stroke: withAlpha(p.outlineVariant, 0.58 * t),
+      glass: 1.0,
+    });
+
+    // Popover Header
+    this.sdf.pushIcon(SdfIconId.Glass, gm.x + 24, my + 24, 16, withAlpha(p.primary, t));
+    this.text.drawText(
+      'Kaca Glass',
+      gm.x + 38,
+      my + 17,
+      { family: 'sans', weight: 700, size: 13.5 },
+      withAlpha(p.onSurface, t),
+    );
+    this.text.drawText(
+      'theme-core',
+      gm.x + gm.w - 16,
+      my + 19,
+      FONT_MONO_SM,
+      withAlpha(p.onSurfaceVariant, 0.8 * t),
+      'right',
+    );
+    this.sdf.push({
+      x: gm.x + 12,
+      y: my + 42,
+      w: gm.w - 24,
+      h: 1,
+      fill: withAlpha(p.outlineVariant, 0.42 * t),
+    });
+
+    // 7 Authentic Yasvara Kaca Archetype Options
+    for (let i = 0; i < nav.glassOptions.length; i++) {
+      const opt = nav.glassOptions[i];
+      const spec = KACA_ARCHETYPE_SPECS[i];
+      if (!spec) continue;
+      const selected = this.kacaArchetype === opt.archetype;
+      const hover = this.getHoverSpring(`glass-opt-${opt.archetype}`).value;
+      const oy = opt.rect.y + slideY;
+
+      if (selected || hover > 0.05) {
+        this.pushInteractivePill(
+          `glass-opt-${opt.archetype}`,
+          opt.rect.x,
+          oy,
+          opt.rect.w,
+          opt.rect.h,
+          13,
+          withAlpha(
+            selected ? p.primaryContainer : p.surfaceContainerHighest,
+            (selected ? 0.92 : hover * 0.72) * t,
+          ),
+          undefined,
+          0,
+          selected ? 0.55 : 0.4,
+        );
+      }
+
+      this.text.drawText(
+        spec.label,
+        opt.rect.x + 12,
+        oy + 7,
+        { family: 'sans', weight: selected ? 700 : 600, size: 13 },
+        withAlpha(selected ? p.onPrimaryContainer : p.onSurface, t),
+        'left',
+        opt.rect.w - 40,
+      );
+      this.text.drawText(
+        spec.detail,
+        opt.rect.x + 12,
+        oy + 24,
+        { family: 'mono', weight: 400, size: 10.5 },
+        withAlpha(selected ? p.onPrimaryContainer : p.onSurfaceVariant, (selected ? 0.86 : 0.78) * t),
+        'left',
+        opt.rect.w - 40,
+      );
+
+      if (selected) {
+        this.sdf.pushIcon(
+          SdfIconId.Check,
+          opt.rect.x + opt.rect.w - 18,
+          oy + opt.rect.h * 0.5,
+          13,
+          withAlpha(p.primary, t),
+        );
+      }
     }
   }
 
@@ -3354,6 +3671,9 @@ export class YasvaraApp {
         rBR,
         rBL,
         isAct ? p.primary : h > 0.2 ? p.surfaceContainerHighest : p.surfaceContainerHigh,
+        undefined,
+        0,
+        isAct ? 0.28 : 0.94,
       );
       this.text.drawText(
         chapters[i].tab,
@@ -3401,6 +3721,7 @@ export class YasvaraApp {
         borderWidth: 1,
         fill: p.surfaceContainerLow,
         stroke: withAlpha(p.outlineVariant, 0.55),
+        glass: 0.96,
       });
       this.sdf.push({
         x: lx,
@@ -3413,6 +3734,7 @@ export class YasvaraApp {
         extra2: 0,
         extra3: 0,
         fill: p.surfaceContainer,
+        glass: 0.55,
       });
       const hdrF: TextStyle = { family: 'sans', weight: 700, size: 11 };
       this.text.drawText('SUPPORTED GAME', lx + 14, tableY + 9, hdrF, p.onSurfaceVariant);
@@ -3483,6 +3805,7 @@ export class YasvaraApp {
         borderWidth: 1,
         fill: p.surfaceContainerLow,
         stroke: withAlpha(p.outlineVariant, 0.55),
+        glass: 0.96,
       });
       for (let i = 0; i < ch.tableRows.length; i++) {
         const row = ch.tableRows[i];
@@ -3558,6 +3881,7 @@ export class YasvaraApp {
     fill: RGBA,
     stroke?: RGBA,
     borderWidth = 0,
+    glass = 0.94,
   ): void {
     const rip = this.input.ripple;
     const useRip = rip.active && rip.targetId === id;
@@ -3570,6 +3894,7 @@ export class YasvaraApp {
       borderWidth,
       fill,
       stroke,
+      glass,
       rippleX: useRip ? rip.originX : 0,
       rippleY: useRip ? rip.originY : 0,
       rippleRadius: useRip ? rip.radius : 0,
@@ -3590,6 +3915,7 @@ export class YasvaraApp {
     fill: RGBA,
     stroke?: RGBA,
     borderWidth = 0,
+    glass = 0.94,
   ): void {
     const rip = this.input.ripple;
     const useRip = rip.active && rip.targetId === id;
@@ -3602,6 +3928,7 @@ export class YasvaraApp {
       borderWidth,
       fill,
       stroke,
+      glass,
       extra0: rTL,
       extra1: rTR,
       extra2: rBR,
@@ -3617,9 +3944,13 @@ export class YasvaraApp {
     const kernel = getYasvaraWasmKernel();
     const activeApp = getActiveApp(this.sandbox);
     const vmRes = this.sandboxOverlay.getLastVmResult();
+    const glassSpec = getKacaArchetypeSpec(this.kacaArchetype);
     return {
       thread: this.host.thread,
       tab: this.activeTab,
+      glass: glassSpec.key,
+      glassLabel: glassSpec.label,
+      glassMenu: this.glassMenuOpen,
       searchQuery: this.featureSearchQuery,
       searchCategory: this.featureCategory,
       searchFocused: this.featureSearchFocused,
@@ -3654,6 +3985,8 @@ export class YasvaraApp {
       liveSlots: vmRes.liveSlots,
       toast: this.toastTimer > 0 ? this.toastText : null,
       navDots: this.layout.nav.seedDots,
+      glassToggle: this.layout.nav.glassToggle,
+      glassMenuRect: this.layout.nav.glassMenu,
       modeToggle: this.layout.nav.modeToggle,
       sandboxBtn: this.layout.hero.sandboxBtn,
       sandboxControls: this.sandbox.open ? this.sandboxOverlay.getControlRects() : {},
@@ -3664,9 +3997,12 @@ export class YasvaraApp {
 
   private syncDataAttributes(): void {
     const kernel = getYasvaraWasmKernel();
+    const glassSpec = getKacaArchetypeSpec(this.kacaArchetype);
     const dataset: Record<string, string> = {
       ready: this.bootProgress >= 1 ? 'true' : 'booting',
       tab: this.activeTab,
+      glass: glassSpec.key,
+      glassMenu: this.glassMenuOpen ? 'open' : 'closed',
       searchFocused: this.featureSearchFocused ? '1' : '0',
       searchQuery: this.featureSearchQuery,
       thread: this.host.thread,
@@ -3693,6 +4029,7 @@ export class YasvaraApp {
     if ('removeEventListener' in this.canvas) {
       this.canvas.removeEventListener('webglcontextlost', this.onContextLost);
     }
+    this.kacaPipeline.dispose();
     this.sdf.dispose();
     this.text.dispose();
     this.backdrop.dispose();

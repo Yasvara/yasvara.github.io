@@ -7,6 +7,7 @@ import {
   SECURITY_ROWS,
 } from '../data/content';
 import { FEATURE_FILTER_CHIPS, FeatureCategoryFilter } from '../data/featureSearch';
+import { KACA_ARCHETYPE_SPECS, KacaArchetype } from './kacaEngine';
 import { SeedId, YASVARA_SEEDS } from './m3Color';
 import { getYasvaraWasmKernel } from './wasmKernel';
 
@@ -23,6 +24,8 @@ export type HitTargetKind =
   | 'nav-brand'
   | 'nav-item'
   | 'seed-dot'
+  | 'glass-toggle'
+  | 'glass-option'
   | 'mode-toggle'
   | 'hero-download'
   | 'hero-github'
@@ -59,8 +62,14 @@ export interface HitTarget {
   readonly fixed: boolean;
   readonly index?: number;
   readonly seedId?: SeedId;
+  readonly glassArchetype?: KacaArchetype;
   readonly url?: string;
   readonly cursor: 'pointer' | 'grab' | 'crosshair';
+}
+
+export interface GlassMenuOptionLayout {
+  readonly archetype: KacaArchetype;
+  readonly rect: Rect;
 }
 
 export interface NavLayout {
@@ -68,6 +77,9 @@ export interface NavLayout {
   readonly brand: Rect;
   readonly items: readonly Rect[];
   readonly seedDots: readonly { readonly id: SeedId; readonly rect: Rect }[];
+  readonly glassToggle: Rect;
+  readonly glassMenu: Rect;
+  readonly glassOptions: readonly GlassMenuOptionLayout[];
   readonly modeToggle: Rect;
   readonly compact: boolean;
 }
@@ -249,7 +261,7 @@ export function computePageLayout(
     h: navH - 16,
   };
 
-  const modeSize = bp === 'mobile' ? 38 : 36;
+  const modeSize = bp === 'mobile' ? 36 : 36;
   const modeToggle: Rect = {
     x: navX + navW - modeSize - (bp === 'mobile' ? 14 : 10),
     y: navTop + Math.round((navH - modeSize) * 0.5),
@@ -257,10 +269,37 @@ export function computePageLayout(
     h: modeSize,
   };
 
-  const dotSize = bp === 'mobile' ? 26 : 24;
+  const glassW = bp === 'desktop' ? 108 : bp === 'tablet' ? 88 : 36;
+  const glassH = bp === 'mobile' ? 36 : 34;
+  const glassToggle: Rect = {
+    x: modeToggle.x - glassW - (bp === 'mobile' ? 8 : 10),
+    y: navTop + Math.round((navH - glassH) * 0.5),
+    w: glassW,
+    h: glassH,
+  };
+
+  const menuW = Math.min(286, w - 28);
+  const optH = 45;
+  const menuPad = 10;
+  const menuHeaderH = 48;
+  const menuH = menuHeaderH + KACA_ARCHETYPE_SPECS.length * optH + 8;
+  const menuX = Math.max(14, Math.min(w - menuW - 14, glassToggle.x + glassToggle.w - menuW));
+  const menuY = navTop + navH + 8;
+  const glassMenu: Rect = { x: menuX, y: menuY, w: menuW, h: menuH };
+  const glassOptions: GlassMenuOptionLayout[] = KACA_ARCHETYPE_SPECS.map((spec, idx) => ({
+    archetype: spec.id,
+    rect: {
+      x: menuX + menuPad,
+      y: menuY + menuHeaderH + idx * optH,
+      w: menuW - menuPad * 2,
+      h: optH - 4,
+    },
+  }));
+
+  const dotSize = bp === 'mobile' ? 22 : 24;
   const dotGap = bp === 'mobile' ? 6 : 8;
   const dotsTotalW = YASVARA_SEEDS.length * dotSize + (YASVARA_SEEDS.length - 1) * dotGap;
-  const dotsStartX = modeToggle.x - dotsTotalW - (bp === 'mobile' ? 10 : 16);
+  const dotsStartX = glassToggle.x - dotsTotalW - (bp === 'mobile' ? 10 : 14);
   const seedDots = YASVARA_SEEDS.map((s, i) => ({
     id: s.id,
     rect: {
@@ -274,11 +313,11 @@ export function computePageLayout(
   const navItems: Rect[] = [];
   const compact = bp === 'mobile';
   if (!compact) {
-    const availStart = brand.x + brand.w + 18;
-    const availEnd = dotsStartX - 18;
+    const availStart = brand.x + brand.w + 14;
+    const availEnd = dotsStartX - 14;
     const availW = Math.max(240, availEnd - availStart);
     const itemCount = NAV_ITEMS.length;
-    const itemW = Math.min(114, Math.floor(availW / itemCount));
+    const itemW = Math.min(112, Math.floor(availW / itemCount));
     const totalItemsW = itemW * itemCount;
     const startX = availStart + Math.round((availW - totalItemsW) * 0.5);
     for (let i = 0; i < itemCount; i++) {
@@ -815,6 +854,9 @@ export function computePageLayout(
       brand,
       items: navItems,
       seedDots,
+      glassToggle,
+      glassMenu,
+      glassOptions,
       modeToggle,
       compact,
     },
@@ -904,6 +946,7 @@ export function buildHitTargets(
   layout: PageLayout,
   repos: readonly { readonly url: string }[],
   modalOpen: boolean,
+  glassMenuOpen = false,
 ): HitTarget[] {
   const targets: HitTarget[] = [];
 
@@ -930,6 +973,21 @@ export function buildHitTargets(
       cursor: 'pointer',
     });
     return targets;
+  }
+
+  if (glassMenuOpen) {
+    for (let i = 0; i < layout.nav.glassOptions.length; i++) {
+      const opt = layout.nav.glassOptions[i];
+      targets.push({
+        id: `glass-opt-${opt.archetype}`,
+        kind: 'glass-option',
+        rect: opt.rect,
+        fixed: true,
+        index: i,
+        glassArchetype: opt.archetype,
+        cursor: 'pointer',
+      });
+    }
   }
 
   targets.push({
@@ -961,6 +1019,13 @@ export function buildHitTargets(
       cursor: 'pointer',
     });
   }
+  targets.push({
+    id: 'glass-toggle',
+    kind: 'glass-toggle',
+    rect: layout.nav.glassToggle,
+    fixed: true,
+    cursor: 'pointer',
+  });
   targets.push({
     id: 'mode-toggle',
     kind: 'mode-toggle',

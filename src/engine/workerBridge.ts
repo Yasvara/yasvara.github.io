@@ -2,6 +2,7 @@ import { YasvaraApp } from '../app/YasvaraApp';
 import type { SandboxAppId } from '../app/sandboxState';
 import { getNavItemByTab, PageTab, parseTabFromPathname } from '../data/content';
 import type { FeatureCategoryFilter } from '../data/featureSearch';
+import type { KacaArchetype } from './kacaEngine';
 import { SeedId, ThemeMode } from './m3Color';
 import type { MainToWorkerMsg, WorkerToMainMsg } from './renderWorker';
 
@@ -15,6 +16,8 @@ declare global {
       setFeatureSearch: (query: string, category?: FeatureCategoryFilter) => void;
       setSeed: (seed: SeedId) => void;
       setMode: (mode: ThemeMode) => void;
+      setGlass: (archetype: KacaArchetype | string) => void;
+      setGlassMenu: (open: boolean) => void;
       openBento: (index: number) => void;
       closeModal: () => void;
       openSandbox: (app?: SandboxAppId) => void;
@@ -199,6 +202,12 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
         break;
       case 'setMode':
         mainApp.setMode(msg.mode);
+        break;
+      case 'setGlass':
+        mainApp.setGlass(msg.archetype);
+        break;
+      case 'setGlassMenu':
+        mainApp.setGlassMenu(msg.open);
         break;
       case 'openBento':
         mainApp.openBento(msg.index);
@@ -404,6 +413,8 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
       dispatch({ type: 'setFeatureSearch', query, category }),
     setSeed: (seed: SeedId) => dispatch({ type: 'setSeed', seed }),
     setMode: (mode: ThemeMode) => dispatch({ type: 'setMode', mode }),
+    setGlass: (archetype: KacaArchetype | string) => dispatch({ type: 'setGlass', archetype }),
+    setGlassMenu: (open: boolean) => dispatch({ type: 'setGlassMenu', open }),
     openBento: (index: number) => dispatch({ type: 'openBento', index }),
     closeModal: () => dispatch({ type: 'closeModal' }),
     openSandbox: (app?: SandboxAppId) => dispatch({ type: 'openSandbox', app }),

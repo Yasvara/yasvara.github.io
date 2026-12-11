@@ -1,4 +1,5 @@
 import { createProgram } from './glUtils';
+import type { KacaUniformParams } from './kacaEngine';
 import { RGBA } from './m3Color';
 import { getYasvaraWasmKernel, SDF_FLOATS_PER_INSTANCE, SDF_MAX_INSTANCES } from './wasmKernel';
 
@@ -30,6 +31,7 @@ export const enum SdfIconId {
   Search = 13,
   GitHub = 14,
   PhoneOutline = 15,
+  Glass = 16,
 }
 
 export interface SdfInstanceOptions {
@@ -41,6 +43,8 @@ export interface SdfInstanceOptions {
   borderWidth?: number;
   shapeType?: SdfShapeType;
   morphFactor?: number;
+  /** Kaca optical glass intensity [0..1] for RoundedRect / PerCornerRect / LiquidMetaball. */
+  glass?: number;
   fill: RGBA;
   stroke?: RGBA;
   rippleX?: number;
@@ -121,7 +125,16 @@ in vec4 vRipple;
 in vec4 vClipRect;
 in vec4 vExtra;
 
+uniform vec2 uViewport;
 uniform float uTime;
+uniform sampler2D uBackdropSharp;
+uniform sampler2D uBackdropBlur;
+uniform vec4 uKacaMode;        // (shaderPath: 0=stock/1=frost/2=liquid, isDark, cornerExp, bevelRatio)
+uniform vec4 uKacaLens;        // (refractionPx, falloffP, endP, invOneMinusEndP)
+uniform vec4 uKacaOptical;     // (rimSharpMix, dispersion, saturation, rimIntensity)
+uniform vec4 uKacaColor;       // (lumaFloor, lumaCeiling, labClampMix, tintAlpha)
+uniform vec4 uKacaLinearLight; // (r, g, b, a) for HyperOS 4 LINEAR_LIGHT
+uniform vec2 uKacaLightDir;    // normalized dynamic light direction driven by WallpaperParallax
 
 out vec4 fragColor;
 
@@ -395,14 +408,280 @@ float sdIcon(vec2 p, float s, float iconId, float param) {
     float tail = sdBezier(q, vec2(-0.18, 0.62), vec2(-0.48, 0.70), vec2(-0.62, 0.44)) - 0.072;
     float cat = min(body, tail);
     return max(outer, -cat) * s;
-  } else {
+  } else if (iconId < 15.5) {
     // 15: Minimal Smartphone Silhouette + Plus emblem (Open Maintainership)
     float frame = abs(sdRoundedBox(q, vec2(0.46, 0.80), 0.16)) - 0.075;
     float camDot = length(q - vec2(0.0, -0.60)) - 0.055;
     float plusH = sdSegment(q, vec2(-0.18, 0.04), vec2(0.18, 0.04)) - 0.065;
     float plusV = sdSegment(q, vec2(0.0, -0.14), vec2(0.0, 0.22)) - 0.065;
     return min(min(frame, camDot), min(plusH, plusV)) * s;
+  } else {
+    // 16: Kaca Optical Prism / Glass Lens Mark (beveled diamond + specular glint arc)
+    vec2 ap = abs(q);
+    float dDia = (ap.x * 0.78 + ap.y * 0.72) - 0.62;
+    float outline = abs(dDia) - 0.085;
+    float glint = sdSegment(q, vec2(-0.22, -0.24), vec2(0.08, -0.44)) - 0.065;
+    float core = length(q - vec2(0.14, 0.16)) - 0.11;
+    return min(outline, min(glint, core)) * s;
   }
+}
+
+const vec3 kBt709 = vec3(0.2126, 0.7152, 0.0722);
+
+vec3 applyKacaVibrancy(vec3 rgb, float satBoost) {
+  float luma = dot(rgb, kBt709);
+  vec3 chroma = rgb - vec3(luma);
+  float sat2 = min(dot(chroma, chroma) * 3.0, 1.0);
+  float hiProtect = 1.0 - smoothstep(0.72, 1.0, luma);
+  float gain = 1.0 + (satBoost - 1.0) * (1.0 - sat2) * hiProtect;
+  float bGain = 1.0 + (gain - 1.0) * 0.88;
+  return clamp(vec3(luma + chroma.r * gain, luma + chroma.g * gain, luma + chroma.b * bGain), 0.0, 1.0);
+}
+
+vec3 applyKacaDither(vec2 xy, vec3 rgb, float amp) {
+  float ign = fract(52.9829189 * fract(dot(xy, vec2(0.06711056, 0.00583715))));
+  float r2  = fract(dot(xy, vec2(0.754877666, 0.569840291)));
+  return clamp(rgb + vec3((ign + r2 - 1.0) * amp), 0.0, 1.0);
+}
+
+// Physically-Based WebGL2 Yasvara Kaca Glass Shader:
+// - 3D curved meniscus & quartic superellipse bevel normal (N)
+// - Snell's Law refraction (interior convex magnification + steep bevel lensing)
+// - True 5-band Cauchy spectral chromatic aberration (R, Y, G, C, B) on BOTH sharp & blurred layers
+// - Schlick Fresnel grazing reflectance + dynamic studio softbox sheen (tilted by WallpaperParallax)
+// - Dual-surface thick-glass optics (outer specular rim + inner TIR caustic rim + Beer-Lambert edge depth)
+// - Etched micro-frost grain & subtle spectral edge on Frost / HyperOS 4 Frost paths
+vec3 sampleCauchySpectrum(
+  sampler2D tex,
+  vec2 baseUv,
+  vec2 refractUv,
+  vec2 dispUv,
+  float dispWeight
+) {
+  if (dispWeight < 0.002) {
+    return texture(tex, clamp(baseUv + refractUv, vec2(0.001), vec2(0.999))).rgb;
+  }
+  // 5-band Cauchy wavelength taps: Red (-1), Yellow (-0.5), Green (0), Cyan (+0.5), Blue (+1)
+  // Normalized weights sum to exactly 1.0 per channel so flat areas stay 100% color-neutral!
+  vec3 cR = texture(tex, clamp(baseUv + refractUv - dispUv,        vec2(0.001), vec2(0.999))).rgb;
+  vec3 cY = texture(tex, clamp(baseUv + refractUv - dispUv * 0.50, vec2(0.001), vec2(0.999))).rgb;
+  vec3 cG = texture(tex, clamp(baseUv + refractUv,                 vec2(0.001), vec2(0.999))).rgb;
+  vec3 cC = texture(tex, clamp(baseUv + refractUv + dispUv * 0.50, vec2(0.001), vec2(0.999))).rgb;
+  vec3 cB = texture(tex, clamp(baseUv + refractUv + dispUv,        vec2(0.001), vec2(0.999))).rgb;
+
+  return vec3(
+    0.58 * cR.r + 0.34 * cY.r + 0.08 * cG.r,
+    0.10 * cY.g + 0.80 * cG.g + 0.10 * cC.g,
+    0.08 * cG.b + 0.34 * cC.b + 0.58 * cB.b
+  );
+}
+
+vec3 evaluateKacaGlass(
+  vec2 screenPx,
+  vec2 localPx,
+  vec2 halfSize,
+  float d,
+  float effRadius,
+  vec4 fillCol,
+  float glassStrength
+) {
+  vec2 invVp = 1.0 / max(uViewport, vec2(1.0));
+  vec2 uv = clamp(vec2(screenPx.x * invVp.x, 1.0 - screenPx.y * invVp.y), vec2(0.001), vec2(0.999));
+  float distFromEdge = max(-d, 0.0);
+  float isDark = uKacaMode.y;
+  float shaderPath = uKacaMode.x;
+
+  // Shared 2D analytical superellipse outward normal
+  float minHalf = max(1.0, min(halfSize.x, halfSize.y));
+  float e = min(max(effRadius, 4.0), minHalf);
+  float n = uKacaMode.z;
+  vec2 absP = abs(localPx);
+  vec2 q = absP - halfSize + vec2(e);
+  vec2 qPos = max(q, vec2(0.0));
+  bool inCorner = (qPos.x > 0.0001 && qPos.y > 0.0001);
+  bool isQuartic = abs(n - 4.0) < 0.05;
+
+  vec2 s = sign(localPx);
+  vec2 normal;
+  if (inCorner) {
+    vec2 grad = isQuartic ? (s * qPos * qPos * qPos) : (s * qPos);
+    normal = grad * inversesqrt(max(dot(grad, grad), 1e-10));
+  } else if (dot(qPos, qPos) > 1e-8) {
+    normal = s * (qPos * inversesqrt(dot(qPos, qPos)));
+  } else {
+    normal = s * step(q.yx, q.xy);
+  }
+
+  vec2 lightDir = uKacaLightDir;
+
+  // ---- PATH 1: KACA FROST (Frosted Haze & HyperOS 4 Perceptual Frost) ----
+  if (shaderPath < 1.5) {
+    // Subtle frosted rim micro-dispersion (~2px) + etched sapphire frost micro-grain
+    float frostBevel = (1.0 - smoothstep(0.0, 14.0, distFromEdge)) * glassStrength;
+    vec2 frostRefr = vec2(-normal.x * invVp.x, normal.y * invVp.y) * (5.5 * frostBevel);
+    vec2 frostDisp = vec2(-normal.x * invVp.x, normal.y * invVp.y) * (2.2 * frostBevel);
+    vec3 rgb = sampleCauchySpectrum(uBackdropBlur, uv, frostRefr, frostDisp, frostBevel);
+    rgb = applyKacaVibrancy(rgb, uKacaOptical.z);
+
+    // Optional HyperOS 4 LINEAR_LIGHT perceptual blend
+    if (uKacaLinearLight.a > 0.001) {
+      vec3 llDelta = 2.0 * uKacaLinearLight.rgb - vec3(1.0);
+      rgb = clamp(rgb + uKacaLinearLight.a * llDelta, 0.0, 1.0);
+    }
+
+    // Perceptual luminance governor / LAB clamp
+    float curY = max(dot(rgb, kBt709), 0.0001);
+    float kneeY = uKacaColor.y * curY / (curY + 0.55 * uKacaColor.y);
+    float labY = clamp(curY, uKacaColor.x, uKacaColor.y);
+    float targetY = mix(kneeY, labY, uKacaColor.z);
+    float govScale = clamp(targetY / curY, isDark > 0.5 ? 0.25 : 0.85, isDark > 0.5 ? 1.8 : 1.35);
+    rgb = clamp(rgb * mix(1.0, govScale, 0.72), 0.0, 1.0);
+
+    float tintMix = clamp(uKacaColor.w * mix(0.60, 0.96, fillCol.a), 0.08, 0.72);
+    rgb = mix(rgb, fillCol.rgb, tintMix);
+
+    // Tactile etched micro-frost grain (blue-noise hash) + directional studio top sheen
+    float grain = hash21(floor(screenPx) + vec2(17.3, 41.7)) - 0.5;
+    rgb += vec3(grain * (isDark > 0.5 ? 0.016 : 0.012) * glassStrength);
+
+    float dfFrost = max(0.0, dot(normal, -lightDir));
+    float dbFrost = max(0.0, dot(normal,  lightDir));
+    float rimLine = 1.0 - smoothstep(0.0, 1.9, abs(distFromEdge - 0.9));
+    float innerFrostGlow = (1.0 - smoothstep(0.0, 8.0, distFromEdge)) * dfFrost * dfFrost;
+    vec3 rimCol = isDark > 0.5 ? vec3(0.95, 0.98, 1.0) : vec3(1.0);
+    rgb = mix(rgb, rimCol, clamp((rimLine * (0.35 + 0.65 * dfFrost) + innerFrostGlow * 0.22) * uKacaOptical.w * 0.85, 0.0, 0.65));
+    // Whisper depth rim on opposite bottom-right edge
+    float depthEdge = rimLine * (0.25 + 0.55 * dbFrost);
+    rgb *= 1.0 - depthEdge * (isDark > 0.5 ? 0.14 : 0.06);
+    return applyKacaDither(screenPx, rgb, 0.65 / 255.0);
+  }
+
+  // ---- PATH 2: PHYSICALLY-BASED REFRACTIVE LIQUID GLASS ----
+  float bevelW = clamp(minHalf * uKacaMode.w, 10.0, 36.0);
+  float invBevelK = 4.0 / max(bevelW, 1.0);
+
+  // Smooth bevel lens slope + convex interior dome curvature (real curved thick crystal slab!)
+  float medialDist = min(halfSize.x - absP.x, halfSize.y - absP.y);
+  float medialFade = smoothstep(0.0, max(4.0, minHalf * 0.28), medialDist);
+  float bevelFrac = clamp(1.0 - distFromEdge / max(bevelW, 1.0), 0.0, 1.0);
+  float invP = pow(1.0 + distFromEdge * invBevelK, -uKacaLens.y);
+  float slope = clamp((invP - uKacaLens.z) * uKacaLens.w, 0.0, 1.0) * smoothstep(bevelW + 1.5, bevelW * 0.65, distFromEdge);
+  float edgeGuard = smoothstep(0.0, 1.35, distFromEdge);
+  float lensProfile = slope * edgeGuard * medialFade * glassStrength;
+
+  // True 3D meniscus surface normal N = (Nx, Ny, Nz)
+  // Combines steep outer curved bevel + gentle interior convex magnification dome
+  vec2 normLocal = localPx / max(halfSize, vec2(1.0));
+  vec2 interiorSlope = normLocal * (0.11 * glassStrength);
+  vec2 nXY = normal * (lensProfile * 0.86) + interiorSlope * (1.0 - lensProfile * 0.5);
+  float nXY2 = min(dot(nXY, nXY), 0.92);
+  vec3 N = vec3(nXY, sqrt(1.0 - nXY2));
+
+  // Physical Schlick Fresnel reflectance (glass IOR ~ 1.52 => F0 = 0.043)
+  float cosTheta = clamp(N.z, 0.0, 1.0);
+  float fresnel = 0.043 + 0.957 * pow(1.0 - cosTheta, 4.2);
+
+  // Snell's Law refraction vector: combines interior gentle lens bend + steep edge lensing
+  vec2 bevelRefrPx = -normal * (uKacaLens.x * lensProfile);
+  vec2 domeRefrPx = -normLocal * (uKacaLens.x * 0.16 * glassStrength);
+  vec2 totalRefrPx = bevelRefrPx + domeRefrPx;
+  vec2 baseRefrUv = vec2(totalRefrPx.x * invVp.x, -totalRefrPx.y * invVp.y);
+
+  // True Cauchy Chromatic Aberration (visible 3px..11px spectral split along curved glass normal!)
+  // Scales physically with glass dispersion constant (Abbe number) and grazing incidence (1 - cosTheta)
+  float dispPx = uKacaLens.x * uKacaOptical.y * (0.35 + 1.35 * lensProfile + 0.65 * fresnel) * glassStrength;
+  vec2 dispDir = mix(normal, normalize(normal + lightDir * 0.22), 0.35);
+  vec2 dispUv = vec2(-dispDir.x * invVp.x, dispDir.y * invVp.y) * dispPx;
+  float dispWeight = clamp(uKacaOptical.y * (lensProfile * 2.2 + fresnel * 1.4), 0.0, 1.0);
+
+  // Sample BOTH the Dual-Kawase blurred layer AND sharp optical layer with 5-band Cauchy dispersion!
+  vec3 blurSpec = sampleCauchySpectrum(uBackdropBlur, uv, baseRefrUv, dispUv * 0.85, dispWeight);
+  vec3 refracted = blurSpec;
+
+  float sharpBlend = clamp(uKacaOptical.x * (0.12 + 0.92 * lensProfile + 0.35 * bevelFrac * glassStrength), 0.0, 0.95);
+  if (sharpBlend > 0.02) {
+    vec3 sharpSpec = sampleCauchySpectrum(uBackdropSharp, uv, baseRefrUv, dispUv * 1.15, dispWeight);
+    refracted = mix(blurSpec, sharpSpec, sharpBlend);
+  }
+
+  // BT.709 luma-preserving vibrancy + gentle dark-mode luminance governor
+  vec3 rgb = applyKacaVibrancy(refracted, uKacaOptical.z);
+  if (isDark > 0.5) {
+    float curY = max(dot(rgb, kBt709), 0.0001);
+    float targetY = uKacaColor.y * (curY / (curY + 0.55 * uKacaColor.y));
+    float scaleY = clamp(targetY / curY, 0.30, 1.0);
+    float govMix = (1.0 - 0.58 * lensProfile) * 0.72;
+    rgb *= 1.0 - govMix * (1.0 - scaleY);
+  }
+
+  // Beer-Lambert optical slab absorption: thin center = crystal clear; thicker bevel = richer glass body
+  float pathThickness = 1.0 + 0.55 * (1.0 - cosTheta);
+  float tintMix = clamp(uKacaColor.w * mix(0.55, 0.98, fillCol.a) * (1.0 - 0.32 * lensProfile), 0.06, 0.62);
+  rgb = mix(rgb, fillCol.rgb, tintMix);
+  // Delicate physical edge-depth darkening right inside the grazing glass thickness
+  float beerDepth = smoothstep(0.0, 1.0, fresnel) * smoothstep(0.0, 3.0, distFromEdge) * smoothstep(bevelW, 2.0, distFromEdge);
+  rgb *= 1.0 - beerDepth * (isDark > 0.5 ? 0.16 : 0.065) * pathThickness * glassStrength;
+
+  // Dynamic Studio Softbox Overhead Sheen (glides softly across glass face as mouse moves!)
+  vec3 V = vec3(0.0, 0.0, 1.0);
+  vec3 L1 = normalize(vec3(-lightDir * 0.85, 0.72));
+  vec3 L2 = normalize(vec3( lightDir * 0.80, 0.58));
+  vec3 H1 = normalize(L1 + V);
+  vec3 H2 = normalize(L2 + V);
+  float specBroad = pow(max(0.0, dot(N, H1)), 14.0) * 0.18 + pow(max(0.0, dot(N, H2)), 20.0) * 0.10;
+  float domeSheen = smoothstep(0.55, -0.85, dot(normLocal, lightDir)) * (0.045 + 0.06 * (1.0 - isDark));
+  rgb += vec3(1.0) * (specBroad + domeSheen) * uKacaOptical.w * glassStrength * (isDark > 0.5 ? 0.55 : 0.75);
+
+  // Algebraic Dual-Lobe Specular Outer Rim (x^4 * sqrt(x)) + Secondary Inner TIR Caustic Rim!
+  float df = max(0.0, dot(normal, -lightDir));
+  float db = max(0.0, dot(normal,  lightDir));
+  float df2 = df * df;
+  float db2 = db * db;
+  float lobeFront = (df2 * df2) * sqrt(df);
+  float lobeBack  = (db2 * db2) * sqrt(db);
+
+  // Primary razor-crisp outer glass specular edge (at 0.9px)
+  float outerRim = 1.0 - smoothstep(0.0, 1.9, abs(distFromEdge - 0.95));
+  // Secondary Total-Internal-Reflection (TIR) inner caustic rim (at ~4.5px inside glass slab!)
+  float tirDist = clamp(bevelW * 0.24, 3.5, 6.5);
+  float innerTirRim = (1.0 - smoothstep(0.0, 3.2, abs(distFromEdge - tirDist))) * (0.28 + 0.72 * (lobeBack + lobeFront * 0.55));
+  float g = clamp(1.0 - distFromEdge * 0.135, 0.0, 1.0);
+  float innerGlow = g * sqrt(g);
+
+  // Physical Spectral Dispersion Caustic Fringe along grazing Fresnel bevel (phase-locked to light angle!)
+  // Red/amber leads slightly outward while cyan/blue trails slightly inward just like real optical glass!
+  float causticAngle = atan(normal.y, normal.x) - atan(lightDir.y, lightDir.x);
+  float prismPhase = causticAngle * 2.0 + distFromEdge * 0.26;
+  vec3 spectralCaustic = vec3(
+    0.52 + 0.48 * cos(prismPhase - 0.35),
+    0.52 + 0.48 * cos(prismPhase - 2.25),
+    0.52 + 0.48 * cos(prismPhase - 4.25)
+  );
+  // Subtle chromatic rim split: red shifted 0.7px outside rim, blue shifted 0.7px inside rim
+  float rRim = 1.0 - smoothstep(0.0, 2.2, abs(distFromEdge - 0.55));
+  float bRim = 1.0 - smoothstep(0.0, 2.4, abs(distFromEdge - 2.35));
+  vec3 chromaRimSplit = vec3(rRim * 1.05, outerRim * 0.88, bRim * 1.12);
+  float prismStrength = clamp(uKacaOptical.y * 2.4, 0.0, 0.88) * glassStrength;
+  float grazingMask = (outerRim * 0.75 + innerTirRim * 0.65) * (0.35 + 0.65 * (lobeFront + lobeBack + fresnel));
+
+  float rimLight = ((lobeFront * 1.15 + lobeBack * 0.88) * outerRim + 0.36 * innerTirRim + 0.28 * lobeFront * innerGlow) * uKacaOptical.w * glassStrength;
+
+  if (isDark > 0.5) {
+    rgb += (vec3(1.0) - rgb) * clamp(rimLight * 0.92 + fresnel * 0.14 * uKacaOptical.w, 0.0, 0.90);
+    // Crisp prismatic chromatic edge refraction on dark glass
+    rgb += spectralCaustic * chromaRimSplit * prismStrength * (0.18 + 0.28 * (lobeFront + lobeBack)) * (1.0 - rgb * 0.45);
+  } else {
+    // Crisp specular white glass highlight + physical spectral rim split + delicate opposing shadow lip
+    rgb = mix(rgb, vec3(1.0), clamp(rimLight * 0.94 + outerRim * 0.24, 0.0, 0.94));
+    rgb = mix(rgb, mix(rgb, spectralCaustic, 0.82), clamp(grazingMask * prismStrength * 0.42, 0.0, 0.48));
+    // Subtle cyan/amber physical refractive edge fringe at outer bevel
+    vec3 edgeFringe = (chromaRimSplit - vec3(outerRim)) * prismStrength * 0.20 * (0.4 + 0.6 * (lobeFront + lobeBack));
+    rgb = clamp(rgb + edgeFringe, 0.0, 1.0);
+    float shadowEdge = (1.0 - smoothstep(0.0, 2.1, abs(distFromEdge - 0.65))) * (0.28 + 0.52 * db);
+    rgb *= 1.0 - shadowEdge * 0.09 * uKacaOptical.w * glassStrength;
+  }
+
+  return applyKacaDither(screenPx, rgb, 0.65 / 255.0);
 }
 
 void main() {
@@ -423,9 +702,13 @@ void main() {
   float morph = vParams.w;
 
   float d = 0.0;
+  float effRadius = radius;
+  bool supportsGlass = false;
+
   if (shapeType < 0.5) {
     // 0: Rounded Rect / Pill / Squircle
     d = sdRoundedBox(vLocalPx, vHalfSize, radius);
+    supportsGlass = true;
   } else if (shapeType < 1.5) {
     // 1: M3 Expressive Morphing Shape
     float r = min(vHalfSize.x, vHalfSize.y);
@@ -437,6 +720,7 @@ void main() {
     vec2 trailHalf = vec2(max(4.0, vExtra.y), vHalfSize.y * 0.92);
     float d2 = sdRoundedBox(vLocalPx - trailOffset, trailHalf, radius);
     d = smin(d1, d2, max(2.0, vExtra.z));
+    supportsGlass = true;
   } else if (shapeType < 3.5) {
     // 3: Analytic SDF Vector Icon
     float s = min(vHalfSize.x, vHalfSize.y);
@@ -444,6 +728,8 @@ void main() {
   } else {
     // 4: M3 Expressive Per-Corner Rounded Box (vExtra = rTL, rTR, rBR, rBL)
     d = sdRoundedBox4(vLocalPx, vHalfSize, vExtra);
+    effRadius = max(max(vExtra.x, vExtra.y), max(vExtra.z, vExtra.w));
+    supportsGlass = true;
   }
 
   float aa = max(fwidth(d), 0.75);
@@ -454,6 +740,22 @@ void main() {
   }
 
   vec4 color = vec4(vFillColor.rgb, vFillColor.a * fillMask);
+
+  // Live Yasvara Kaca Optical Glass Pass (refraction + dispersion + dual-lobe specular rim)
+  if (supportsGlass && morph > 0.01 && uKacaMode.x > 0.5 && fillMask > 0.002) {
+    float glassStrength = clamp(morph, 0.0, 1.0);
+    vec3 glassRgb = evaluateKacaGlass(
+      vScreenPx,
+      vLocalPx,
+      vHalfSize,
+      d,
+      effRadius,
+      vFillColor,
+      glassStrength
+    );
+    color.rgb = mix(vFillColor.rgb, glassRgb, glassStrength);
+    color.a = mix(vFillColor.a, 1.0, glassStrength) * fillMask;
+  }
 
   // GPU Material 3 Sparkle / Ink Ripple analytically clipped to exact SDF
   if (vRipple.w > 0.004 && fillMask > 0.01) {
@@ -492,12 +794,34 @@ export class SdfBatchRenderer {
 
   private readonly uViewportLoc: WebGLUniformLocation | null;
   private readonly uTimeLoc: WebGLUniformLocation | null;
+  private readonly uBackdropSharpLoc: WebGLUniformLocation | null;
+  private readonly uBackdropBlurLoc: WebGLUniformLocation | null;
+  private readonly uKacaModeLoc: WebGLUniformLocation | null;
+  private readonly uKacaLensLoc: WebGLUniformLocation | null;
+  private readonly uKacaOpticalLoc: WebGLUniformLocation | null;
+  private readonly uKacaColorLoc: WebGLUniformLocation | null;
+  private readonly uKacaLinearLightLoc: WebGLUniformLocation | null;
+  private readonly uKacaLightDirLoc: WebGLUniformLocation | null;
+
+  private sharpTex: WebGLTexture | null = null;
+  private blurTex: WebGLTexture | null = null;
+  private kacaParams: KacaUniformParams | null = null;
+  private lightDirX = 0.8660254;
+  private lightDirY = 0.5;
 
   constructor(gl: WebGL2RenderingContext) {
     this.gl = gl;
     this.program = createProgram(gl, SDF_VS, SDF_FS, 'sdf-batch');
     this.uViewportLoc = gl.getUniformLocation(this.program, 'uViewport');
     this.uTimeLoc = gl.getUniformLocation(this.program, 'uTime');
+    this.uBackdropSharpLoc = gl.getUniformLocation(this.program, 'uBackdropSharp');
+    this.uBackdropBlurLoc = gl.getUniformLocation(this.program, 'uBackdropBlur');
+    this.uKacaModeLoc = gl.getUniformLocation(this.program, 'uKacaMode');
+    this.uKacaLensLoc = gl.getUniformLocation(this.program, 'uKacaLens');
+    this.uKacaOpticalLoc = gl.getUniformLocation(this.program, 'uKacaOptical');
+    this.uKacaColorLoc = gl.getUniformLocation(this.program, 'uKacaColor');
+    this.uKacaLinearLightLoc = gl.getUniformLocation(this.program, 'uKacaLinearLight');
+    this.uKacaLightDirLoc = gl.getUniformLocation(this.program, 'uKacaLightDir');
 
     // Zero-copy Float32Array view directly inside hand-written WAT WebAssembly.Memory
     this.data = getYasvaraWasmKernel().sdfBuffer;
@@ -523,6 +847,24 @@ export class SdfBatchRenderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
   }
 
+  public setKacaBackdrop(
+    sharpTex: WebGLTexture | null,
+    blurTex: WebGLTexture | null,
+    params: KacaUniformParams | null,
+    parallaxX = 0,
+    parallaxY = 0,
+  ): void {
+    this.sharpTex = sharpTex;
+    this.blurTex = blurTex;
+    this.kacaParams = params;
+    // Dynamically tilt the dual-lobe specular light direction with WallpaperParallax
+    const lx = 0.8660254 + parallaxX * 0.42;
+    const ly = 0.5 + parallaxY * 0.42;
+    const inv = 1 / Math.max(0.001, Math.hypot(lx, ly));
+    this.lightDirX = lx * inv;
+    this.lightDirY = ly * inv;
+  }
+
   public begin(): void {
     this.count = 0;
   }
@@ -531,6 +873,7 @@ export class SdfBatchRenderer {
     if (this.count >= MAX_INSTANCES) return;
     const o = this.count * FLOATS_PER_INSTANCE;
     const d = this.data;
+    const shapeType = opts.shapeType ?? SdfShapeType.RoundedRect;
 
     d[o + 0] = opts.x;
     d[o + 1] = opts.y;
@@ -539,8 +882,12 @@ export class SdfBatchRenderer {
 
     d[o + 4] = opts.radius ?? 0;
     d[o + 5] = opts.borderWidth ?? 0;
-    d[o + 6] = opts.shapeType ?? SdfShapeType.RoundedRect;
-    d[o + 7] = opts.morphFactor ?? 0;
+    d[o + 6] = shapeType;
+    // Encode Kaca glass strength in slot 7 when not using ExpressiveMorph
+    d[o + 7] =
+      shapeType === SdfShapeType.ExpressiveMorph
+        ? (opts.morphFactor ?? 0)
+        : (opts.glass ?? opts.morphFactor ?? 0);
 
     d[o + 8] = opts.fill[0];
     d[o + 9] = opts.fill[1];
@@ -603,6 +950,50 @@ export class SdfBatchRenderer {
     gl.useProgram(this.program);
     gl.uniform2f(this.uViewportLoc, viewportW, viewportH);
     gl.uniform1f(this.uTimeLoc, timeSec);
+
+    const kp = this.kacaParams;
+    if (kp && this.sharpTex && this.blurTex && kp.shaderPath > 0) {
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, this.sharpTex);
+      gl.uniform1i(this.uBackdropSharpLoc, 1);
+
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, this.blurTex);
+      gl.uniform1i(this.uBackdropBlurLoc, 2);
+
+      gl.uniform4f(
+        this.uKacaModeLoc,
+        kp.shaderPath,
+        kp.isDark ? 1.0 : 0.0,
+        kp.cornerExponent,
+        kp.bevelRatio,
+      );
+      gl.uniform4f(
+        this.uKacaLensLoc,
+        kp.refractionPx,
+        kp.falloffP,
+        kp.endP,
+        kp.invOneMinusEndP,
+      );
+      gl.uniform4f(
+        this.uKacaOpticalLoc,
+        kp.rimSharpMix,
+        kp.dispersion,
+        kp.saturation,
+        kp.rimIntensity,
+      );
+      gl.uniform4f(
+        this.uKacaColorLoc,
+        kp.lumaFloor,
+        kp.lumaCeiling,
+        kp.labClampMix,
+        kp.tintAlpha,
+      );
+      gl.uniform4fv(this.uKacaLinearLightLoc, kp.linearLightRgba);
+      gl.uniform2f(this.uKacaLightDirLoc, this.lightDirX, this.lightDirY);
+    } else {
+      gl.uniform4f(this.uKacaModeLoc, 0, 0, 2, 0);
+    }
 
     gl.bindVertexArray(this.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);

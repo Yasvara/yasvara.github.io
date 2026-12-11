@@ -83,6 +83,34 @@ function buildCatalog(): readonly SearchableFeature[] {
     });
   });
 
+  items.push({
+    id: 'kaca-glass-engine',
+    category: 'subsystem',
+    categoryLabel: 'SystemUI · Kaca Engine',
+    title: 'Kaca Glass Engine',
+    summary:
+      'Dual-Kawase R8 blur pyramid and refractive superellipse shaders powering Liquid Regular, Liquid Clear, Prismatic Crown, HyperOS Frost, Frosted Haze, and Fluent Acrylic.',
+    spec: 'libyasvara_kaca_rs · RenderEngine · HyperOS 4 & ColorOS 16 skins',
+    targetKind: 'bento',
+    targetIndex: 0,
+    searchBlob:
+      'kaca glass glasses liquid regular clear prismatic crown hyperos frost frosted haze fluent acrylic blur dual kawase refraction dispersion shaders renderengine systemui'.toLowerCase(),
+  });
+
+  items.push({
+    id: 'wallpaper-parallax',
+    category: 'subsystem',
+    categoryLabel: 'SystemUI · Motion',
+    title: 'Wallpaper Parallax',
+    summary:
+      'Game-rotation-vector multi-layer depth parallax with slow high-pass recentering and automatic screen-off / AOD sensor gating.',
+    spec: 'WallpaperParallax.kt · 4..40dp depth shift · 0 AOD drain',
+    targetKind: 'bento',
+    targetIndex: 0,
+    searchBlob:
+      'wallpaper parallax gyro tilt motion depth lockscreen homescreen sensor aod dynamic background'.toLowerCase(),
+  });
+
   SECURITY_ROWS.forEach((row, idx) => {
     items.push({
       id: `security-${idx}`,

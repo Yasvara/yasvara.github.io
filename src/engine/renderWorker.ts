@@ -6,6 +6,7 @@ import {
 } from '../compose/ComposeIRRuntime';
 import type { PageTab } from '../data/content';
 import type { FeatureCategoryFilter } from '../data/featureSearch';
+import type { KacaArchetype } from './kacaEngine';
 import { SeedId, ThemeMode } from './m3Color';
 
 export type MainToWorkerMsg =
@@ -37,6 +38,8 @@ export type MainToWorkerMsg =
   | { type: 'setFeatureSearch'; query: string; category?: FeatureCategoryFilter }
   | { type: 'setSeed'; seed: SeedId }
   | { type: 'setMode'; mode: ThemeMode }
+  | { type: 'setGlass'; archetype: KacaArchetype | string }
+  | { type: 'setGlassMenu'; open: boolean }
   | { type: 'openBento'; index: number }
   | { type: 'closeModal' }
   | { type: 'openSandbox'; app?: SandboxAppId }
@@ -89,7 +92,7 @@ self.onmessage = (e: MessageEvent<MainToWorkerMsg>) => {
           onRouteChange: (tab) => post({ type: 'routeChange', tab }),
           onStateSync: (dataset, state) => {
             const now = performance.now();
-            const sig = `${dataset.ready}|${dataset.tab}|${dataset.searchFocused}|${dataset.searchQuery}|${dataset.seed}|${dataset.mode}|${dataset.act}|${dataset.scroll}|${dataset.modal}|${dataset.sandbox}|${dataset.sandboxRoute}|${dataset.toast}|${dataset.telemetry}|${dataset.webgpu}|${dataset.drawCalls}`;
+            const sig = `${dataset.ready}|${dataset.tab}|${dataset.glass}|${dataset.glassMenu}|${dataset.searchFocused}|${dataset.searchQuery}|${dataset.seed}|${dataset.mode}|${dataset.act}|${dataset.scroll}|${dataset.modal}|${dataset.sandbox}|${dataset.sandboxRoute}|${dataset.toast}|${dataset.telemetry}|${dataset.webgpu}|${dataset.drawCalls}`;
             if (sig !== lastDatasetSig || now - lastStatePostMs > 180) {
               lastDatasetSig = sig;
               lastStatePostMs = now;
@@ -146,6 +149,12 @@ self.onmessage = (e: MessageEvent<MainToWorkerMsg>) => {
         break;
       case 'setMode':
         app?.setMode(msg.mode);
+        break;
+      case 'setGlass':
+        app?.setGlass(msg.archetype);
+        break;
+      case 'setGlassMenu':
+        app?.setGlassMenu(msg.open);
         break;
       case 'openBento':
         app?.openBento(msg.index);
