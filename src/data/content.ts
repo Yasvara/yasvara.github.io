@@ -89,6 +89,82 @@ export const FOUNDER_PROFILE: TeamMemberSpec = {
   avatarUrl: 'https://avatars.githubusercontent.com/IRedDragonICY?size=256',
 } as const;
 
+export interface CreditSpec {
+  readonly id: string;
+  readonly name: string;
+  readonly role: string;
+  readonly summary: string;
+  readonly handle: string;
+  readonly url: string;
+}
+
+export const TEAM_CREDITS: readonly CreditSpec[] = [
+  {
+    id: 'aosp',
+    name: 'Android Open Source Project',
+    role: 'Upstream Source',
+    summary: 'Original Android 17 platform source tree, core frameworks, and runtime foundation.',
+    handle: 'source.android.com',
+    url: 'https://source.android.com',
+  },
+  {
+    id: 'clo',
+    name: 'CodeLinaro (CLO)',
+    role: 'Upstream Base',
+    summary: 'Qualcomm QSSI 17.0 upstream manifest, Snapdragon platform trees, and vendor BSP.',
+    handle: 'codelinaro.org',
+    url: 'https://www.codelinaro.org',
+  },
+  {
+    id: 'lineageos',
+    name: 'LineageOS',
+    role: 'Device Bringup',
+    summary: 'Device bring-up reference, hardware trees, and SEPolicy bring-up conventions.',
+    handle: 'lineageos.org',
+    url: 'https://lineageos.org',
+  },
+  {
+    id: 'kernelsu',
+    name: 'KernelSU',
+    role: 'Root Reference (Akar)',
+    summary: 'Kernel-based root architecture reference for Yasvara Akar Rust capability broker.',
+    handle: 'tiann/KernelSU',
+    url: 'https://github.com/tiann/KernelSU',
+  },
+  {
+    id: 'duck-toolbox',
+    name: 'Duck-ToolBox (Duck-RKP)',
+    role: 'RKP & Keybox Reference',
+    summary: 'RKP workbench, device RKP issuer, and keybox provisioning reference by @eltavine.',
+    handle: 'eltavine/Duck-ToolBox',
+    url: 'https://github.com/eltavine/Duck-ToolBox',
+  },
+  {
+    id: 'duck-detector',
+    name: 'Duck-Detector-Refactoring',
+    role: 'Hardening',
+    summary: 'Environment hardening & detection resistance reference by @eltavine.',
+    handle: 'eltavine/Duck-Detector-Refactoring',
+    url: 'https://github.com/eltavine/Duck-Detector-Refactoring',
+  },
+  {
+    id: 'evoker',
+    name: 'AlwaysStrong (Evoker)',
+    role: 'Keybox Provider',
+    summary: 'Opt-in direct one-tap HTTPS keybox provider integrated into Laras integrity.',
+    handle: 'evoker.qzz.io',
+    url: 'https://evoker.qzz.io/',
+  },
+  {
+    id: 'kowx712',
+    name: 'KOWX712',
+    role: 'Keybox Provider',
+    summary: 'Opt-in verified keybox provider integrated into Laras integrity attestation.',
+    handle: 'keybox.kowx712.cc',
+    url: 'https://keybox.kowx712.cc/',
+  },
+] as const;
+
 export const NAV_ITEMS: readonly NavItemSpec[] = [
   {
     id: 'home',
@@ -125,9 +201,9 @@ export const NAV_ITEMS: readonly NavItemSpec[] = [
     label: 'Team',
     shortLabel: 'Team',
     path: '/team/',
-    title: 'Team & Source — Yasvara AOSP (@IRedDragonICY)',
+    title: 'Team & Credits — Yasvara AOSP (@IRedDragonICY)',
     description:
-      'Independent solo maintainer Mohammad Farid Hendianto (@IRedDragonICY) and official Yasvara AOSP open-source repositories on GitHub.',
+      'Independent maintainer Mohammad Farid Hendianto (@IRedDragonICY), upstream credits (AOSP, CodeLinaro CLO, LineageOS bringup, KernelSU, Duck-ToolBox / Duck-RKP, Duck-Detector-Refactoring, AlwaysStrong Evoker, KOWX712), and official repositories.',
     act: 7,
   },
 ] as const;

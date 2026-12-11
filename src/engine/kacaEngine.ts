@@ -1,4 +1,4 @@
-import { M3Palette, RGBA } from './m3Color';
+import { M3Palette, RGBA, SeedId } from './m3Color';
 
 /**
  * Exact 1:1 mirror of `enum YasKacaArchetype` in:
@@ -302,55 +302,55 @@ export function solveKacaUniforms(archetype: KacaArchetype, palette: M3Palette):
   switch (archetype) {
     case KacaArchetype.LiquidRegular:
       cornerExponent = 4.0;
-      bevelRatio = 0.25;
-      refractionPx = 28.0;
-      falloffP = 2.1;
-      rimSharpMix = 0.62;
+      bevelRatio = 0.28;
+      refractionPx = 48.0;
+      falloffP = 2.0;
+      rimSharpMix = 0.64;
       dispersion = 0.16;
-      saturation = 1.48;
-      rimIntensity = 0.88;
-      lumaCeiling = isDark ? 0.34 : 0.97;
-      tintAlpha = isDark ? 0.20 : 0.26;
-      blurRadiusPx = 22;
+      saturation = 1.24;
+      rimIntensity = 0.92;
+      lumaCeiling = isDark ? 0.36 : 0.98;
+      tintAlpha = isDark ? 0.18 : 0.14;
+      blurRadiusPx = 12;
       break;
     case KacaArchetype.LiquidClear:
       cornerExponent = 4.0;
-      bevelRatio = 0.28;
-      refractionPx = 36.0;
-      falloffP = 2.4;
-      rimSharpMix = 0.80;
+      bevelRatio = 0.32;
+      refractionPx = 56.0;
+      falloffP = 2.2;
+      rimSharpMix = 0.94;
       dispersion = 0.20;
-      saturation = 1.42;
-      rimIntensity = 0.96;
-      lumaCeiling = isDark ? 0.40 : 0.98;
-      tintAlpha = isDark ? 0.11 : 0.15;
-      blurRadiusPx = 12;
+      saturation = 1.18;
+      rimIntensity = 0.98;
+      lumaCeiling = isDark ? 0.44 : 0.99;
+      tintAlpha = isDark ? 0.08 : 0.05;
+      blurRadiusPx = 4;
       break;
     case KacaArchetype.FluentAcrylic:
       cornerExponent = 2.8;
-      bevelRatio = 0.16;
-      refractionPx = 16.0;
+      bevelRatio = 0.18;
+      refractionPx = 22.0;
       falloffP = 1.8;
-      rimSharpMix = 0.28;
+      rimSharpMix = 0.24;
       dispersion = 0.08;
-      saturation = 1.52;
-      rimIntensity = 0.56;
-      lumaCeiling = isDark ? 0.26 : 0.95;
-      tintAlpha = isDark ? 0.34 : 0.44;
-      blurRadiusPx = 34;
+      saturation = 1.42;
+      rimIntensity = 0.62;
+      lumaCeiling = isDark ? 0.26 : 0.96;
+      tintAlpha = isDark ? 0.30 : 0.36;
+      blurRadiusPx = 28;
       break;
     case KacaArchetype.PrismaticCrown:
       cornerExponent = 4.0;
-      bevelRatio = 0.32;
-      refractionPx = 42.0;
-      falloffP = 2.2;
-      rimSharpMix = 0.78;
-      dispersion = 0.36;
-      saturation = 1.60;
-      rimIntensity = 0.96;
-      lumaCeiling = isDark ? 0.36 : 0.97;
-      tintAlpha = isDark ? 0.15 : 0.20;
-      blurRadiusPx = 18;
+      bevelRatio = 0.34;
+      refractionPx = 62.0;
+      falloffP = 2.0;
+      rimSharpMix = 0.86;
+      dispersion = 0.42;
+      saturation = 1.38;
+      rimIntensity = 0.98;
+      lumaCeiling = isDark ? 0.38 : 0.98;
+      tintAlpha = isDark ? 0.11 : 0.08;
+      blurRadiusPx = 8;
       break;
   }
 
@@ -382,18 +382,54 @@ export function solveKacaUniforms(archetype: KacaArchetype, palette: M3Palette):
 }
 
 /**
- * Pure WallpaperParallax solver mirroring `WallpaperParallax.kt` in `Yasvara/android_frameworks_base`:
- * smooths normalized tilt/pointer input (-1..1) and computes per-depth parallax displacement.
+ * Maps each Nusantara Material You seed to its distinct architectural wallpaper motif:
+ * 0 = Rimba (Botanical Contour), 1 = Batu (Architectural Monolith Strata),
+ * 2 = Senja (Solar Horizon Arcs), 3 = Sagara (Fluid Acoustic Wavefronts).
+ */
+export function getSeedMotifIndex(seed: SeedId): number {
+  switch (seed) {
+    case 'batu':
+      return 1;
+    case 'senja':
+      return 2;
+    case 'sagara':
+      return 3;
+    case 'rimba':
+    default:
+      return 0;
+  }
+}
+
+/**
+ * Pure WallpaperParallax + Physical Specular Pointer solver mirroring `WallpaperParallax.kt`:
+ * smooths normalized tilt/pointer input (-1..1) and cursor pixel position for physical glass specular tracking.
  */
 export interface ParallaxState {
   x: number;
   y: number;
   targetX: number;
   targetY: number;
+  pointerPxX: number;
+  pointerPxY: number;
+  targetPointerPxX: number;
+  targetPointerPxY: number;
+  pointerAlpha: number;
+  targetPointerAlpha: number;
 }
 
 export function createParallaxState(): ParallaxState {
-  return { x: 0, y: 0, targetX: 0, targetY: 0 };
+  return {
+    x: 0,
+    y: 0,
+    targetX: 0,
+    targetY: 0,
+    pointerPxX: 0,
+    pointerPxY: 0,
+    targetPointerPxX: 0,
+    targetPointerPxY: 0,
+    pointerAlpha: 0,
+    targetPointerAlpha: 0,
+  };
 }
 
 export function stepParallaxState(
@@ -402,18 +438,39 @@ export function stepParallaxState(
   reducedMotion: boolean,
 ): boolean {
   if (reducedMotion) {
-    const moved = Math.abs(state.x) > 0.0005 || Math.abs(state.y) > 0.0005;
+    const moved =
+      Math.abs(state.x) > 0.0005 ||
+      Math.abs(state.y) > 0.0005 ||
+      Math.abs(state.pointerAlpha) > 0.001;
     state.x = 0;
     state.y = 0;
+    state.pointerAlpha = 0;
     return moved;
   }
+  const dt = Math.min(0.05, Math.max(0.001, dtSec));
   // Equivalent to SMOOTHING = 0.25 at 60Hz, frame-rate independent
-  const alpha = 1 - Math.exp(-Math.min(0.05, Math.max(0.001, dtSec)) * 12.0);
+  const alpha = 1 - Math.exp(-dt * 12.0);
+  const specAlpha = 1 - Math.exp(-dt * 18.0);
+  const fadeAlpha = 1 - Math.exp(-dt * 9.0);
+
   const nx = state.x + (state.targetX - state.x) * alpha;
   const ny = state.y + (state.targetY - state.y) * alpha;
-  const moving = Math.abs(nx - state.x) > 0.0004 || Math.abs(ny - state.y) > 0.0004;
+  const npx = state.pointerPxX + (state.targetPointerPxX - state.pointerPxX) * specAlpha;
+  const npy = state.pointerPxY + (state.targetPointerPxY - state.pointerPxY) * specAlpha;
+  const npa = state.pointerAlpha + (state.targetPointerAlpha - state.pointerAlpha) * fadeAlpha;
+
+  const moving =
+    Math.abs(nx - state.x) > 0.0004 ||
+    Math.abs(ny - state.y) > 0.0004 ||
+    Math.abs(npx - state.pointerPxX) > 0.25 ||
+    Math.abs(npy - state.pointerPxY) > 0.25 ||
+    Math.abs(npa - state.pointerAlpha) > 0.002;
+
   state.x = Math.max(-1, Math.min(1, nx));
   state.y = Math.max(-1, Math.min(1, ny));
+  state.pointerPxX = npx;
+  state.pointerPxY = npy;
+  state.pointerAlpha = npa < 0.002 && state.targetPointerAlpha === 0 ? 0 : Math.max(0, Math.min(1, npa));
   return moving;
 }
 
@@ -452,3 +509,57 @@ export function evaluateStaggerReveal(
     translateY: (1 - eased) * shiftY,
   };
 }
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Pure reference model matching the GPU per-glyph adaptive backdrop legibility shader in
+ * `TextEngine` and `SdfBatchRenderer` (Apple Liquid Glass dynamic ink adaptation):
+ * automatically lifts dark ink to crisp white/silver over dark scenes and deepens light ink
+ * to charcoal over bright white scenes while preserving title/subtitle hierarchy & accent hues.
+ */
+export function computeAdaptiveInkColor(
+  ink: RGBA,
+  bgLuma: number,
+  glassBaseLuma: number,
+  glassTintMix: number,
+): RGBA {
+  const effY = bgLuma + (glassBaseLuma - bgLuma) * Math.max(0, Math.min(1, glassTintMix));
+  const inkY = ink[0] * 0.2126 + ink[1] * 0.7152 + ink[2] * 0.0722;
+  const chroma = Math.max(ink[0], ink[1], ink[2]) - Math.min(ink[0], ink[1], ink[2]);
+
+  if (inkY < 0.52) {
+    const darkBg = 1 - smoothstep(0.49, 0.53, effY);
+    const t = Math.max(0, Math.min(1, inkY / 0.48));
+    const targetLuma = 1.0 + (0.88 - 1.0) * t;
+    const cMix = Math.max(0, Math.min(0.85, chroma * 2.4));
+    const lr = targetLuma + (Math.min(1, ink[0] * 2.1 + 0.38) - targetLuma) * cMix;
+    const lg = targetLuma + (Math.min(1, ink[1] * 2.1 + 0.38) - targetLuma) * cMix;
+    const lb = targetLuma + (Math.min(1, ink[2] * 2.1 + 0.38) - targetLuma) * cMix;
+    const liftedAlpha = Math.min(1, ink[3] + (1 - ink[3]) * 0.62 * darkBg);
+    return [
+      ink[0] + (lr - ink[0]) * darkBg,
+      ink[1] + (lg - ink[1]) * darkBg,
+      ink[2] + (lb - ink[2]) * darkBg,
+      liftedAlpha,
+    ];
+  }
+
+  const brightBg = smoothstep(0.52, 0.56, effY);
+  const t = Math.max(0, Math.min(1, (inkY - 0.52) / 0.48));
+  const targetLuma = 0.20 + (0.06 - 0.20) * t;
+  const cMix = Math.max(0, Math.min(0.85, chroma * 2.4));
+  const dr = targetLuma + (ink[0] * 0.34 - targetLuma) * cMix;
+  const dg = targetLuma + (ink[1] * 0.34 - targetLuma) * cMix;
+  const db = targetLuma + (ink[2] * 0.34 - targetLuma) * cMix;
+  return [
+    ink[0] + (dr - ink[0]) * brightBg,
+    ink[1] + (dg - ink[1]) * brightBg,
+    ink[2] + (db - ink[2]) * brightBg,
+    ink[3],
+  ];
+}
+

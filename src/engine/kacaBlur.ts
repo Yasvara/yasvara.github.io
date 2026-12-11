@@ -145,7 +145,7 @@ export class KacaBackdropPipeline {
   }
 
   public ensureSize(canvasW: number, canvasH: number, isSoftwareGl = false): void {
-    const maxCap = isSoftwareGl ? 960 : 1280;
+    const maxCap = isSoftwareGl ? 640 : 1280;
     const targetW = Math.max(2, Math.min(canvasW, maxCap));
     const targetH = Math.max(2, Math.round((canvasH / Math.max(1, canvasW)) * targetW));
     if (this.sharpLevel && this.allocatedW === targetW && this.allocatedH === targetH) {
@@ -161,6 +161,62 @@ export class KacaBackdropPipeline {
     for (let i = 0; i < 4; i++) {
       this.pyramid.push(this.createLevel(plan.levelWidths[i], plan.levelHeights[i]));
     }
+  }
+
+  /**
+   * Executes Yasvara's Dual-Kawase R8 ceil-halved blur pyramid starting from `sharp`.
+   * Returns the blurred texture (pyramid[0] when activeLevels > 0, otherwise sharp.tex).
+   */
+  private runDualKawasePyramid(sharp: PyramidLevel, blurRadiusPx: number): WebGLTexture {
+    const gl = this.gl;
+    const plan = planKacaPyramid(sharp.w, sharp.h, blurRadiusPx);
+    if (plan.activeLevels <= 0 || this.pyramid.length < plan.activeLevels) {
+      return sharp.tex;
+    }
+
+    gl.bindVertexArray(this.vao);
+
+    // Downsample chain: sharp -> L0 -> L1 -> ... -> L(active-1)
+    gl.useProgram(this.downProg);
+    gl.uniform1i(this.downLoc.uSrc, 0);
+    gl.uniform1f(this.downLoc.uOffset, plan.downOffset);
+
+    let prevTex = sharp.tex;
+    let prevW = sharp.w;
+    let prevH = sharp.h;
+    for (let i = 0; i < plan.activeLevels; i++) {
+      const dst = this.pyramid[i];
+      gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo);
+      gl.invalidateFramebuffer(gl.FRAMEBUFFER, INVALIDATE_COLOR);
+      gl.viewport(0, 0, dst.w, dst.h);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, prevTex);
+      gl.uniform2f(this.downLoc.uTexelSize, 1 / prevW, 1 / prevH);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      prevTex = dst.tex;
+      prevW = dst.w;
+      prevH = dst.h;
+    }
+
+    // Upsample tent chain: L(active-1) -> ... -> L0 (half-res 0.5x output matching lib.rs!)
+    gl.useProgram(this.upProg);
+    gl.uniform1i(this.upLoc.uSrc, 0);
+    gl.uniform1f(this.upLoc.uOffset, plan.upOffset);
+
+    for (let i = plan.activeLevels - 2; i >= 0; i--) {
+      const src = this.pyramid[i + 1];
+      const dst = this.pyramid[i];
+      gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo);
+      gl.invalidateFramebuffer(gl.FRAMEBUFFER, INVALIDATE_COLOR);
+      gl.viewport(0, 0, dst.w, dst.h);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, src.tex);
+      gl.uniform2f(this.upLoc.uTexelSize, 1 / src.w, 1 / src.h);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+
+    gl.bindVertexArray(null);
+    return this.pyramid[0].tex;
   }
 
   /**
@@ -201,54 +257,7 @@ export class KacaBackdropPipeline {
     drawBackdrop();
 
     // 2. Run Dual-Kawase R8 pyramid (ceil-halved L0..L3)
-    const plan = planKacaPyramid(sharp.w, sharp.h, blurRadiusPx);
-    let blurTex: WebGLTexture = sharp.tex;
-
-    if (plan.activeLevels > 0 && this.pyramid.length >= plan.activeLevels) {
-      gl.bindVertexArray(this.vao);
-
-      // Downsample chain: sharp -> L0 -> L1 -> ... -> L(active-1)
-      gl.useProgram(this.downProg);
-      gl.uniform1i(this.downLoc.uSrc, 0);
-      gl.uniform1f(this.downLoc.uOffset, plan.downOffset);
-
-      let prevTex = sharp.tex;
-      let prevW = sharp.w;
-      let prevH = sharp.h;
-      for (let i = 0; i < plan.activeLevels; i++) {
-        const dst = this.pyramid[i];
-        gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo);
-        gl.invalidateFramebuffer(gl.FRAMEBUFFER, INVALIDATE_COLOR);
-        gl.viewport(0, 0, dst.w, dst.h);
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, prevTex);
-        gl.uniform2f(this.downLoc.uTexelSize, 1 / prevW, 1 / prevH);
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-        prevTex = dst.tex;
-        prevW = dst.w;
-        prevH = dst.h;
-      }
-
-      // Upsample tent chain: L(active-1) -> ... -> L0 (half-res 0.5x output matching lib.rs!)
-      gl.useProgram(this.upProg);
-      gl.uniform1i(this.upLoc.uSrc, 0);
-      gl.uniform1f(this.upLoc.uOffset, plan.upOffset);
-
-      for (let i = plan.activeLevels - 2; i >= 0; i--) {
-        const src = this.pyramid[i + 1];
-        const dst = this.pyramid[i];
-        gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo);
-        gl.invalidateFramebuffer(gl.FRAMEBUFFER, INVALIDATE_COLOR);
-        gl.viewport(0, 0, dst.w, dst.h);
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, src.tex);
-        gl.uniform2f(this.upLoc.uTexelSize, 1 / src.w, 1 / src.h);
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      }
-
-      blurTex = this.pyramid[0].tex;
-      gl.bindVertexArray(null);
-    }
+    const blurTex = this.runDualKawasePyramid(sharp, blurRadiusPx);
 
     // 3. Hardware DMA fast-blit sharp backdrop onto target framebuffer (default screen or Wave FBO)
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, sharp.fbo);
@@ -266,6 +275,65 @@ export class KacaBackdropPipeline {
       gl.LINEAR,
     );
     gl.bindFramebuffer(gl.FRAMEBUFFER, targetFbo);
+    gl.viewport(0, 0, canvasW, canvasH);
+    gl.enable(gl.BLEND);
+
+    return { sharpTex: sharp.tex, blurTex };
+  }
+
+  /**
+   * True multi-layer compositor glass stacking (SurfaceFlinger / CoreAnimation style):
+   * Hardware-blits the currently rendered framebuffer (wallpaper + lower glass cards + buttons +
+   * text + 3D scenes) into `sharpLevel` and optionally updates the Dual-Kawase pyramid so upper
+   * stacked glass layers physically blur, refract, and optically compound over everything beneath them.
+   * When `skipBlur = true`, reuses the existing blurred pyramid while updating `sharpTex` via a single
+   * hardware DMA blit (ideal for nested glass controls sitting directly on top of a scrolled navbar).
+   */
+  public recaptureFromFramebuffer(
+    sourceFbo: WebGLFramebuffer | null,
+    canvasW: number,
+    canvasH: number,
+    blurRadiusPx: number,
+    isSoftwareGl = false,
+    skipBlur = false,
+  ): { sharpTex: WebGLTexture | null; blurTex: WebGLTexture | null } {
+    const gl = this.gl;
+    if (blurRadiusPx <= 0.5) {
+      return { sharpTex: null, blurTex: null };
+    }
+
+    this.ensureSize(canvasW, canvasH, isSoftwareGl);
+    const sharp = this.sharpLevel;
+    if (!sharp) {
+      return { sharpTex: null, blurTex: null };
+    }
+
+    gl.disable(gl.BLEND);
+
+    // 1. Hardware DMA blit from live composited framebuffer -> sharp FBO (single-sampled, zero stall)
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, sourceFbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, sharp.fbo);
+    gl.blitFramebuffer(
+      0,
+      0,
+      canvasW,
+      canvasH,
+      0,
+      0,
+      sharp.w,
+      sharp.h,
+      gl.COLOR_BUFFER_BIT,
+      gl.LINEAR,
+    );
+
+    // 2. Refresh Dual-Kawase blur pyramid unless reusing lower-layer blur for ultra-fast nested bevel stacking
+    const blurTex =
+      skipBlur && this.pyramid.length > 0
+        ? this.pyramid[0].tex
+        : this.runDualKawasePyramid(sharp, blurRadiusPx);
+
+    // 3. Restore active draw framebuffer, viewport, and alpha blending
+    gl.bindFramebuffer(gl.FRAMEBUFFER, sourceFbo);
     gl.viewport(0, 0, canvasW, canvasH);
     gl.enable(gl.BLEND);
 

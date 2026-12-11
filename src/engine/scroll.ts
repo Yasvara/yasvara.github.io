@@ -38,17 +38,17 @@ export function computeScrollChoreography(
 ): ScrollChoreography {
   const y = Math.max(0, scrollY);
 
-  const heroTravel = Math.max(1, bounds.heroEnd - bounds.heroStart - viewportH);
-  const heroProgress = clamp((y - bounds.heroStart) / heroTravel, 0, 1);
+  const heroRawTravel = bounds.heroEnd - bounds.heroStart - viewportH;
+  const heroProgress = heroRawTravel <= 1 ? 0 : clamp((y - bounds.heroStart) / heroRawTravel, 0, 1);
 
-  const archTravel = Math.max(1, bounds.archEnd - bounds.archStart - viewportH);
-  const archRaw = clamp((y - bounds.archStart) / archTravel, 0, 1);
+  const archRawTravel = bounds.archEnd - bounds.archStart - viewportH;
+  const archRaw = archRawTravel <= 1 ? 0 : clamp((y - bounds.archStart) / archRawTravel, 0, 1);
   const archChapterFloat = archRaw * 3;
   const archChapterIndex = clamp(Math.floor(archRaw * 4), 0, 3);
   const archLocalProgress = clamp(archRaw * 4 - archChapterIndex, 0, 1);
 
-  const privacyTravel = Math.max(1, bounds.privacyEnd - bounds.privacyStart - viewportH);
-  const privacyRaw = clamp((y - bounds.privacyStart) / privacyTravel, 0, 1);
+  const privacyRawTravel = bounds.privacyEnd - bounds.privacyStart - viewportH;
+  const privacyRaw = privacyRawTravel <= 1 ? 0 : clamp((y - bounds.privacyStart) / privacyRawTravel, 0, 1);
   const privacyChapterFloat = privacyRaw * 2;
   const privacyChapterIndex = clamp(Math.floor(privacyRaw * 3), 0, 2);
   const privacyLocalProgress = clamp(privacyRaw * 3 - privacyChapterIndex, 0, 1);
@@ -104,20 +104,32 @@ export class ScrollController {
     this.maxScroll = Math.max(0, totalHeight - viewportH);
     this.y = clamp(this.y, 0, this.maxScroll);
     this.targetY = clamp(this.targetY, 0, this.maxScroll);
+    if (this.maxScroll <= 0) {
+      this.overshoot = 0;
+      this.velocity = 0;
+    }
   }
 
   public addWheelDelta(deltaY: number): void {
     this.programmaticTarget = null;
+    if (this.maxScroll <= 0) {
+      this.y = 0;
+      this.targetY = 0;
+      this.overshoot = 0;
+      this.velocity = 0;
+      return;
+    }
     const clampedDelta = clamp(deltaY, -280, 280);
     const next = this.targetY + clampedDelta;
     if (next < 0) {
       this.targetY = 0;
-      this.overshoot = clamp(this.overshoot + clampedDelta * 0.22, -64, 64);
+      this.overshoot = clamp(this.overshoot + clampedDelta * 0.16, -28, 0);
     } else if (next > this.maxScroll) {
       this.targetY = this.maxScroll;
-      this.overshoot = clamp(this.overshoot + clampedDelta * 0.22, -64, 64);
+      this.overshoot = clamp(this.overshoot + clampedDelta * 0.16, 0, 28);
     } else {
       this.targetY = next;
+      this.overshoot = 0;
     }
   }
 
@@ -128,15 +140,22 @@ export class ScrollController {
   }
 
   public moveTouchDrag(deltaY: number): void {
+    if (this.maxScroll <= 0) {
+      this.y = 0;
+      this.targetY = 0;
+      this.overshoot = 0;
+      this.velocity = 0;
+      return;
+    }
     const next = this.y + deltaY;
     if (next < 0) {
       this.y = 0;
       this.targetY = 0;
-      this.overshoot = clamp(this.overshoot + deltaY * 0.35, -72, 72);
+      this.overshoot = clamp(this.overshoot + deltaY * 0.25, -36, 0);
     } else if (next > this.maxScroll) {
       this.y = this.maxScroll;
       this.targetY = this.maxScroll;
-      this.overshoot = clamp(this.overshoot + deltaY * 0.35, -72, 72);
+      this.overshoot = clamp(this.overshoot + deltaY * 0.25, 0, 36);
     } else {
       this.y = next;
       this.targetY = next;

@@ -86,21 +86,56 @@ float sdDigit(vec2 p, int d) {
 }
 
 vec3 renderLockscreen(vec2 uv) {
-  // Pure Flat Google Material 3 Expressive Android 16 Lockscreen Wallpaper (zero glow)
-  vec2 par = vec2(sin(uTiltX), uTiltY) * 0.03;
-  vec3 col = mix(uSurface.rgb, uPrimaryContainer.rgb, 0.58);
+  // Pure Flat Google Material 3 Expressive Lockscreen Wallpaper synced to active seed motif (zero glow)
+  vec2 par = vec2(sin(uTiltX), uTiltY) * 0.032;
+  vec2 p = vec2(uv.x * 0.48, uv.y);
+  vec3 col = mix(uSurface.rgb, uPrimaryContainer.rgb, 0.56);
 
-  // Soft flat Expressive botanical sun/petal disc (upper right)
-  vec2 discP = (uv - vec2(0.72 + par.x * 0.3, 0.78 + par.y * 0.25)) * vec2(0.48, 1.0);
-  float disc = 1.0 - smoothstep(-0.003, 0.003, length(discP) - 0.13);
-  col = mix(col, uSecondaryContainer.rgb, disc);
+  // ---- BACKGROUND DEPTH LAYER (behind big Material You clock) ----
+  if (uActiveSeed < 0.5) {
+    // 0: Rimba (Botanical Contour)
+    vec2 discP = (uv - vec2(0.72 + par.x * 0.3, 0.78 + par.y * 0.25)) * vec2(0.48, 1.0);
+    float disc = 1.0 - smoothstep(-0.003, 0.003, length(discP) - 0.13);
+    col = mix(col, uSecondaryContainer.rgb, disc);
 
-  // Background flat organic arch/hill
-  float mFar = 0.43 + 0.065 * sin(uv.x * 4.4 + 0.6 + par.x * 1.6);
-  float farMask = 1.0 - smoothstep(mFar - 0.003, mFar + 0.003, uv.y);
-  col = mix(col, uSecondaryContainer.rgb, farMask);
+    float mFar = 0.43 + 0.065 * sin(uv.x * 4.4 + 0.6 + par.x * 1.6);
+    float farMask = 1.0 - smoothstep(mFar - 0.003, mFar + 0.003, uv.y);
+    col = mix(col, uSecondaryContainer.rgb, farMask);
+  } else if (uActiveSeed < 1.5) {
+    // 1: Batu (Architectural Monolith Strata)
+    float diag = uv.y - (0.58 - (uv.x - 0.5) * 0.42 + par.x * 0.25);
+    col = mix(col, uSurface.rgb, smoothstep(-0.003, 0.003, diag) * 0.72);
+    vec2 slabC = p - vec2(0.32 + par.x * 0.25, 0.72 + par.y * 0.2);
+    float c = cos(-0.34), s = sin(-0.34);
+    vec2 rSlab = mat2(c, -s, s, c) * slabC;
+    float dSlab = sdBox(rSlab, vec2(0.15, 0.22), 0.026);
+    col = mix(col, uSecondaryContainer.rgb, (1.0 - smoothstep(-0.003, 0.003, dSlab)) * 0.92);
+    float dRule = abs(dSlab - 0.022) - 0.0024;
+    col = mix(col, uPrimary.rgb, (1.0 - smoothstep(-0.002, 0.002, dRule)) * 0.34);
+  } else if (uActiveSeed < 2.5) {
+    // 2: Senja (Solar Horizon & Concentric Arcs)
+    vec2 sunC = vec2(0.24 + par.x * 0.22, 0.66 + par.y * 0.20);
+    float dSun = length(p - sunC);
+    col = mix(col, uSecondaryContainer.rgb, (1.0 - smoothstep(-0.003, 0.003, dSun - 0.165)) * 0.94);
+    float ring1 = abs(dSun - 0.215) - 0.0028;
+    float ring2 = abs(dSun - 0.275) - 0.0022;
+    col = mix(col, uPrimary.rgb, (1.0 - smoothstep(-0.002, 0.002, min(ring1, ring2))) * 0.38);
+    float mFar = 0.41 + 0.045 * cos(uv.x * 3.6 + 0.4 + par.x * 1.4);
+    col = mix(col, uSurfaceHigh.rgb, (1.0 - smoothstep(mFar - 0.003, mFar + 0.003, uv.y)) * 0.75);
+  } else {
+    // 3: Samudra (Fluid Acoustic Wavefronts)
+    float w1 = 0.76 + 0.055 * sin(uv.x * 5.2 + 0.4 + par.x * 1.5);
+    col = mix(col, uSecondaryContainer.rgb, (1.0 - smoothstep(w1 - 0.003, w1 + 0.003, uv.y)) * 0.68);
+    float w2 = 0.52 + 0.062 * cos(uv.x * 4.6 - 0.9 + par.x * 2.1);
+    col = mix(col, uSurface.rgb, (1.0 - smoothstep(-0.003, 0.003, abs(uv.y - w2) - 0.075)) * 0.62);
+    for (int i = 0; i < 3; i++) {
+      float fi = float(i);
+      float wl = 0.44 + fi * 0.14 + 0.045 * sin(uv.x * (4.4 + fi * 0.8) + fi * 1.1 + par.x * 1.8);
+      col = mix(col, uPrimary.rgb, (1.0 - smoothstep(-0.002, 0.002, abs(uv.y - wl) - 0.0024)) * 0.35);
+    }
+  }
 
-  // Big Flat Material You Expressive Clock (sandwiched cleanly behind foreground depth hill)
+  // Big Flat Material You Expressive Clock (sandwiched cleanly behind foreground depth plane)
   int h1 = int(floor(uHours / 10.0));
   int h2 = int(mod(floor(uHours), 10.0));
   int m1 = int(floor(uMinutes / 10.0));
@@ -116,10 +151,25 @@ vec3 renderLockscreen(vec2 uv) {
   float clockMask = 1.0 - smoothstep(-0.004, 0.004, dClock);
   col = mix(col, uPrimary.rgb, clockMask);
 
-  // Foreground flat depth-segmented Material You ridge
-  float mNear = 0.31 + 0.115 * exp(-pow((uv.x - 0.50 + par.x * 0.6) * 3.4, 2.0))
-                     + 0.035 * sin(uv.x * 6.5 + 1.5 + par.x * 3.0);
-  float nearMask = 1.0 - smoothstep(mNear - 0.003, mNear + 0.003, uv.y);
+  // ---- FOREGROUND DEPTH-SEGMENTED LAYER (matches seed motif geometry) ----
+  float nearMask = 0.0;
+  if (uActiveSeed < 0.5) {
+    float mNear = 0.31 + 0.115 * exp(-pow((uv.x - 0.50 + par.x * 0.6) * 3.4, 2.0))
+                       + 0.035 * sin(uv.x * 6.5 + 1.5 + par.x * 3.0);
+    nearMask = 1.0 - smoothstep(mNear - 0.003, mNear + 0.003, uv.y);
+  } else if (uActiveSeed < 1.5) {
+    // Stepped cantilevered monolith terrace
+    float terrace = 0.30 + 0.085 * smoothstep(0.32, 0.38, uv.x + par.x * 0.35) + (uv.x - 0.5) * 0.16;
+    nearMask = 1.0 - smoothstep(terrace - 0.003, terrace + 0.003, uv.y);
+  } else if (uActiveSeed < 2.5) {
+    // Smooth layered twilight horizon curve
+    float horz = 0.33 + 0.072 * sin(uv.x * 3.2 - 0.5 + par.x * 2.2) + 0.025 * cos(uv.x * 6.0);
+    nearMask = 1.0 - smoothstep(horz - 0.003, horz + 0.003, uv.y);
+  } else {
+    // Sweeping acoustic wave crest
+    float crest = 0.32 + 0.078 * sin(uv.x * 5.0 + 0.8 + par.x * 2.6) + 0.030 * cos(uv.x * 8.4 - 0.4);
+    nearMask = 1.0 - smoothstep(crest - 0.003, crest + 0.003, uv.y);
+  }
   col = mix(col, uPrimaryContainer.rgb, nearMask);
 
   // Clean Material 3 date chip near top

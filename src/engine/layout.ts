@@ -5,6 +5,7 @@ import {
   NAV_ITEMS,
   PageTab,
   SECURITY_ROWS,
+  TEAM_CREDITS,
 } from '../data/content';
 import { FEATURE_FILTER_CHIPS, FeatureCategoryFilter } from '../data/featureSearch';
 import { KACA_ARCHETYPE_SPECS, KacaArchetype } from './kacaEngine';
@@ -53,6 +54,8 @@ export type HitTargetKind =
   | 'device-submit'
   | 'repo-row'
   | 'team-github'
+  | 'credit-row'
+  | 'footer-credits'
   | 'footer-github';
 
 export interface HitTarget {
@@ -175,11 +178,15 @@ export interface TeamLayout {
   readonly avatarRect: Rect;
   readonly githubBtn: Rect;
   readonly endY: number;
+  readonly creditsHeaderY: number;
+  readonly creditRows: readonly Rect[];
+  readonly creditsEndY: number;
 }
 
 export interface FooterLayout {
   readonly y: number;
   readonly dividerY: number;
+  readonly creditsBtn: Rect;
   readonly githubBtn: Rect;
   readonly telemetryPill: Rect;
 }
@@ -773,9 +780,21 @@ export function computePageLayout(
     bp === 'mobile'
       ? { x: contentX + 20, y: teamCardY + teamCardH - 58, w: contentW - 40, h: 42 }
       : { x: contentX + contentW - 24 - 146, y: teamCardY + Math.round((teamCardH - 42) * 0.5), w: 146, h: 42 };
-  const teamEndY = teamCardY + teamCardH + 28;
+  const teamEndY = teamCardY + teamCardH + 24;
 
-  const reposHeaderY = teamEndY + 34;
+  // ---- Team Tab: Credits & Acknowledgments (M3 Expressive Grouped List Card) ----
+  const creditsHeaderY = teamEndY + 26;
+  const creditRows: Rect[] = [];
+  let creditCurY = creditsHeaderY + 38;
+  const creditRowH = bp === 'mobile' ? 98 : 68;
+  const creditGap = 3;
+  for (let i = 0; i < TEAM_CREDITS.length; i++) {
+    creditRows.push({ x: contentX, y: creditCurY, w: contentW, h: creditRowH });
+    creditCurY += creditRowH + (i < TEAM_CREDITS.length - 1 ? creditGap : 0);
+  }
+  const creditsEndY = creditCurY + 20;
+
+  const reposHeaderY = creditsEndY + 32;
   const repoRows: Rect[] = [];
   let ry = reposHeaderY + 38;
   const repoRowH = bp === 'mobile' ? 76 : 60;
@@ -819,8 +838,14 @@ export function computePageLayout(
   const githubBtn: Rect = isHomeFullPage
     ? { x: contentX + contentW - 188, y: footerStart + 12, w: 188, h: 30 }
     : bp === 'mobile'
-      ? { x: contentX, y: footerContentY + 40, w: 196, h: 32 }
-      : { x: contentX, y: footerContentY + 28, w: 196, h: 28 };
+      ? { x: contentX, y: footerContentY + 40, w: 186, h: 32 }
+      : { x: contentX, y: footerContentY + 28, w: 186, h: 28 };
+
+  const creditsBtn: Rect = isHomeFullPage
+    ? { x: githubBtn.x - 84, y: footerStart + 12, w: 68, h: 30 }
+    : bp === 'mobile'
+      ? { x: githubBtn.x + githubBtn.w + 16, y: footerContentY + 40, w: 80, h: 32 }
+      : { x: githubBtn.x + githubBtn.w + 16, y: footerContentY + 28, w: 80, h: 28 };
 
   const totalHeight = isHomeFullPage ? h : Math.max(h, footerStart + footerH + 24);
 
@@ -929,10 +954,14 @@ export function computePageLayout(
       avatarRect,
       githubBtn: teamGithubBtn,
       endY: teamEndY,
+      creditsHeaderY,
+      creditRows,
+      creditsEndY,
     },
     footer: {
       y: footerContentY,
       dividerY: footerDividerY,
+      creditsBtn,
       githubBtn,
       telemetryPill,
     },
@@ -1103,6 +1132,18 @@ export function buildHitTargets(
       url: 'https://github.com/IRedDragonICY',
       cursor: 'pointer',
     });
+    for (let i = 0; i < layout.team.creditRows.length; i++) {
+      const credit = TEAM_CREDITS[i];
+      targets.push({
+        id: `credit-${credit?.id ?? i}`,
+        kind: 'credit-row',
+        rect: layout.team.creditRows[i],
+        fixed: false,
+        index: i,
+        url: credit?.url ?? 'https://github.com/Yasvara',
+        cursor: 'pointer',
+      });
+    }
     for (let i = 0; i < layout.releases.repoRows.length; i++) {
       targets.push({
         id: `repo-${i}`,
@@ -1175,6 +1216,13 @@ export function buildHitTargets(
       }
     }
   }
+  targets.push({
+    id: 'footer-credits',
+    kind: 'footer-credits',
+    rect: layout.footer.creditsBtn,
+    fixed: false,
+    cursor: 'pointer',
+  });
   targets.push({
     id: 'footer-github',
     kind: 'footer-github',

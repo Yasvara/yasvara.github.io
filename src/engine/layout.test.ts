@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildHitTargets, computePageLayout, hitTestLayout } from './layout';
-import { computeScrollChoreography } from './scroll';
-import { FALLBACK_REPOS, PageTab, parseTabFromPathname } from '../data/content';
+import { computeScrollChoreography, ScrollController } from './scroll';
+import { FALLBACK_REPOS, PageTab, parseTabFromPathname, TEAM_CREDITS } from '../data/content';
 
 test('parseTabFromPathname resolves Home, Features, Devices, and Team routes cleanly', () => {
   assert.equal(parseTabFromPathname('/'), 'home');
@@ -45,7 +45,9 @@ test('computePageLayout produces strictly ordered non-overlapping layouts across
         assert.ok(b.footerStart >= layout.lepasGames.endY, `${w}x${h} devices footer after lepas table`);
       } else if (tab === 'team') {
         assert.ok(layout.team.headerY > layout.pageHeader.endY, `${w}x${h} team after header`);
-        assert.ok(layout.releases.reposHeaderY > layout.team.endY, `${w}x${h} repos after team`);
+        assert.equal(layout.team.creditRows.length, TEAM_CREDITS.length, `${w}x${h} all credits rendered`);
+        assert.ok(layout.team.creditsHeaderY > layout.team.card.y + layout.team.card.h, `${w}x${h} credits after maintainer`);
+        assert.ok(layout.releases.reposHeaderY > layout.team.creditsEndY, `${w}x${h} repos after credits`);
         assert.ok(b.footerStart >= b.releasesEnd, `${w}x${h} team footer after repos`);
       }
 
@@ -56,17 +58,57 @@ test('computePageLayout produces strictly ordered non-overlapping layouts across
   }
 });
 
-test('computeScrollChoreography tracks Features framefx chapters and Home hero accurately', () => {
+test('computeScrollChoreography tracks Features framefx chapters and Home hero accurately without zero-travel snap', () => {
   const homeLayout = computePageLayout(1440, 900, FALLBACK_REPOS.length, 'home');
   const start = computeScrollChoreography(0, 900, homeLayout.bounds);
   assert.equal(start.activeAct, 1);
   assert.equal(start.heroProgress, 0);
+
+  // Even a tiny positive scroll value on single-viewport Home must never snap heroProgress 0 -> 1
+  const nudged = computeScrollChoreography(2, 900, homeLayout.bounds);
+  assert.equal(nudged.heroProgress, 0);
+  const nudgedLarge = computeScrollChoreography(48, 900, homeLayout.bounds);
+  assert.equal(nudgedLarge.heroProgress, 0);
 
   const featuresLayout = computePageLayout(1440, 900, FALLBACK_REPOS.length, 'features');
   const archMidY = (featuresLayout.bounds.archStart + featuresLayout.bounds.archEnd - 900) * 0.5;
   const archMid = computeScrollChoreography(archMidY, 900, featuresLayout.bounds);
   assert.equal(archMid.activeAct, 2);
   assert.ok(archMid.archChapterFloat > 1.2 && archMid.archChapterFloat < 1.8);
+});
+
+test('ScrollController stays rock-solid on single-viewport pages and smoothly clamps directional overshoot on tall pages', () => {
+  const sc = new ScrollController();
+  sc.setBounds(900, 900);
+  assert.equal(sc.maxScroll, 0);
+
+  sc.addWheelDelta(120);
+  assert.equal(sc.y, 0);
+  assert.equal(sc.targetY, 0);
+  assert.equal(sc.overshoot, 0);
+  assert.equal(sc.renderY, 0);
+
+  sc.addWheelDelta(-120);
+  assert.equal(sc.renderY, 0);
+
+  sc.beginTouchDrag();
+  sc.moveTouchDrag(60);
+  sc.moveTouchDrag(-60);
+  sc.endTouchDrag();
+  assert.equal(sc.renderY, 0);
+
+  // Scrollable page: top overshoot stays <= 0, normal scroll clears overshoot, bottom overshoot stays >= 0
+  sc.setBounds(2400, 900);
+  assert.equal(sc.maxScroll, 1500);
+  sc.addWheelDelta(-120);
+  assert.ok(sc.overshoot <= 0 && sc.overshoot >= -28);
+  sc.addWheelDelta(120);
+  assert.equal(sc.targetY, 120);
+  assert.equal(sc.overshoot, 0);
+
+  sc.scrollTo(1500, true);
+  sc.addWheelDelta(120);
+  assert.ok(sc.overshoot >= 0 && sc.overshoot <= 28);
 });
 
 test('hitTestLayout resolves nav tabs, feature search/chips, seed dots, and tab-scoped Bento/Team targets accurately', () => {
@@ -145,7 +187,7 @@ test('hitTestLayout resolves nav tabs, feature search/chips, seed dots, and tab-
   assert.equal(resHit?.kind, 'feature-result');
   assert.equal(resHit?.index, 0);
 
-  // Team tab resolves maintainer card
+  // Team tab resolves maintainer card and all 4 credits (LineageOS, Duck-Detector-Refactoring, Evoker, KOWX712)
   const teamLayout = computePageLayout(1440, 900, FALLBACK_REPOS.length, 'team');
   const teamTargets = buildHitTargets(teamLayout, FALLBACK_REPOS, false);
   const teamHit = hitTestLayout(
@@ -162,6 +204,84 @@ test('hitTestLayout resolves nav tabs, feature search/chips, seed dots, and tab-
     0,
   );
   assert.equal(teamHit?.kind, 'team-github');
+
+  assert.deepEqual(
+    TEAM_CREDITS.map((c) => c.id),
+    ['aosp', 'clo', 'lineageos', 'kernelsu', 'duck-toolbox', 'duck-detector', 'evoker', 'kowx712'],
+  );
+  assert.equal(TEAM_CREDITS.find((c) => c.id === 'lineageos')?.role, 'Device Bringup');
+  assert.equal(TEAM_CREDITS.find((c) => c.id === 'kernelsu')?.url, 'https://github.com/tiann/KernelSU');
+  assert.equal(TEAM_CREDITS.find((c) => c.id === 'duck-toolbox')?.url, 'https://github.com/eltavine/Duck-ToolBox');
+
+  const ksuRow = teamLayout.team.creditRows[3];
+  const ksuHit = hitTestLayout(
+    ksuRow.x + 40,
+    ksuRow.y + 24,
+    0,
+    teamLayout,
+    teamTargets,
+    false,
+    0,
+    false,
+    0,
+    false,
+    0,
+  );
+  assert.equal(ksuHit?.kind, 'credit-row');
+  assert.equal(ksuHit?.url, 'https://github.com/tiann/KernelSU');
+
+  const rkpRow = teamLayout.team.creditRows[4];
+  const rkpHit = hitTestLayout(
+    rkpRow.x + 40,
+    rkpRow.y + 24,
+    0,
+    teamLayout,
+    teamTargets,
+    false,
+    0,
+    false,
+    0,
+    false,
+    0,
+  );
+  assert.equal(rkpHit?.kind, 'credit-row');
+  assert.equal(rkpHit?.url, 'https://github.com/eltavine/Duck-ToolBox');
+
+  const kowxRow = teamLayout.team.creditRows[7];
+  const kowxHit = hitTestLayout(
+    kowxRow.x + 40,
+    kowxRow.y + 24,
+    0,
+    teamLayout,
+    teamTargets,
+    false,
+    0,
+    false,
+    0,
+    false,
+    0,
+  );
+  assert.equal(kowxHit?.kind, 'credit-row');
+  assert.equal(kowxHit?.url, 'https://keybox.kowx712.cc/');
+
+  // Footer Credits link resolves cleanly on Home
+  const homeLayout = computePageLayout(1440, 900, FALLBACK_REPOS.length, 'home');
+  const homeTargets = buildHitTargets(homeLayout, FALLBACK_REPOS, false);
+  const crBtn = homeLayout.footer.creditsBtn;
+  const footerCreditHit = hitTestLayout(
+    crBtn.x + crBtn.w * 0.5,
+    crBtn.y + crBtn.h * 0.5,
+    0,
+    homeLayout,
+    homeTargets,
+    false,
+    0,
+    false,
+    0,
+    false,
+    0,
+  );
+  assert.equal(footerCreditHit?.kind, 'footer-credits');
 });
 
 test('mobile layout includes 4-tab floating bottom toolbar + squircle FAB within 15% sticky viewport cap', () => {

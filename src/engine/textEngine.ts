@@ -41,12 +41,14 @@ uniform vec2 uViewport;
 out vec2 vUv;
 out vec4 vColor;
 out vec2 vScreenPx;
+out vec2 vGlyphCenterPx;
 out vec4 vClipRect;
 
 void main() {
   vec2 corner = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1));
   vec2 px = aDestRect.xy + corner * aDestRect.zw;
   vScreenPx = px;
+  vGlyphCenterPx = aDestRect.xy + aDestRect.zw * 0.5;
   vUv = mix(aUvRect.xy, aUvRect.zw, corner);
   vColor = aColor;
   vClipRect = aClipRect;
@@ -65,9 +67,13 @@ precision highp float;
 in vec2 vUv;
 in vec4 vColor;
 in vec2 vScreenPx;
+in vec2 vGlyphCenterPx;
 in vec4 vClipRect;
 
+uniform vec2 uViewport;
 uniform sampler2D uAtlas;
+uniform sampler2D uBackdropBlur;
+uniform vec4 uAdaptiveParams; // (enabled, glassBaseLuma, glassTintMix, 0.0)
 
 out vec4 fragColor;
 
@@ -84,7 +90,43 @@ void main() {
   }
   float alpha = texture(uAtlas, vUv).a;
   if (alpha < 0.01) discard;
-  fragColor = vec4(vColor.rgb, vColor.a * alpha);
+
+  vec3 ink = vColor.rgb;
+  float outAlpha = vColor.a;
+  if (uAdaptiveParams.x > 0.5) {
+    vec2 invVp = 1.0 / max(uViewport, vec2(1.0));
+    vec2 cuv = clamp(vec2(vGlyphCenterPx.x * invVp.x, 1.0 - vGlyphCenterPx.y * invVp.y), vec2(0.002), vec2(0.998));
+    // 5-tap word-coherent horizontal window (+/-36px) prevents mid-word color splits over busy game UI/photos
+    float d1 = 18.0 * invVp.x;
+    float d2 = 36.0 * invVp.x;
+    vec3 bg =
+      texture(uBackdropBlur, cuv).rgb * 0.30 +
+      texture(uBackdropBlur, clamp(cuv - vec2(d1, 0.0), vec2(0.002), vec2(0.998))).rgb * 0.22 +
+      texture(uBackdropBlur, clamp(cuv + vec2(d1, 0.0), vec2(0.002), vec2(0.998))).rgb * 0.22 +
+      texture(uBackdropBlur, clamp(cuv - vec2(d2, 0.0), vec2(0.002), vec2(0.998))).rgb * 0.13 +
+      texture(uBackdropBlur, clamp(cuv + vec2(d2, 0.0), vec2(0.002), vec2(0.998))).rgb * 0.13;
+    float bgY = dot(bg, vec3(0.2126, 0.7152, 0.0722));
+    float effY = mix(bgY, uAdaptiveParams.y, uAdaptiveParams.z);
+    float inkY = dot(ink, vec3(0.2126, 0.7152, 0.0722));
+    float chroma = max(ink.r, max(ink.g, ink.b)) - min(ink.r, min(ink.g, ink.b));
+
+    if (inkY < 0.52) {
+      // Decisive WCAG perceptual crossover (0.49..0.53): never stalls in low-contrast 50% gray!
+      float darkBg = 1.0 - smoothstep(0.49, 0.53, effY);
+      float targetLuma = mix(1.0, 0.88, clamp(inkY / 0.48, 0.0, 1.0));
+      vec3 liftedAccent = mix(vec3(targetLuma), clamp(ink * 2.1 + vec3(0.38), 0.0, 1.0), clamp(chroma * 2.4, 0.0, 0.85));
+      ink = mix(ink, liftedAccent, darkBg);
+      outAlpha = min(1.0, outAlpha + (1.0 - outAlpha) * 0.62 * darkBg);
+    } else {
+      // Decisive WCAG perceptual crossover for dark-mode white ink passing over bright scenes
+      float brightBg = smoothstep(0.52, 0.56, effY);
+      float targetLuma = mix(0.20, 0.06, clamp((inkY - 0.52) / 0.48, 0.0, 1.0));
+      vec3 deepenedAccent = mix(vec3(targetLuma), ink * 0.34, clamp(chroma * 2.4, 0.0, 0.85));
+      ink = mix(ink, deepenedAccent, brightBg);
+    }
+  }
+
+  fragColor = vec4(ink, outAlpha * alpha);
 }
 `;
 
@@ -129,6 +171,12 @@ export class TextEngine {
   private readonly texture: WebGLTexture;
   private readonly uViewportLoc: WebGLUniformLocation | null;
   private readonly uAtlasLoc: WebGLUniformLocation | null;
+  private readonly uBackdropBlurLoc: WebGLUniformLocation | null;
+  private readonly uAdaptiveParamsLoc: WebGLUniformLocation | null;
+
+  private adaptiveBlurTex: WebGLTexture | null = null;
+  private adaptiveGlassBaseLuma = 0.96;
+  private adaptiveGlassTintMix = 0.14;
 
   private readonly data: Float32Array;
   private count = 0;
@@ -151,6 +199,8 @@ export class TextEngine {
     this.program = createProgram(gl, TEXT_VS, TEXT_FS, 'text-atlas');
     this.uViewportLoc = gl.getUniformLocation(this.program, 'uViewport');
     this.uAtlasLoc = gl.getUniformLocation(this.program, 'uAtlas');
+    this.uBackdropBlurLoc = gl.getUniformLocation(this.program, 'uBackdropBlur');
+    this.uAdaptiveParamsLoc = gl.getUniformLocation(this.program, 'uAdaptiveParams');
 
     this.data = new Float32Array(MAX_GLYPH_QUADS * FLOATS_PER_QUAD);
 
@@ -396,6 +446,16 @@ export class TextEngine {
     return lines;
   }
 
+  public setAdaptiveBackdrop(
+    blurTex: WebGLTexture | null,
+    glassBaseLuma = 0.96,
+    glassTintMix = 0.14,
+  ): void {
+    this.adaptiveBlurTex = blurTex;
+    this.adaptiveGlassBaseLuma = glassBaseLuma;
+    this.adaptiveGlassTintMix = glassTintMix;
+  }
+
   public begin(): void {
     this.count = 0;
   }
@@ -499,6 +559,23 @@ export class TextEngine {
     gl.useProgram(this.program);
     gl.uniform2f(this.uViewportLoc, viewportW, viewportH);
     gl.uniform1i(this.uAtlasLoc, 0);
+
+    if (this.adaptiveBlurTex) {
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, this.adaptiveBlurTex);
+      gl.uniform1i(this.uBackdropBlurLoc, 1);
+      gl.uniform4f(
+        this.uAdaptiveParamsLoc,
+        1.0,
+        this.adaptiveGlassBaseLuma,
+        this.adaptiveGlassTintMix,
+        0.0,
+      );
+      gl.activeTexture(gl.TEXTURE0);
+    } else {
+      gl.uniform1i(this.uBackdropBlurLoc, 0);
+      gl.uniform4f(this.uAdaptiveParamsLoc, 0.0, 0.96, 0.14, 0.0);
+    }
 
     gl.bindVertexArray(this.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
