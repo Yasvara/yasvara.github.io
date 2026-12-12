@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   assembleYasvaraWasm,
+  SDF_FLOATS_PER_INSTANCE,
   SIMD_HIT_GROUP_FLOATS,
   SIMD_SPRING_GROUP_FLOATS,
   YasvaraWasmKernel,
@@ -13,10 +14,10 @@ test('hand-written WAT scalar kernel validates and stays under 1 KiB', () => {
   assert.ok(bytes.byteLength > 200 && bytes.byteLength < 1024, `expected scalar WAT binary < 1 KiB, got ${bytes.byteLength}B`);
 });
 
-test('hand-written WAT SIMD 128-bit kernel validates and stays under 2 KiB', () => {
+test('hand-written WAT SIMD 128-bit kernel validates and stays compact under 4 KiB', () => {
   const bytes = assembleYasvaraWasm(true);
   assert.equal(WebAssembly.validate(bytes as BufferSource), true, 'SIMD 128-bit WASM binary must pass WebAssembly.validate');
-  assert.ok(bytes.byteLength > 900 && bytes.byteLength < 2048, `expected SIMD WAT binary < 2 KiB, got ${bytes.byteLength}B`);
+  assert.ok(bytes.byteLength > 1500 && bytes.byteLength < 4096, `expected SIMD128 WAT binary < 4 KiB, got ${bytes.byteLength}B`);
   const k = new YasvaraWasmKernel();
   assert.equal(k.simdEnabled, true, 'runtime should enable W3C SIMD 128-bit path');
 });
@@ -42,7 +43,6 @@ test('WAT SIMD step_springs_simd4 converges 4 springs in parallel', () => {
   assert.equal(k.simdEnabled, true);
   const mem = k.simdSpringMem;
   const targets = [1.0, -0.5, 2.5, 0.25];
-  // Group 0 layout: val[4], vel[4], tgt[4], k[4], d[4], m[4]
   mem.set([0, 0, 0, 0], 0);
   mem.set([0, 0, 0, 0], 4);
   mem.set(targets, 8);
@@ -82,14 +82,14 @@ test('WAT step_scroll eases smoothly and decays overshoot to zero', () => {
   assert.equal(k.scrollMem[3], 0);
 });
 
-test('WAT SIMD64x2 step_scroll_f64x2 eases 64-bit scroll and overshoot in parallel', () => {
+test('WAT SIMD128 step_scroll_f64x2 eases 64-bit scroll and overshoot in parallel', () => {
   const k = new YasvaraWasmKernel();
   assert.equal(k.simdEnabled, true);
-  k.scrollMemF64[0] = 0;    // renderY
-  k.scrollMemF64[1] = 48;   // overshoot
-  k.scrollMemF64[2] = 1280; // targetY
-  k.scrollMemF64[3] = 0;    // overshootTarget
-  k.scrollMemF64[4] = 0;    // velocity
+  k.scrollMemF64[0] = 0;
+  k.scrollMemF64[1] = 48;
+  k.scrollMemF64[2] = 1280;
+  k.scrollMemF64[3] = 0;
+  k.scrollMemF64[4] = 0;
 
   let active = true;
   let steps = 0;
@@ -103,9 +103,100 @@ test('WAT SIMD64x2 step_scroll_f64x2 eases 64-bit scroll and overshoot in parall
   assert.equal(k.scrollMemF64[4], 0);
 });
 
+test('WAT SIMD128 step_cursor_f64x2 stays unconditionally stable at both 120Hz and 25fps', () => {
+  const k = new YasvaraWasmKernel();
+  assert.equal(k.simdEnabled, true);
+  for (const dt of [1 / 120, 1 / 25]) {
+    k.cursorMemF64.set([0, 0, 0, 0, 640, 360, 14, 0, 20, 1, 0, 0, 1, 1], 0);
+    let active = true;
+    let steps = 0;
+    while (active && steps < 300) {
+      active = k.stepCursorF64x2(dt, 620, 44, false);
+      steps++;
+    }
+    assert.equal(active, false, `cursor spring must settle cleanly at dt=${dt}`);
+    assert.equal(k.cursorMemF64[0], 640);
+    assert.equal(k.cursorMemF64[1], 360);
+    assert.equal(k.cursorMemF64[6], 20);
+    assert.equal(k.cursorMemF64[7], 1);
+    assert.equal(k.cursorMemF64[10], 1);
+  }
+});
+
+test('WAT SIMD128 step_kaca_parallax_f64x2 and compute_kaca_light_f64x2 settle and normalize accurately', () => {
+  const k = new YasvaraWasmKernel();
+  assert.equal(k.simdEnabled, true);
+  k.kacaParallaxMemF64.set([0, 0, 0.75, -0.5, 0, 0, 400, 250, 0, 0, 1, 0], 0);
+
+  let active = true;
+  let steps = 0;
+  while (active && steps < 400) {
+    active = k.stepKacaParallaxF64x2(1 / 60, false);
+    steps++;
+  }
+  assert.equal(active, false);
+  assert.equal(k.kacaParallaxMemF64[0], 0.75);
+  assert.equal(k.kacaParallaxMemF64[1], -0.5);
+  assert.equal(k.kacaParallaxMemF64[4], 400);
+  assert.equal(k.kacaParallaxMemF64[5], 250);
+  assert.equal(k.kacaParallaxMemF64[8], 1);
+
+  k.computeKacaLightF64x2(0.5, -0.25);
+  const lx = k.kacaLightMemF64[0];
+  const ly = k.kacaLightMemF64[1];
+  assert.ok(Math.abs(Math.hypot(lx, ly) - 1.0) < 1e-5, 'light vector must be unit normalized');
+});
+
+test('WAT SIMD128 cull_and_pack_sdf_simd128 culls offscreen instances and compacts 112B structs via v128', () => {
+  const k = new YasvaraWasmKernel();
+  assert.equal(k.simdEnabled, true);
+  const buf = k.sdfBuffer;
+  buf.fill(0);
+
+  const writeInst = (idx: number, x: number, y: number, w: number, h: number, tag: number) => {
+    const o = idx * SDF_FLOATS_PER_INSTANCE;
+    buf[o + 0] = x;
+    buf[o + 1] = y;
+    buf[o + 2] = w;
+    buf[o + 3] = h;
+    buf[o + 27] = tag; // last float of 112-byte instance to verify full 7x v128 copy
+  };
+
+  writeInst(0, -400, 100, 100, 50, 101); // offscreen left -> CULLED
+  writeInst(1, 120, 200, 300, 80, 202);  // visible -> KEPT at slot 0
+  writeInst(2, 100, -300, 100, 50, 303); // offscreen top -> CULLED
+  writeInst(3, 1600, 200, 120, 60, 404); // offscreen right -> CULLED
+  writeInst(4, 500, 1100, 120, 60, 505); // offscreen bottom -> CULLED
+  writeInst(5, 1410, 880, 100, 50, 606); // barely inside +36 margin -> KEPT at slot 1
+
+  const visible = k.cullAndPackSdfSimd128(6, 1440, 900, 36);
+  assert.equal(visible, 2, 'exactly 2 of 6 instances should survive SIMD128 frustum culling');
+  assert.equal(buf[0 * SDF_FLOATS_PER_INSTANCE + 0], 120);
+  assert.equal(buf[0 * SDF_FLOATS_PER_INSTANCE + 27], 202);
+  assert.equal(buf[1 * SDF_FLOATS_PER_INSTANCE + 0], 1410);
+  assert.equal(buf[1 * SDF_FLOATS_PER_INSTANCE + 27], 606);
+});
+
+test('WAT SIMD128 solve_kaca_craft_simd128 evaluates 4-lane formation curves in f32x4', () => {
+  const k = new YasvaraWasmKernel();
+  assert.equal(k.simdEnabled, true);
+
+  k.solveKacaCraftSimd128(0.0, 1.0);
+  assert.ok(Math.abs(k.kacaUniformMemF32[0] - 0.0) < 1e-5);
+  assert.ok(Math.abs(k.kacaUniformMemF32[1] - 0.14) < 1e-4);
+  assert.ok(Math.abs(k.kacaUniformMemF32[2] - 0.28) < 1e-4);
+  assert.ok(Math.abs(k.kacaUniformMemF32[3] - 0.65) < 1e-4);
+
+  k.solveKacaCraftSimd128(1.0, 1.0);
+  assert.ok(Math.abs(k.kacaUniformMemF32[0] - 1.0) < 1e-5);
+  assert.ok(Math.abs(k.kacaUniformMemF32[1] - 1.0) < 1e-4);
+  assert.ok(Math.abs(k.kacaUniformMemF32[2] - 1.0) < 1e-4);
+  assert.ok(Math.abs(k.kacaUniformMemF32[3] - 0.0) < 1e-5);
+  assert.ok(Math.abs(k.kacaUniformMemF32[4] - 0.0) < 1e-5);
+});
+
 test('WAT scalar hit_test returns top-most overlapping rect index or -1', () => {
   const k = new YasvaraWasmKernel();
-  // Rect 0: [10, 10, 100, 100], Rect 1: [50, 50, 100, 100]
   k.hitMem.set([10, 10, 100, 100, 50, 50, 100, 100], 0);
   assert.equal(k.hitTest(20, 20, 2), 0);
   assert.equal(k.hitTest(60, 60, 2), 1);
@@ -119,15 +210,11 @@ test('WAT SIMD hit_test_simd4 scans 4 AABBs per v128 vector in top-most order', 
   const m = k.simdHitMem;
   m.fill(0);
 
-  // Group 0 (indices 0..3):
-  // 0: [10,10..110,110], 1: [50,50..150,150], 2: [200,10..300,110], 3: [250,10..350,110]
-  m.set([10, 50, 200, 250], 0);   // x0
-  m.set([10, 50, 10, 10], 4);     // y0
-  m.set([110, 150, 300, 350], 8); // x1
-  m.set([110, 150, 110, 110], 12);// y1
+  m.set([10, 50, 200, 250], 0);
+  m.set([10, 50, 10, 10], 4);
+  m.set([110, 150, 300, 350], 8);
+  m.set([110, 150, 110, 110], 12);
 
-  // Group 1 (index 4 + 3 invalid tail lanes):
-  // 4: [60,60..90,90] overlaps 0 and 1
   m.set([60, 1e9, 1e9, 1e9], 16);
   m.set([60, 1e9, 1e9, 1e9], 20);
   m.set([90, -1e9, -1e9, -1e9], 24);

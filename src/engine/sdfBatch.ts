@@ -1,6 +1,7 @@
 import { createProgram } from './glUtils';
 import type { KacaUniformParams } from './kacaEngine';
 import { RGBA } from './m3Color';
+import type { OpticalCursorSnapshot } from './opticalCursor';
 import { getYasvaraWasmKernel, SDF_FLOATS_PER_INSTANCE, SDF_MAX_INSTANCES } from './wasmKernel';
 
 const MAX_INSTANCES = SDF_MAX_INSTANCES;
@@ -12,6 +13,7 @@ export const enum SdfShapeType {
   LiquidMetaball = 2,
   Icon = 3,
   PerCornerRect = 4,
+  OpticalCursor = 5,
 }
 
 export const enum SdfIconId {
@@ -45,6 +47,8 @@ export interface SdfInstanceOptions {
   morphFactor?: number;
   /** Kaca optical glass intensity [0..1] for RoundedRect / PerCornerRect / LiquidMetaball. */
   glass?: number;
+  /** Thick deep-tinted optical crystal glass intensity [0..1] for primary CTAs & accent medallions. */
+  thickGlass?: number;
   fill: RGBA;
   stroke?: RGBA;
   rippleX?: number;
@@ -89,10 +93,11 @@ out vec4 vExtra;
 
 void main() {
   vec2 corner = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1));
-  // Expand quad for crisp AA, liquid metaball overhang, or wide feathered analytical glass elevation shadow (0 extra draw calls)
+  // Expand quad for crisp AA, optical cursor lens halo, metaball overhang, or tightened glass caustic shadow
+  bool isCursor = aParams.z > 4.5;
   bool isMetaball = aParams.z > 1.5 && aParams.z < 2.5;
-  bool isGlassQuad = (aParams.z < 0.5 || aParams.z > 3.5 || isMetaball) && aParams.w > 0.01;
-  float pad = isMetaball ? 24.0 : (isGlassQuad ? 22.0 : 3.0);
+  bool isGlassQuad = (aParams.z < 0.5 || (aParams.z > 3.5 && aParams.z < 4.5) || isMetaball) && aParams.w > 0.01;
+  float pad = isCursor ? 24.0 : (isMetaball ? 28.0 : (isGlassQuad ? clamp(min(aRect.z, aRect.w) * 0.44, 12.0, 28.0) : 3.0));
   vec2 rectPos = aRect.xy - vec2(pad);
   vec2 rectSize = aRect.zw + vec2(pad * 2.0);
   vec2 px = rectPos + corner * rectSize;
@@ -141,6 +146,7 @@ uniform vec4 uKacaColor;       // (lumaFloor, lumaCeiling, labClampMix, tintAlph
 uniform vec4 uKacaLinearLight; // (r, g, b, a) for HyperOS 4 LINEAR_LIGHT
 uniform vec2 uKacaLightDir;    // normalized dynamic light direction driven by WallpaperParallax
 uniform vec3 uKacaPointer;     // (pointerPxX, pointerPxY, pointerAlpha 0..1) for physical specular rim tracking
+uniform vec4 uKacaCursor;      // (lensRadiusPx, press, modeCode, active01) for 3D mirror reflection inside glass
 uniform vec4 uAdaptiveIcon;    // (enabled, glassBaseLuma, glassTintMix, 0.0) for dynamic icon contrast on glass
 
 out vec4 fragColor;
@@ -457,6 +463,8 @@ vec3 applyKacaDither(vec2 xy, vec3 rgb, float amp) {
 // - Calibrated Abbe crown-glass 3-wavelength Cauchy dispersion (jewel-crisp micro-fringes, zero messy RGB text ghosts)
 // - Physically-based GGX microfacet specular (studio skylights + 3D hovering cursor light + internal TIR back-face bounce!)
 // - Ultra-fast adaptive bandwidth: 1-2 texture fetches in flat interior, 3 fetches in curved bevel rim
+// True 5-Wavelength Spectral Cauchy Dispersion (Red 656nm -> Amber 587nm -> Green 546nm -> Cyan 486nm -> Blue/Violet 436nm)
+// Sums to exact (1.0, 1.0, 1.0) so neutral whites stay pure; fast 1-fetch path across flat distortion-free interiors!
 vec3 sampleCauchy3(
   sampler2D tex,
   vec2 baseUv,
@@ -465,14 +473,19 @@ vec3 sampleCauchy3(
   float dispWeight
 ) {
   vec2 centerUv = clamp(baseUv + refractUv, vec2(0.001), vec2(0.999));
-  // Fast 1-fetch path across flat interior where dispersion is zero
   if (dispWeight < 0.005 || dot(dispUv, dispUv) < 1e-8) {
     return texture(tex, centerUv).rgb;
   }
-  // Physical asymmetric Cauchy glass dispersion (blue bends ~18% stronger than red per 1/lambda^2)
-  float r = texture(tex, clamp(baseUv + refractUv - dispUv * 0.90, vec2(0.001), vec2(0.999))).r;
-  float g = texture(tex, centerUv).g;
-  float b = texture(tex, clamp(baseUv + refractUv + dispUv * 1.18, vec2(0.001), vec2(0.999))).b;
+  vec3 cR  = texture(tex, clamp(baseUv + refractUv - dispUv * 1.05, vec2(0.001), vec2(0.999))).rgb;
+  vec3 cY  = texture(tex, clamp(baseUv + refractUv - dispUv * 0.48, vec2(0.001), vec2(0.999))).rgb;
+  vec3 cG  = texture(tex, centerUv).rgb;
+  vec3 cC  = texture(tex, clamp(baseUv + refractUv + dispUv * 0.56, vec2(0.001), vec2(0.999))).rgb;
+  vec3 cB  = texture(tex, clamp(baseUv + refractUv + dispUv * 1.24, vec2(0.001), vec2(0.999))).rgb;
+
+  // Normalized CIE-like spectral tristimulus weights (exact sum = 1.0 per RGB channel)
+  float r = cR.r * 0.46 + cY.r * 0.38 + cG.r * 0.16;
+  float g = cY.g * 0.24 + cG.g * 0.52 + cC.g * 0.24;
+  float b = cG.b * 0.12 + cC.b * 0.40 + cB.b * 0.48;
   return vec3(r, g, b);
 }
 
@@ -499,6 +512,66 @@ vec3 sampleStudioEnv(vec3 R, vec2 lightDir, float isDark) {
   vec3 env = mix(gndCol, skyCol, skyGrad);
   env += (isDark > 0.5 ? vec3(0.14, 0.18, 0.24) : vec3(0.08, 0.09, 0.11)) * horizonBand * rTilt;
   return env + vec3(1.0) * (keyWindow * (isDark > 0.5 ? 0.62 : 0.48) + fillWindow * (isDark > 0.5 ? 0.26 : 0.20));
+}
+
+// True 3D Ray-Plane Mirror Reflection of the Optical Crystal Cursor curving & prism-splitting inside glass
+vec3 applyCursorMirrorReflection(
+  vec3 rgb,
+  vec2 screenPx,
+  vec3 N,
+  vec3 R,
+  float bevelCurve,
+  float fresnel,
+  float isDark,
+  float glassStrength
+) {
+  float activeAlpha = uKacaPointer.z * uKacaCursor.w;
+  if (activeAlpha <= 0.004) return rgb;
+
+  vec2 dCursor = screenPx - uKacaPointer.xy;
+  if (dot(dCursor, dCursor) > 13500.0) return rgb;
+
+  // Intersect 3D reflected ray R = reflect(-V, N) with cursor hover plane z = zHover
+  float zHover = mix(15.0, 9.5, uKacaCursor.y);
+  vec2 reflHit = screenPx + (R.xy / max(abs(R.z), 0.32)) * zHover;
+  vec2 delta = reflHit - uKacaPointer.xy;
+
+  // Curved-bevel chromatic prism RGB split along surface normal N.xy
+  float nLen = length(N.xy);
+  float prismSplit = nLen * bevelCurve * 3.4;
+  vec2 prismAxis = nLen > 0.001 ? (N.xy / nLen) : vec2(0.7071, 0.7071);
+
+  float ringR = max(8.0, uKacaCursor.x * 0.96);
+  float ringW = mix(1.95, 2.75, bevelCurve);
+
+  float dR = abs(length(delta + prismAxis * prismSplit) - ringR);
+  float dG = abs(length(delta) - ringR);
+  float dB = abs(length(delta - prismAxis * prismSplit) - ringR);
+
+  vec3 ringSpectrum = vec3(
+    exp(-pow(dR / ringW, 2.0)),
+    exp(-pow(dG / ringW, 2.0)),
+    exp(-pow(dB / ringW, 2.0))
+  );
+
+  float distDelta = length(delta);
+  float coreRefl = exp(-dot(delta, delta) / 20.0);
+  float discRefl = (1.0 - smoothstep(ringR * 0.72, ringR * 1.15, distDelta)) * (0.14 + 0.28 * bevelCurve);
+
+  float mirrorStrength = activeAlpha * glassStrength * (0.30 + 0.70 * clamp(fresnel * 1.85 + bevelCurve * 0.65, 0.0, 1.0));
+  if (isDark > 0.5) {
+    vec3 reflAdd = (ringSpectrum * 0.54 + vec3(coreRefl * 0.36 + discRefl * 0.14)) * mirrorStrength;
+    return clamp(rgb + reflAdd, 0.0, 1.0);
+  } else {
+    float outerHalo = exp(-pow((distDelta - (ringR + 1.8)) / 2.2, 2.0)) * mirrorStrength;
+    rgb = mix(rgb, rgb * vec3(0.74, 0.82, 0.88), clamp(outerHalo * 0.38, 0.0, 0.32));
+    vec3 prismCol = vec3(1.0, 0.72, 0.44) * ringSpectrum.r
+                  + vec3(0.96, 0.99, 1.0) * ringSpectrum.g
+                  + vec3(0.42, 0.84, 1.0) * ringSpectrum.b;
+    vec3 highlightCol = mix(vec3(1.0), clamp(prismCol, 0.0, 1.0), clamp(bevelCurve * 0.78, 0.0, 0.78));
+    float lumaMask = clamp(max(ringSpectrum.g, max(ringSpectrum.r, ringSpectrum.b)) * 0.62 + coreRefl * 0.42 + discRefl * 0.18, 0.0, 0.86);
+    return mix(rgb, highlightCol, clamp(lumaMask * mirrorStrength, 0.0, 0.72));
+  }
 }
 
 vec3 evaluateKacaGlass(
@@ -528,9 +601,14 @@ vec3 evaluateKacaGlass(
 
   vec2 s = sign(localPx);
   vec2 normal;
+  // Analytical curved-corner curvature weight (0 along straight flats, smoothly peaking to 1 across rounded corner arcs)
+  float cornerCurvature = 0.0;
   if (inCorner) {
     vec2 grad = isQuartic ? (s * qPos * qPos * qPos) : (s * qPos);
     normal = grad * inversesqrt(max(dot(grad, grad), 1e-10));
+    float qLen2 = max(dot(qPos, qPos), 1e-6);
+    float diagFocus = clamp((2.0 * qPos.x * qPos.y) / qLen2, 0.0, 1.0);
+    cornerCurvature = smoothstep(0.02, 0.52, diagFocus);
   } else if (dot(qPos, qPos) > 1e-8) {
     normal = s * (qPos * inversesqrt(dot(qPos, qPos)));
   } else {
@@ -549,8 +627,8 @@ vec3 evaluateKacaGlass(
   if (shaderPath < 1.5) {
     float frostBevel = (1.0 - smoothstep(0.0, 15.0, distFromEdge)) * glassStrength;
     vec2 frostRefr = vec2(-normal.x * invVp.x, normal.y * invVp.y) * (6.2 * frostBevel);
-    vec2 frostDisp = vec2(-normal.x * invVp.x, normal.y * invVp.y) * (2.2 * frostBevel);
-    vec3 rgb = sampleCauchy3(uBackdropBlur, uv, frostRefr, frostDisp, frostBevel);
+    vec2 frostDisp = vec2(-normal.x * invVp.x, normal.y * invVp.y) * (1.5 * frostBevel * (0.2 + 0.8 * cornerCurvature));
+    vec3 rgb = sampleCauchy3(uBackdropBlur, uv, frostRefr, frostDisp, frostBevel * cornerCurvature);
     rgb = applyKacaVibrancy(rgb, uKacaOptical.z);
 
     if (uKacaLinearLight.a > 0.001) {
@@ -587,146 +665,516 @@ vec3 evaluateKacaGlass(
     return applyKacaDither(screenPx, rgb, 0.65 / 255.0);
   }
 
-  // ---- PATH 2: PHYSICALLY-BASED REFRACTIVE LIQUID GLASS v5 (3D PERSPECTIVE + GGX OPTICS) ----
-  float bevelW = clamp(minHalf * uKacaMode.w, 13.0, 28.0);
+  // ---- PATH 2: OPTICAL BOROSILICATE CLEAR LIQUID GLASS (SCHOTT BOROFLOAT 33 + CURVED-BEVEL PRISM) ----
+  float bevelW = clamp(minHalf * uKacaMode.w, 12.0, 26.0);
   float medialDist = min(halfSize.x - absP.x, halfSize.y - absP.y);
   float medialFade = smoothstep(0.0, max(3.5, minHalf * 0.24), medialDist);
 
-  // C2-continuous curved meniscus profile (smooth zero-derivative handoff into flat crystal face => zero inner crease!)
+  // C2-continuous curved optical meniscus profile continuous right to distFromEdge = 0 (zero unlit edge rim bug!)
   float tBevel = clamp(distFromEdge / bevelW, 0.0, 1.0);
   float uBevel = 1.0 - tBevel;
   float smoothU = uBevel * uBevel * (3.0 - 2.0 * uBevel);
-  float edgeGuard = smoothstep(0.0, 0.85, distFromEdge);
-  float bevelCurve = pow(smoothU, 1.15) * edgeGuard * medialFade * glassStrength;
+  float bevelCurve = pow(smoothU, 1.18) * medialFade * glassStrength;
 
-  // True 3D meniscus surface normal N = (Nx, Ny, Nz)
+  // True 3D borosilicate meniscus normal N = (Nx, Ny, Nz)
   vec2 normLocal = localPx / max(halfSize, vec2(1.0));
-  vec2 nXY = normal * (bevelCurve * 0.91) + normLocal * (0.052 * glassStrength * (1.0 - bevelCurve * 0.65));
-  float nXY2 = min(dot(nXY, nXY), 0.925);
+  vec2 nXY = normal * (bevelCurve * 0.89) + normLocal * (0.042 * glassStrength * (1.0 - bevelCurve * 0.72));
+  float nXY2 = min(dot(nXY, nXY), 0.92);
   vec3 N = vec3(nXY, sqrt(1.0 - nXY2));
 
-  // TRUE 3D MOUSE-TILTED PERSPECTIVE VIEW VECTOR V (from glass pixel toward viewer's virtual eye!)
-  // Moving the mouse shifts your 3D viewing angle: refraction shifts with real glass-thickness depth parallax
-  // AND Fresnel/environment reflections sweep physically across curved bevels & corners!
+  // True 3D mouse-tilted perspective view vector V
   vec2 vpHalf = max(uViewport * 0.5, vec2(1.0));
-  vec2 globalViewTilt = clamp((uKacaPointer.xy - vpHalf) / vpHalf, vec2(-1.0), vec2(1.0)) * (0.20 * uKacaPointer.z);
-  vec2 localViewTilt = clamp(toCursor / 680.0, vec2(-0.26), vec2(0.26)) * (0.18 * cursorProx);
+  vec2 globalViewTilt = clamp((uKacaPointer.xy - vpHalf) / vpHalf, vec2(-1.0), vec2(1.0)) * (0.18 * uKacaPointer.z);
+  vec2 localViewTilt = clamp(toCursor / 640.0, vec2(-0.26), vec2(0.26)) * (0.18 * cursorProx);
   vec3 V = normalize(vec3(globalViewTilt + localViewTilt, 1.0));
 
-  // True 3D reflected ray R & exact Snell's law refraction ray (crown glass IOR = 1.52 => eta = 0.6579)
-  vec3 R = reflect(-V, N);
-  vec3 refrRay = refract(-V, N, 0.6579);
-  float cosTheta = clamp(dot(N, V), 0.0, 1.0);
-  float fresnel = 0.044 + 0.956 * pow(1.0 - cosTheta, 4.3);
+  // Continuous radial cursor reflection & edge-catchlight proximity (symmetric inside & outside border — zero 180deg flip!)
+  float cursorRimProx  = uKacaPointer.z * exp(-pow(cursorDist / 118.0, 2.0));
+  float cursorFaceSpot = uKacaPointer.z * exp(-pow(cursorDist / 108.0, 2.0));
+  float cursorFaceWide = uKacaPointer.z * exp(-pow(cursorDist / 235.0, 2.0));
 
-  // Project 3D Snell-refracted ray through thick crystal slab onto backdrop plane!
-  // Both curved bevel magnification AND 3D mouse-perspective parallax depth work automatically from refract(-V, N, eta)!
-  vec2 refractPx = (refrRay.xy / max(abs(refrRay.z), 0.30)) * (uKacaLens.x * glassStrength);
+  // Exact Snell's law refraction for optical borosilicate glass (IOR = 1.474 => eta = 0.6784, F0 = 0.0367)
+  vec3 R = reflect(-V, N);
+  vec3 refrRay = refract(-V, N, 0.6784);
+  float cosTheta = clamp(dot(N, V), 0.0, 1.0);
+  float fresnel = 0.0367 + 0.9633 * pow(1.0 - cosTheta, 4.4);
+
+  // Project 3D Snell-refracted ray through precision borosilicate slab onto backdrop plane
+  vec2 refractPx = (refrRay.xy / max(abs(refrRay.z), 0.34)) * (uKacaLens.x * glassStrength);
   vec2 baseRefrUv = vec2(refractPx.x * invVp.x, -refractPx.y * invVp.y);
 
-  // Physically calibrated Abbe crown-glass chromatic dispersion (jewel-sharp micro-fringes, zero messy double-text!)
-  vec2 rawDispPx = refractPx * (uKacaOptical.y * (0.16 + 0.56 * bevelCurve));
-  float maxDispPx = mix(2.6, 7.6, clamp((uKacaOptical.y - 0.14) * 3.6, 0.0, 1.0));
+  // REALISTIC OPTICAL CHROMATIC ABERRATION ON CURVED BEVELS ONLY:
+  // Zero dispersion across flat interiors; smooth 5-wavelength Cauchy dispersion on curved bevels & corners
+  float bevelPrismZone = smoothstep(0.14, 0.86, bevelCurve);
+  float cornerFocus = 0.24 + 0.76 * cornerCurvature;
+  float dispBoost = 1.0 + cursorRimProx * 0.55;
+  float dispWeight = clamp(bevelPrismZone * cornerFocus * uKacaOptical.y * 3.4 * dispBoost, 0.0, 1.0);
+  vec2 rawDispPx = refractPx * (uKacaOptical.y * 0.62 * bevelPrismZone * cornerFocus * dispBoost);
+  float maxDispPx = mix(3.8, 8.2, clamp((uKacaOptical.y - 0.11) * 4.2, 0.0, 1.0));
   float rawDispLen = length(rawDispPx);
   vec2 dispPx = rawDispLen > maxDispPx ? (rawDispPx * (maxDispPx / rawDispLen)) : rawDispPx;
   vec2 dispUv = vec2(dispPx.x * invVp.x, -dispPx.y * invVp.y);
-  float dispWeight = clamp(bevelCurve * uKacaOptical.y * 3.0, 0.0, 1.0);
 
-  // Razor-sharp curved bevel prism + clean optical interior clarity:
-  // Bevel rim stays ~100% sharp (uBackdropSharp only = 3 fetches), flat center stays clean & legible over stacked UI!
-  float interiorSharp = clamp((uKacaOptical.x - 0.50) * 1.65, 0.0, 0.78);
-  float sharpBlend = clamp(mix(interiorSharp, 1.0, smoothstep(0.05, 0.36, bevelCurve)), 0.0, 1.0);
+  // Ultra-clear borosilicate interior transparency + razor-sharp curved bevel spectral refraction
+  float interiorSharp = clamp((uKacaOptical.x - 0.34) * 1.48, 0.0, 0.94);
+  float sharpBlend = clamp(mix(interiorSharp, 1.0, smoothstep(0.04, 0.32, bevelCurve)), 0.0, 1.0);
   vec3 refracted;
   if (sharpBlend > 0.96) {
     refracted = sampleCauchy3(uBackdropSharp, uv, baseRefrUv, dispUv, dispWeight);
   } else if (sharpBlend < 0.04) {
-    refracted = sampleCauchy3(uBackdropBlur, uv, baseRefrUv, dispUv * 0.75, dispWeight);
+    refracted = texture(uBackdropBlur, clamp(uv + baseRefrUv, vec2(0.001), vec2(0.999))).rgb;
   } else {
-    vec3 blurSpec = sampleCauchy3(uBackdropBlur, uv, baseRefrUv, dispUv * 0.75, dispWeight);
+    vec3 blurSpec = texture(uBackdropBlur, clamp(uv + baseRefrUv, vec2(0.001), vec2(0.999))).rgb;
     vec3 sharpSpec = sampleCauchy3(uBackdropSharp, uv, baseRefrUv, dispUv, dispWeight);
     refracted = mix(blurSpec, sharpSpec, sharpBlend);
   }
 
-  // Subtle BT.709 vibrancy + dark-mode luminance governor
+  // Optical vibrancy + dark-mode legibility governor
   vec3 rgb = applyKacaVibrancy(refracted, uKacaOptical.z);
   if (isDark > 0.5) {
     float curY = max(dot(rgb, kBt709), 0.0001);
     float targetY = uKacaColor.y * (curY / (curY + 0.55 * uKacaColor.y));
-    float scaleY = clamp(targetY / curY, 0.30, 1.0);
-    float govMix = (1.0 - 0.72 * bevelCurve) * 0.68;
+    float scaleY = clamp(targetY / curY, 0.34, 1.0);
+    float govMix = (1.0 - 0.78 * bevelCurve) * 0.62;
     rgb *= 1.0 - govMix * (1.0 - scaleY);
   }
 
-  // Crystal-clear Beer-Lambert optical transmission (no milky paint wash)
-  float pathThickness = 1.0 + 0.75 * (1.0 - cosTheta);
-  vec3 crystalTint = mix(vec3(1.0), mix(fillCol.rgb, vec3(1.0), 0.48), isDark > 0.5 ? 0.28 : 0.13);
-  rgb *= mix(vec3(1.0), crystalTint, clamp(0.32 * pathThickness * glassStrength, 0.0, 0.65));
-  float tintMix = clamp(uKacaColor.w * mix(0.42, 0.95, fillCol.a) * (1.0 - 0.62 * bevelCurve), 0.02, 0.36);
+  // Water-white borosilicate Beer-Lambert transmission + authentic cool-aqua optical mineral edge depth at grazing bevels
+  float grazingPath = pow(1.0 - cosTheta, 2.15) * bevelCurve;
+  vec3 boroMineralEdge = isDark > 0.5 ? vec3(0.76, 0.94, 0.93) : vec3(0.87, 0.965, 0.96);
+  rgb *= mix(vec3(1.0), boroMineralEdge, clamp(grazingPath * (isDark > 0.5 ? 0.52 : 0.34) * glassStrength, 0.0, 0.56));
+
+  // Minimal optical body veil (preserves clean optical clarity rather than milky paint)
+  float tintMix = clamp(uKacaColor.w * mix(0.38, 0.92, fillCol.a) * (1.0 - 0.74 * bevelCurve), 0.012, 0.24);
   rgb = mix(rgb, fillCol.rgb, tintMix);
 
-  // Analytical 3D Fresnel Studio Environment Reflection (sweeps organically with mouse-tilted view ray V!)
+  // Analytical 3D Fresnel Studio Skylight Reflection
   vec3 envCol = sampleStudioEnv(R, lightDir, isDark);
-  float envStrength = clamp(fresnel * (0.24 + 0.52 * uKacaOptical.w) * (0.16 + 0.84 * bevelCurve) * glassStrength, 0.0, 0.56);
+  float envStrength = clamp(fresnel * (0.24 + 0.56 * uKacaOptical.w) * (0.10 + 0.90 * bevelCurve) * glassStrength, 0.0, 0.60);
   rgb = mix(rgb, envCol, envStrength);
 
-  // Natural optical edge depth: grazing vertical glass rim refracts darker side ambient (crisp 3D slab thickness!)
+  // Precision cut-glass thickness channel (suppressed cleanly where cursor illuminates the rim so edges never look dark/unlit!)
   float df = max(0.0, dot(normal, -lightDir));
   float db = max(0.0, dot(normal,  lightDir));
-  float grazingShade = (1.0 - smoothstep(0.0, 3.0, abs(distFromEdge - 1.50))) * (0.26 + 0.74 * db);
-  float innerGroove  = (1.0 - smoothstep(0.0, 2.2, abs(distFromEdge - 2.55))) * (0.24 + 0.66 * fresnel);
-  rgb *= 1.0 - (grazingShade * (isDark > 0.5 ? 0.24 : 0.115) + innerGroove * (isDark > 0.5 ? 0.18 : 0.055)) * glassStrength;
+  float wallSuppress = 1.0 - cursorRimProx * 0.85;
+  float wallChannel = (1.0 - smoothstep(0.0, 2.1, abs(distFromEdge - 2.35))) * (0.20 + 0.54 * db) * wallSuppress;
+  float backWallEdge = (1.0 - smoothstep(0.0, 1.8, abs(distFromEdge - 4.45))) * (0.12 + 0.40 * fresnel) * wallSuppress;
+  vec3 edgeDepthTint = isDark > 0.5 ? vec3(0.76, 0.85, 0.87) : vec3(0.86, 0.92, 0.93);
+  float edgeDepthAmt = clamp((wallChannel * (isDark > 0.5 ? 0.24 : 0.11) + backWallEdge * (isDark > 0.5 ? 0.16 : 0.055)) * glassStrength, 0.0, 0.38);
+  rgb *= mix(vec3(1.0), edgeDepthTint, edgeDepthAmt);
 
-  // Physically-Based GGX Microfacet Specular Reflections:
-  // 1) Overhead architectural key & fill studio skylights
-  // 2) True 3D hovering cursor light reflecting off BOTH the front curved meniscus (N) AND internal TIR back-wall (N_back)!
-  vec3 L1 = normalize(vec3(-lightDir * 0.88, 0.66));
-  vec3 L2 = normalize(vec3( lightDir * 0.84, 0.56));
-  vec3 Lcur = normalize(vec3(toCursor, 185.0));
+  // Physically-Based GGX Microfacet Specular + LIVE INTERACTIVE CURSOR STUDIO REFLECTION ON GLASS!
+  vec3 L1 = normalize(vec3(-lightDir * 0.88, 0.68));
+  vec3 L2 = normalize(vec3( lightDir * 0.84, 0.58));
+  vec3 Lcur = normalize(vec3(toCursor, 88.0));
   vec3 H1 = normalize(L1 + V);
   vec3 H2 = normalize(L2 + V);
   vec3 Hcur = normalize(Lcur + V);
-  vec3 Nback = vec3(-N.xy, N.z); // Opposing internal bevel wall normal for TIR cursor caustic bounce!
 
-  float ggxKey = clamp(ggxSpec(N, H1, 0.24) * 0.14 + ggxSpec(N, H2, 0.30) * 0.08, 0.0, 0.65);
-  float ggxCurFront = clamp(ggxSpec(N, Hcur, 0.18) * 0.15, 0.0, 0.72) * cursorProx * (0.18 + 0.82 * bevelCurve);
-  float ggxCurInner = clamp(ggxSpec(Nback, Hcur, 0.26) * 0.10, 0.0, 0.42) * cursorProx * bevelCurve;
-  float domeSheen = smoothstep(0.55, -0.85, dot(normLocal, lightDir)) * (isDark > 0.5 ? 0.032 : 0.058);
-  rgb += vec3(1.0) * (ggxKey + ggxCurFront + ggxCurInner + domeSheen) * uKacaOptical.w * glassStrength * (isDark > 0.5 ? 0.72 : 0.84);
+  float ggxKey = clamp(ggxSpec(N, H1, 0.16) * 0.11 + ggxSpec(N, H2, 0.24) * 0.065, 0.0, 0.72);
+  float ggxCurBevel = clamp(ggxSpec(N, Hcur, 0.18) * 0.18, 0.0, 0.72) * cursorRimProx * bevelCurve;
+  // Visible glossy hovering cursor reflection pool + crisp specular glint across the glass face
+  float curFaceReflect = (cursorFaceSpot * 0.22 + cursorFaceWide * 0.085) * (isDark > 0.5 ? 1.65 : 1.15);
+  float curTightGlint  = uKacaPointer.z * exp(-pow(cursorDist / 44.0, 2.0)) * (0.28 + 0.72 * bevelCurve);
+  float domeSheen = smoothstep(0.62, -0.88, dot(normLocal, lightDir)) * (isDark > 0.5 ? 0.024 : 0.048);
+  vec3 curReflectCol = isDark > 0.5 ? vec3(0.94, 0.98, 1.0) : vec3(1.0, 1.0, 1.0);
+  rgb += vec3(0.985, 0.996, 1.0) * (ggxKey + ggxCurBevel * 1.45 + curTightGlint * 0.16 + domeSheen) * uKacaOptical.w * glassStrength * (isDark > 0.5 ? 0.80 : 0.92);
+  rgb = mix(rgb, curReflectCol, clamp(curFaceReflect * glassStrength, 0.0, isDark > 0.5 ? 0.34 : 0.36));
 
-  // Directional Dual-Lobe Specular Outer Rim + Cursor-Gliding Rim Gleam + Opposing Internal Caustic Arc
+  // Directional Dual-Lobe Specular Outer Rim + CONTINUOUS CURSOR-TRACKED BEVEL CATCHLIGHT + Internal Caustic Arc
   float df2 = df * df;
   float db2 = db * db;
   float lobeFront = (df2 * df2) * sqrt(df);
   float lobeBack  = (db2 * db2) * sqrt(db);
 
-  // Smooth cursor-facing outer rim gleam + opposing internal bounce gleam (never flips the card's key light!)
-  float curOuterAlign = max(0.0, dot(normal, cursorDir2D));
-  float curInnerAlign = max(0.0, dot(-normal, cursorDir2D));
-  float curOuterLobe = pow(curOuterAlign, 3.0) * cursorProx;
-  float curInnerLobe = pow(curInnerAlign, 3.0) * cursorProx;
+  // Continuous radial cursor rim catchlight (lights the exact bevel directly under/near your cursor with zero edge dead-zone!)
+  float curRimGlow = cursorRimProx * (0.55 + 0.45 * bevelCurve);
 
-  // Razor-sharp directional outer specular rim (0.80px) + opposing internal caustic crescent (~5px inside)
-  float outerRim = 1.0 - smoothstep(0.0, 1.40, abs(distFromEdge - 0.80));
-  float tirDist = clamp(bevelW * 0.28, 4.2, 7.6);
-  float innerCaustic = (1.0 - smoothstep(0.0, 3.3, abs(distFromEdge - tirDist)))
-    * (0.14 + 0.86 * (lobeBack * 1.12 + lobeFront * 0.40 + curInnerLobe * 0.85));
-  float innerLip = pow(clamp(1.0 - distFromEdge * 0.13, 0.0, 1.0), 1.6);
+  float outerRim = 1.0 - smoothstep(0.0, 1.35, abs(distFromEdge - 0.70));
+  float tirDist = clamp(bevelW * 0.27, 4.4, 7.2);
+  float innerCaustic = (1.0 - smoothstep(0.0, 3.1, abs(distFromEdge - tirDist)))
+    * (0.16 + 0.84 * (lobeBack * 1.18 + lobeFront * 0.36 + curRimGlow * 1.10));
+  float innerLip = pow(clamp(1.0 - distFromEdge * 0.14, 0.0, 1.0), 1.75);
 
   float rimLight = (
-    (lobeFront * 1.32 + lobeBack * 0.80 + curOuterLobe * 1.05) * outerRim
-    + 0.36 * innerCaustic
-    + 0.22 * (lobeFront + curOuterLobe * 0.55) * innerLip
+    (lobeFront * 1.35 + lobeBack * 0.82 + curRimGlow * 1.50) * outerRim
+    + 0.38 * innerCaustic
+    + 0.22 * (lobeFront + curRimGlow * 0.80) * innerLip
   ) * uKacaOptical.w * glassStrength;
 
   if (isDark > 0.5) {
-    rgb += (vec3(1.0) - rgb) * clamp(rimLight * 0.96 + outerRim * 0.12 + fresnel * 0.16 * uKacaOptical.w, 0.0, 0.95);
+    rgb += (vec3(0.96, 0.995, 1.0) - rgb) * clamp(rimLight * 0.94 + outerRim * (0.18 + 0.46 * curRimGlow) + fresnel * 0.18 * uKacaOptical.w, 0.0, 0.96);
   } else {
-    rgb = mix(rgb, vec3(1.0), clamp(rimLight * 0.96 + outerRim * (0.14 + 0.40 * df + 0.28 * curOuterLobe), 0.0, 0.96));
-    float outerSilhouette = (1.0 - smoothstep(0.0, 1.15, distFromEdge)) * (0.20 + 0.62 * db);
-    rgb *= 1.0 - outerSilhouette * 0.12 * glassStrength;
+    rgb = mix(rgb, vec3(1.0), clamp(rimLight * 0.94 + outerRim * (0.20 + 0.42 * df + 0.62 * curRimGlow), 0.0, 0.96));
+    // Crisp cool-tinted optical silhouette hairline (recedes cleanly when cursor illuminates the bevel!)
+    float outerSilhouette = (1.0 - smoothstep(0.0, 0.95, distFromEdge)) * (0.12 + 0.44 * db) * (1.0 - curRimGlow * 0.92);
+    rgb *= mix(vec3(1.0), vec3(0.84, 0.90, 0.92), outerSilhouette * 0.36 * glassStrength);
   }
 
+  // REALISTIC OPTICAL SPECTRAL CHROMATIC ABERRATION ON CURVED BEVELS (Applied AFTER white specular rim so Light Mode never washes it out!)
+  // Cool cyan-violet on the outer chamfer, subtle aqua transition mid-bevel, warm peach-amber on the inner TIR band.
+  // Strict curved-bevel isolation (zero flat-interior color fringing), awakening smoothly as the cursor grazes the glass!
+  if (bevelPrismZone > 0.01) {
+    float prismCorner = smoothstep(0.08, 0.82, cornerCurvature);
+    float prismLoc = clamp((0.28 + 0.72 * prismCorner) * (0.42 + 0.58 * max(df, db)) + curRimGlow * 1.05, 0.0, 1.55);
+    float outerPrismBand = (1.0 - smoothstep(0.0, 2.2, abs(distFromEdge - 1.65))) * bevelPrismZone;
+    float midPrismBand   = (1.0 - smoothstep(0.0, 2.0, abs(distFromEdge - 3.25))) * bevelPrismZone;
+    float innerPrismBand = (1.0 - smoothstep(0.0, 2.8, abs(distFromEdge - 5.10))) * bevelPrismZone;
+    float prismBase = clamp(uKacaOptical.y * 4.4, 0.24, 0.88);
+    float prismEnergy = prismBase * prismLoc * glassStrength;
+
+    vec3 cyanViolet = isDark > 0.5 ? vec3(0.34, 0.82, 1.0) : vec3(0.32, 0.68, 1.0);
+    vec3 aquaMid    = isDark > 0.5 ? vec3(0.46, 0.96, 0.86) : vec3(0.42, 0.88, 0.82);
+    vec3 amberCoral = isDark > 0.5 ? vec3(1.0, 0.68, 0.42) : vec3(1.0, 0.58, 0.34);
+
+    // Subtractive-balanced spectral filter so crisp delicate dispersion reads authentically on both white & dark surfaces
+    float outerAmt = clamp(outerPrismBand * prismEnergy * (isDark > 0.5 ? 0.52 : 0.42), 0.0, 0.52);
+    float midAmt   = clamp(midPrismBand   * prismEnergy * (isDark > 0.5 ? 0.22 : 0.16), 0.0, 0.22);
+    float innerAmt = clamp(innerPrismBand * prismEnergy * (isDark > 0.5 ? 0.44 : 0.34), 0.0, 0.44);
+
+    rgb = mix(rgb, cyanViolet, outerAmt);
+    rgb = mix(rgb, aquaMid,    midAmt);
+    rgb = mix(rgb, amberCoral, innerAmt);
+  }
+
+  rgb = applyCursorMirrorReflection(rgb, screenPx, N, R, bevelCurve, fresnel, isDark, glassStrength);
+
   return applyKacaDither(screenPx, rgb, 0.65 / 255.0);
+}
+
+// Physically-Based Thick Deep-Tinted Optical Crystal Glass ("14mm Schott Emerald / Jewel Filter Glass"):
+// - High-curvature domed meniscus (IOR 1.56 dense flint/crown crystal)
+// - Beer-Lambert optical depth absorption: velvety dark jewel core keeps crisp white text >7:1 legible
+//   while visibly refracting & magnifying the 3D sculptural glass background through the thick lens
+// - Luminous internal caustic glow concentrated along the bottom light-exit bevel
+// - Crisp liquid-silver overhead softbox specular + subtle curved-bevel prism + cursor-tracking 3D glint
+vec3 evaluateThickCrystalGlass(
+  vec2 screenPx,
+  vec2 localPx,
+  vec2 halfSize,
+  float d,
+  float effRadius,
+  vec4 fillCol,
+  float glassStrength
+) {
+  vec2 invVp = 1.0 / max(uViewport, vec2(1.0));
+  vec2 uv = clamp(vec2(screenPx.x * invVp.x, 1.0 - screenPx.y * invVp.y), vec2(0.001), vec2(0.999));
+  float distFromEdge = max(-d, 0.0);
+  float isDark = uKacaMode.y;
+  float shaderPath = uKacaMode.x;
+
+  // Shared 2D analytical superellipse outward normal & corner curvature
+  float minHalf = max(1.0, min(halfSize.x, halfSize.y));
+  float e = min(max(effRadius, 4.0), minHalf);
+  float n = uKacaMode.z;
+  vec2 absP = abs(localPx);
+  vec2 q = absP - halfSize + vec2(e);
+  vec2 qPos = max(q, vec2(0.0));
+  bool inCorner = (qPos.x > 0.0001 && qPos.y > 0.0001);
+  bool isQuartic = abs(n - 4.0) < 0.05;
+
+  vec2 s = sign(localPx);
+  vec2 normal;
+  float cornerCurvature = 0.0;
+  if (inCorner) {
+    vec2 grad = isQuartic ? (s * qPos * qPos * qPos) : (s * qPos);
+    normal = grad * inversesqrt(max(dot(grad, grad), 1e-10));
+    float qLen2 = max(dot(qPos, qPos), 1e-6);
+    float diagFocus = clamp((2.0 * qPos.x * qPos.y) / qLen2, 0.0, 1.0);
+    cornerCurvature = smoothstep(0.02, 0.52, diagFocus);
+  } else if (dot(qPos, qPos) > 1e-8) {
+    normal = s * (qPos * inversesqrt(dot(qPos, qPos)));
+  } else {
+    normal = s * step(q.yx, q.xy);
+  }
+
+  vec2 lightDir = uKacaLightDir;
+  vec2 toCursor = uKacaPointer.xy - screenPx;
+  float cursorDist = length(toCursor);
+  float cursorProx = uKacaPointer.z * exp(-cursorDist / 380.0);
+  vec2 cursorDir2D = toCursor / max(cursorDist, 1.0);
+
+  // Thick, pillowed crystal dome bevel continuous right to distFromEdge = 0 (zero unlit outer border bug!)
+  float bevelW = clamp(minHalf * 0.48, 8.5, 22.0);
+  float medialDist = min(halfSize.x - absP.x, halfSize.y - absP.y);
+  float medialFade = smoothstep(0.0, max(2.5, minHalf * 0.22), medialDist);
+  float tBevel = clamp(distFromEdge / bevelW, 0.0, 1.0);
+  float uBevel = 1.0 - tBevel;
+  float smoothU = uBevel * uBevel * (3.0 - 2.0 * uBevel);
+  float bevelCurve = pow(smoothU, 1.12) * medialFade * glassStrength;
+
+  // Continuous radial cursor reflection & edge-catchlight proximity (symmetric inside & outside border!)
+  float cursorRimProx  = uKacaPointer.z * exp(-pow(cursorDist / 115.0, 2.0));
+  float cursorFaceSpot = uKacaPointer.z * exp(-pow(cursorDist / 102.0, 2.0));
+  float cursorFaceWide = uKacaPointer.z * exp(-pow(cursorDist / 220.0, 2.0));
+
+  // True 3D domed crystal normal N = (Nx, Ny, Nz) — subtle curved watch-crystal crown across interior + steep bevel rim
+  vec2 normLocal = localPx / max(halfSize, vec2(1.0));
+  vec2 nXY = normal * (bevelCurve * 0.92) + normLocal * (0.14 * glassStrength * (1.0 - bevelCurve * 0.65));
+  float nXY2 = min(dot(nXY, nXY), 0.93);
+  vec3 N = vec3(nXY, sqrt(1.0 - nXY2));
+
+  // True 3D mouse-tilted perspective view vector V
+  vec2 vpHalf = max(uViewport * 0.5, vec2(1.0));
+  vec2 globalViewTilt = clamp((uKacaPointer.xy - vpHalf) / vpHalf, vec2(-1.0), vec2(1.0)) * (0.18 * uKacaPointer.z);
+  vec2 localViewTilt = clamp(toCursor / 620.0, vec2(-0.26), vec2(0.26)) * (0.18 * cursorProx);
+  vec3 V = normalize(vec3(globalViewTilt + localViewTilt, 1.0));
+
+  // Exact Snell refraction through dense optical crystal (IOR 1.56 => eta = 0.6410, F0 = 0.0479)
+  vec3 R = reflect(-V, N);
+  vec3 refrRay = refract(-V, N, 0.6410);
+  float cosTheta = clamp(dot(N, V), 0.0, 1.0);
+  float fresnel = 0.0479 + 0.9521 * pow(1.0 - cosTheta, 4.2);
+
+  float lensPower = shaderPath > 1.5 ? max(uKacaLens.x, 28.0) * 1.24 : 16.0;
+  vec2 refractPx = (refrRay.xy / max(abs(refrRay.z), 0.30)) * (lensPower * glassStrength);
+  vec2 baseRefrUv = vec2(refractPx.x * invVp.x, -refractPx.y * invVp.y);
+
+  // Realistic 5-tap Cauchy dispersion strictly on curved bevels (intensified smoothly under hovering cursor!)
+  float bevelPrismZone = smoothstep(0.14, 0.86, bevelCurve);
+  float cornerFocus = 0.24 + 0.76 * cornerCurvature;
+  float dispBoost = 1.0 + cursorRimProx * 0.60;
+  float dispWeight = clamp(bevelPrismZone * cornerFocus * max(uKacaOptical.y, 0.11) * 3.2 * dispBoost, 0.0, 1.0);
+  vec2 rawDispPx = refractPx * (max(uKacaOptical.y, 0.11) * 0.56 * bevelPrismZone * cornerFocus * dispBoost);
+  float maxDispPx = 4.2;
+  float rawDispLen = length(rawDispPx);
+  vec2 dispPx = rawDispLen > maxDispPx ? (rawDispPx * (maxDispPx / rawDispLen)) : rawDispPx;
+  vec2 dispUv = vec2(dispPx.x * invVp.x, -dispPx.y * invVp.y);
+
+  // Single-tap blurred interior + full 5-tap Cauchy sharp bevel dispersion (halves texture bandwidth!)
+  vec3 refrBlur = texture(uBackdropBlur, clamp(uv + baseRefrUv, vec2(0.001), vec2(0.999))).rgb;
+  vec3 refrSharp = sampleCauchy3(uBackdropSharp, uv, baseRefrUv, dispUv, dispWeight);
+  vec3 refracted = mix(refrBlur, refrSharp, shaderPath > 1.5 ? smoothstep(0.06, 0.52, bevelCurve) * 0.85 + 0.15 : 0.18);
+  refracted = applyKacaVibrancy(refracted, 1.28);
+
+  float df = max(0.0, dot(normal, -lightDir));
+  float db = max(0.0, dot(normal,  lightDir));
+  float fillY = dot(fillCol.rgb, kBt709);
+
+  vec3 rgb;
+  if (fillY < 0.48) {
+    // ---- DEEP VELVETY BEER-LAMBERT JEWEL CRYSTAL (Light Mode primary buttons & medallions) ----
+    vec3 filterTint = clamp(fillCol.rgb * 1.42 + vec3(0.015), 0.0, 1.0);
+    float coreDepth = mix(0.46, 0.68, 1.0 - bevelCurve);
+    vec3 deepCore = fillCol.rgb * coreDepth;
+    vec3 transmitted = refracted * filterTint * mix(0.44, 0.96, bevelCurve);
+    rgb = mix(deepCore, transmitted, 0.40 + 0.36 * bevelCurve);
+
+    // Subtle rich inner emerald/jewel absorption darkening at outer cut-glass wall (recedes where cursor lights it!)
+    float cutWall = (1.0 - smoothstep(0.0, 2.5, abs(distFromEdge - 2.3))) * (0.26 + 0.58 * db) * (1.0 - cursorRimProx * 0.80);
+    rgb *= 1.0 - cutWall * 0.40 * glassStrength;
+
+    // SIGNATURE LUXURY DETAIL: Luminous internal caustic focus along bottom light-exit bevel!
+    float causticDist = clamp(bevelW * 0.42, 4.2, 8.2);
+    float innerEdgeMask = smoothstep(0.6, 3.2, distFromEdge);
+    float innerCausticBand = (1.0 - smoothstep(0.0, causticDist * 0.96, abs(distFromEdge - causticDist)))
+      * innerEdgeMask * (0.16 + 0.84 * pow(db, 1.55));
+    float bottomPool = smoothstep(0.08, 0.94, normLocal.y) * innerEdgeMask * (0.30 + 0.70 * bevelCurve);
+    vec3 jewelCausticCol = clamp(fillCol.rgb * 2.10 + vec3(0.04, 0.12, 0.08), 0.0, 1.0);
+    rgb += jewelCausticCol * (innerCausticBand * 0.46 + bottomPool * 0.12) * (1.0 + cursorRimProx * 0.45) * glassStrength;
+
+    // Subtle watch-crystal overhead gloss gradient across the upper dome (never milky!)
+    float topDomeSheen = smoothstep(0.32, -0.96, normLocal.y) * (1.0 - bevelCurve * 0.45);
+    rgb += mix(vec3(0.86, 0.97, 0.93), vec3(1.0), 0.65) * topDomeSheen * 0.095 * glassStrength;
+  } else {
+    // ---- ILLUMINATED THICK JADE / ACCENT CRYSTAL (Dark Mode light-pastel primary with dark ink) ----
+    vec3 brightCore = fillCol.rgb * 0.84;
+    vec3 transmitted = refracted * 0.30 + fillCol.rgb * 0.72;
+    rgb = mix(brightCore, transmitted, 0.26 + 0.28 * bevelCurve);
+
+    float cutWall = (1.0 - smoothstep(0.0, 3.2, abs(distFromEdge - 2.8))) * (0.28 + 0.58 * db) * (1.0 - cursorRimProx * 0.80);
+    rgb *= mix(vec3(1.0), fillCol.rgb * 0.42, cutWall * 0.50 * glassStrength);
+
+    float causticDist = clamp(bevelW * 0.38, 3.8, 7.4);
+    float innerEdgeMask = smoothstep(0.6, 3.0, distFromEdge);
+    float innerCausticBand = (1.0 - smoothstep(0.0, causticDist * 0.92, abs(distFromEdge - causticDist)))
+      * innerEdgeMask * (0.18 + 0.82 * pow(db, 1.45));
+    rgb += mix(fillCol.rgb, vec3(1.0), 0.45) * innerCausticBand * 0.26 * glassStrength;
+  }
+
+  // Analytical 3D Fresnel Studio Softbox Reflection
+  vec3 envCol = sampleStudioEnv(R, lightDir, isDark);
+  float envStrength = clamp(
+    fresnel * (fillY < 0.48 ? 0.62 : 0.40) * (0.14 + 0.86 * bevelCurve) * glassStrength,
+    0.0,
+    fillY < 0.48 ? 0.54 : 0.34
+  );
+  rgb = mix(rgb, envCol, envStrength);
+
+  // Tight Physically-Based GGX Microfacet Specular + LIVE INTERACTIVE CURSOR CRYSTAL REFLECTION!
+  vec3 L1 = normalize(vec3(-lightDir * 0.88, 0.66));
+  vec3 L2 = normalize(vec3( lightDir * 0.84, 0.56));
+  vec3 Lcur = normalize(vec3(toCursor, 84.0));
+  vec3 H1 = normalize(L1 + V);
+  vec3 H2 = normalize(L2 + V);
+  vec3 Hcur = normalize(Lcur + V);
+
+  float ggxKey = clamp(ggxSpec(N, H1, 0.13) * 0.13 + ggxSpec(N, H2, 0.22) * 0.06, 0.0, 0.78);
+  float ggxCurBevel = clamp(ggxSpec(N, Hcur, 0.15) * 0.28, 0.0, 0.85) * cursorRimProx * bevelCurve;
+  float curCrystalSheen = (cursorFaceSpot * 0.24 + cursorFaceWide * 0.10) * (fillY < 0.48 ? 1.15 : 0.65);
+  rgb += vec3(0.97, 1.0, 0.99) * (ggxKey + ggxCurBevel) * (fillY < 0.48 ? 0.92 : 0.62) * glassStrength;
+  rgb = mix(rgb, vec3(0.94, 1.0, 0.98), clamp(curCrystalSheen * glassStrength, 0.0, 0.30));
+
+  // Razor-Sharp Dual-Lobe Crystal Chamfer Rim + Continuous Radial Cursor Rim Catchlight
+  float df2 = df * df;
+  float db2 = db * db;
+  float lobeFront = (df2 * df2) * sqrt(df);
+  float lobeBack  = (db2 * db2) * sqrt(db);
+  float curRimGlow = cursorRimProx * (0.55 + 0.45 * bevelCurve);
+
+  float outerRim = 1.0 - smoothstep(0.0, 1.32, abs(distFromEdge - 0.74));
+  float innerRim = 1.0 - smoothstep(0.0, 2.20, abs(distFromEdge - 2.20));
+
+  vec3 topRimCol = vec3(0.96, 1.0, 0.99);
+  vec3 botRimCol = clamp(fillCol.rgb * 1.95 + vec3(0.18, 0.28, 0.24), 0.0, 1.0);
+  float topRimAmt = clamp(((0.22 + 0.92 * lobeFront + 1.25 * curRimGlow) * outerRim + 0.24 * (lobeFront + curRimGlow * 0.72) * innerRim) * glassStrength, 0.0, 0.94);
+  float botRimAmt = clamp(((0.12 + 0.62 * lobeBack) * outerRim + 0.16 * lobeBack * innerRim) * glassStrength, 0.0, 0.52);
+  rgb = mix(rgb, topRimCol, topRimAmt * (fillY < 0.48 ? 0.88 : 0.74));
+  rgb = mix(rgb, botRimCol, botRimAmt * (fillY < 0.48 ? 0.42 : 0.26));
+
+  // Precision deep optical silhouette bevel hairline on very outer edge (recedes cleanly under cursor glow!)
+  float edgeHair = (1.0 - smoothstep(0.0, 1.05, distFromEdge)) * (0.14 + 0.46 * db) * (1.0 - curRimGlow * 0.90);
+  rgb *= mix(vec3(1.0), fillCol.rgb * 0.38, edgeHair * 0.44 * glassStrength);
+
+  // Realistic Curved-Bevel Chromatic Prism Gleam (Applied AFTER white specular rim so prism stays crystal clear!)
+  if (bevelPrismZone > 0.01) {
+    float prismCorner = smoothstep(0.08, 0.82, cornerCurvature);
+    float prismLoc = clamp((0.28 + 0.72 * prismCorner) * (0.42 + 0.58 * max(df, db)) + curRimGlow * 1.05, 0.0, 1.55);
+    float outerPrism = (1.0 - smoothstep(0.0, 2.1, abs(distFromEdge - 1.55))) * bevelPrismZone;
+    float innerPrism = (1.0 - smoothstep(0.0, 2.7, abs(distFromEdge - 4.35))) * bevelPrismZone;
+    float prismEnergy = clamp(max(uKacaOptical.y, 0.12) * 3.8, 0.26, 0.78) * prismLoc * glassStrength;
+    rgb = mix(rgb, vec3(0.42, 0.88, 1.0), clamp(outerPrism * prismEnergy * 0.46, 0.0, 0.48));
+    rgb = mix(rgb, vec3(1.0, 0.72, 0.42), clamp(innerPrism * prismEnergy * 0.36, 0.0, 0.38));
+  }
+
+  rgb = applyCursorMirrorReflection(rgb, screenPx, N, R, bevelCurve, fresnel, isDark, glassStrength);
+
+  return applyKacaDither(screenPx, rgb, 0.65 / 255.0);
+}
+
+// Option 2: Miniature Blown-Borosilicate Optical Crystal Cursor (Liquid) & Crisp M3 Ring (Solid)
+// Renders a 0ms hardware-locked precision pinpoint core + spring-smoothed optical refraction lens droplet.
+vec4 evaluateOpticalCursor(
+  vec2 screenPx,
+  vec2 localPx,
+  float rLens,
+  float isLiquid,
+  float isDark,
+  float alpha,
+  vec4 accentCol,
+  vec4 extra
+) {
+  if (alpha <= 0.004) return vec4(0.0);
+  vec2 coreLocal = localPx - extra.xy; // 0ms hardware pinpoint offset relative to smoothed lens center
+  float press = extra.z;
+  float modeCode = extra.w; // 0=default, 1=pointer, 2=text, 3=grab
+  float dLens = length(localPx) - rLens;
+  float dCore = length(coreLocal);
+
+  vec4 outCol = vec4(0.0);
+
+  if (isLiquid > 0.5) {
+    // Soft contact shadow directly under the floating crystal droplet
+    float dShadow = length(localPx - vec2(1.5, 4.0)) - rLens;
+    if (dLens > 0.0 && dShadow < 14.0) {
+      float sh = exp(-max(dShadow, 0.0) * 0.24) * (isDark > 0.5 ? 0.34 : 0.14) * alpha;
+      outCol = vec4(isDark > 0.5 ? vec3(0.0, 0.01, 0.02) : vec3(0.04, 0.10, 0.12), sh);
+    }
+
+    // Borosilicate optical droplet lens interior & curved prism rim
+    float lensMask = 1.0 - smoothstep(-0.85, 0.85, dLens);
+    if (lensMask > 0.002) {
+      vec2 invVp = 1.0 / max(uViewport, vec2(1.0));
+      vec2 uv = clamp(vec2(screenPx.x * invVp.x, 1.0 - screenPx.y * invVp.y), vec2(0.002), vec2(0.998));
+
+      vec2 norm2 = localPx / max(rLens, 1.0);
+      float rNorm = clamp(length(norm2), 0.0, 1.0);
+      float rimCurve = smoothstep(0.42, 1.0, rNorm);
+      float domeSlope = pow(rNorm, 1.85) * 0.86;
+      vec2 nXY = norm2 * domeSlope;
+      vec3 N = vec3(nXY, sqrt(max(0.08, 1.0 - dot(nXY, nXY))));
+      vec3 V = vec3(0.0, 0.0, 1.0);
+      vec3 R = reflect(-V, N);
+      vec3 refr = refract(-V, N, 0.6784);
+      float fresnel = 0.04 + 0.96 * pow(1.0 - clamp(N.z, 0.0, 1.0), 3.6);
+
+      float magPx = mix(10.5, 14.5, clamp(modeCode * 0.5, 0.0, 1.0)) * (1.0 - press * 0.22);
+      vec2 baseRefrUv = vec2(refr.x * magPx * invVp.x, -refr.y * magPx * invVp.y);
+      vec2 dispUv = baseRefrUv * (0.48 * rimCurve);
+      vec3 lensRgb = sampleCauchy3(uBackdropSharp, uv, baseRefrUv, dispUv, rimCurve);
+      lensRgb = applyKacaVibrancy(lensRgb, 1.18);
+
+      // Studio Fresnel skylight + dual-lobe specular rim catchlight
+      vec2 lightDir = uKacaLightDir;
+      vec2 out2 = rNorm > 0.001 ? (norm2 / rNorm) : vec2(0.0, -1.0);
+      float df = max(0.0, dot(out2, -lightDir));
+      float db = max(0.0, dot(out2,  lightDir));
+      vec3 envCol = sampleStudioEnv(R, lightDir, isDark);
+      lensRgb = mix(lensRgb, envCol, clamp(fresnel * 0.42, 0.0, 0.45));
+
+      float outerRim = 1.0 - smoothstep(0.0, 1.55, abs(-dLens - 0.75));
+      float innerRim = 1.0 - smoothstep(0.0, 2.6, abs(-dLens - 2.6));
+      vec3 rimSpec = isDark > 0.5 ? vec3(0.95, 0.99, 1.0) : vec3(1.0);
+      lensRgb = mix(lensRgb, rimSpec, clamp(outerRim * (0.42 + 0.56 * df) + innerRim * 0.22 * db, 0.0, 0.92));
+
+      // Subtle cool/warm curved-bevel prism gleam around the droplet rim
+      float prismRing = (1.0 - smoothstep(0.0, 2.2, abs(-dLens - 1.9))) * rimCurve;
+      lensRgb = mix(lensRgb, vec3(0.38, 0.84, 1.0), prismRing * (0.24 + 0.28 * df));
+      lensRgb = mix(lensRgb, vec3(1.0, 0.68, 0.38), prismRing * (0.18 + 0.24 * db));
+
+      // Crisp optical silhouette edge in Light Mode so crystal droplet reads effortlessly on white
+      if (isDark < 0.5) {
+        float sil = (1.0 - smoothstep(0.0, 1.25, -dLens)) * (0.28 + 0.38 * db);
+        lensRgb *= mix(vec3(1.0), vec3(0.72, 0.80, 0.85), sil);
+      }
+
+      // Pointer / Grab accent ring tint
+      if (modeCode > 0.5 && modeCode < 1.5 || modeCode > 2.5) {
+        lensRgb = mix(lensRgb, mix(accentCol.rgb, vec3(1.0), isDark > 0.5 ? 0.35 : 0.15), outerRim * 0.42);
+      }
+
+      float lensAlpha = lensMask * alpha * mix(0.88, 0.96, clamp(fresnel + outerRim, 0.0, 1.0));
+      outCol.rgb = mix(outCol.rgb, lensRgb, lensAlpha);
+      outCol.a = max(outCol.a, lensAlpha);
+    }
+  } else {
+    // Solid Stock AOSP Mode: clean Material 3 crisp translucent accent ring
+    float ringW = modeCode > 0.5 ? 1.85 : 1.55;
+    float ringMask = (1.0 - smoothstep(ringW * 0.45, ringW + 0.75, abs(dLens))) * alpha;
+    if (ringMask > 0.002) {
+      vec3 ringCol = mix(accentCol.rgb, isDark > 0.5 ? vec3(0.95) : vec3(0.10), 0.28);
+      outCol = vec4(ringCol, ringMask * 0.82);
+    }
+  }
+
+  // 0ms Hardware-Locked Precision Core (Pinpoint Dot or Crisp I-Beam for text input)
+  float coreMask = 0.0;
+  float haloMask = 0.0;
+  if (modeCode > 1.5 && modeCode < 2.5) {
+    // Text I-beam hairline
+    float dBar = sdRoundedBox(coreLocal, vec2(0.85, 8.0), 0.85);
+    coreMask = 1.0 - smoothstep(-0.6, 0.6, dBar);
+    haloMask = (1.0 - smoothstep(0.2, 2.2, dBar)) * (1.0 - coreMask);
+  } else {
+    float coreR = mix(2.35, 1.85, press);
+    coreMask = 1.0 - smoothstep(coreR - 0.65, coreR + 0.65, dCore);
+    haloMask = (1.0 - smoothstep(coreR + 0.2, coreR + 2.1, dCore)) * (1.0 - coreMask);
+  }
+
+  if (haloMask > 0.002) {
+    vec3 haloCol = isDark > 0.5 ? vec3(0.02, 0.04, 0.05) : vec3(1.0);
+    float ha = haloMask * alpha * 0.76;
+    outCol.rgb = mix(outCol.rgb, haloCol, ha);
+    outCol.a = max(outCol.a, ha);
+  }
+  if (coreMask > 0.002) {
+    vec3 coreCol = modeCode > 0.5 ? accentCol.rgb : (isDark > 0.5 ? vec3(0.98, 1.0, 1.0) : vec3(0.08, 0.14, 0.12));
+    float ca = coreMask * alpha;
+    outCol.rgb = mix(outCol.rgb, coreCol, ca);
+    outCol.a = max(outCol.a, ca);
+  }
+
+  return outCol;
 }
 
 void main() {
@@ -770,20 +1218,41 @@ void main() {
     // 3: Analytic SDF Vector Icon
     float s = min(vHalfSize.x, vHalfSize.y);
     d = sdIcon(vLocalPx, s, vExtra.x, vExtra.y);
-  } else {
+  } else if (shapeType < 4.5) {
     // 4: M3 Expressive Per-Corner Rounded Box (vExtra = rTL, rTR, rBR, rBL)
     d = sdRoundedBox4(vLocalPx, vHalfSize, vExtra);
     effRadius = max(max(vExtra.x, vExtra.y), max(vExtra.z, vExtra.w));
     supportsGlass = true;
+  } else {
+    // 5: Option 2 — Optical Crystal Cursor Lens + 0ms Precision Pinpoint Core
+    vec4 curOut = evaluateOpticalCursor(
+      vScreenPx,
+      vLocalPx,
+      min(vHalfSize.x, vHalfSize.y),
+      radius,
+      borderW,
+      morph,
+      vFillColor,
+      vExtra
+    );
+    if (curOut.a <= 0.002) discard;
+    fragColor = curOut;
+    return;
   }
 
   float aa = max(fwidth(d), 0.75);
   float fillMask = 1.0 - smoothstep(-aa * 0.5, aa * 0.5, d);
 
-  // Zero-extra-draw-call physical ambient elevation shadow beneath floating Kaca glass slabs (22px feathered falloff)
+  // Zero-extra-draw-call physical borosilicate & thick-crystal REFRACTIVE CAUSTIC SHADOW beneath floating glass slabs
   if (fillMask <= 0.001) {
-    if (supportsGlass && morph > 0.01 && uKacaMode.x > 0.5 && d > 0.0 && d < 22.0) {
-      vec2 shLocal = vLocalPx - vec2(0.0, 6.0);
+    float maxShadowDist = clamp(min(vHalfSize.x, vHalfSize.y) * 0.88, 12.0, 28.0);
+    if (supportsGlass && morph > 0.01 && uKacaMode.x > 0.5 && d > 0.0 && d < maxShadowDist) {
+      bool isThickCrystal = morph > 1.005;
+      float gStr = isThickCrystal ? clamp(morph - 1.0, 0.0, 1.0) : clamp(morph, 0.0, 1.0);
+      float isDark = uKacaMode.y;
+      float shadowScale = clamp(maxShadowDist / 28.0, 0.45, 1.0);
+      vec2 lightShift = vec2(uKacaLightDir.x * 4.5, abs(uKacaLightDir.y) * 9.5 + 3.0) * shadowScale;
+      vec2 shLocal = vLocalPx - lightShift;
       float dSh;
       if (shapeType > 3.5) {
         dSh = sdRoundedBox4(shLocal, vHalfSize, vExtra);
@@ -798,12 +1267,57 @@ void main() {
       } else {
         dSh = sdRoundedBox(shLocal, vHalfSize, radius);
       }
-      float contactAO = exp(-max(d, 0.0) * 0.52) * 0.56;
-      float softDrop  = exp(-max(dSh, 0.0) * 0.145) * 0.80;
-      float shAlpha = (contactAO + softDrop) * smoothstep(22.0, 2.0, d) * clamp(morph, 0.0, 1.0) * (uKacaMode.y > 0.5 ? 0.28 : 0.11);
-      if (shAlpha <= 0.002) discard;
-      vec3 shCol = uKacaMode.y > 0.5 ? vec3(0.0, 0.0, 0.02) : vec3(0.05, 0.07, 0.11);
-      fragColor = vec4(shCol, shAlpha);
+
+      // Compute outward radial direction from the card edge for directional caustic transmission
+      vec2 outDir = normalize(vLocalPx / max(vHalfSize, vec2(1.0)) + vec2(1e-5));
+      float lightTransAlign = clamp(dot(outDir, normalize(lightShift)), 0.0, 1.0);
+      float fade = smoothstep(maxShadowDist, 1.8, d);
+
+      // 1) Cool borosilicate or deep tinted crystal outer shadow envelope (scaled cleanly to avoid muddy chip halos!)
+      float contactAO = exp(-d * (0.68 / shadowScale)) * (isThickCrystal ? 0.50 : 0.38);
+      float softDrop  = exp(-max(dSh, 0.0) * ((isThickCrystal ? 0.115 : 0.125) / shadowScale)) * (isThickCrystal ? 0.88 : 0.76);
+      float shAlpha = (contactAO + softDrop) * fade * gStr * (isDark > 0.5 ? 0.36 : (isThickCrystal ? 0.20 : 0.135));
+
+      // 2) Optical refractive caustic light ribbon focused inside the cast shadow (Liquid Glass path)
+      float isLiquid = step(1.5, uKacaMode.x);
+      float causticBand = exp(-pow((d - 7.0 * shadowScale) / (3.6 * shadowScale), 2.0));
+      float causticCore = exp(-pow((d - 4.0 * shadowScale) / (1.8 * shadowScale), 2.0)) * 0.62;
+      float causticStrength = (causticBand + causticCore) * (0.20 + 0.80 * lightTransAlign * lightTransAlign)
+        * fade * gStr * isLiquid * uKacaOptical.w;
+      if (shAlpha <= 0.002 && causticStrength <= 0.002) discard;
+
+      // Sample local backdrop color only when needed (skip texture fetch on dark non-liquid shadows)
+      vec3 bgCol = vec3(0.0);
+      if (isLiquid > 0.5 || isDark < 0.5) {
+        vec2 invVp = 1.0 / max(uViewport, vec2(1.0));
+        vec2 bgUv = clamp(vec2(vScreenPx.x * invVp.x, 1.0 - vScreenPx.y * invVp.y), vec2(0.002), vec2(0.998));
+        bgCol = texture(uBackdropBlur, bgUv).rgb;
+      }
+
+      vec3 shadowRgb = isDark > 0.5
+        ? vec3(0.002, 0.010, 0.016)
+        : (isThickCrystal
+            ? mix(vFillColor.rgb * 0.28, vec3(0.02, 0.08, 0.07), 0.45)
+            : mix(bgCol * 0.38, vec3(0.04, 0.11, 0.13), 0.58));
+
+      // Luminous focused caustic ribbon — clear aqua-white for borosilicate, rich jewel-tinted glow for thick crystal!
+      vec3 causticRgb = isDark > 0.5
+        ? mix(bgCol * 1.65 + vec3(0.14, 0.26, 0.25), vec3(0.74, 0.98, 0.95), 0.54)
+        : mix(min(bgCol * 1.15 + vec3(0.18, 0.22, 0.21), vec3(1.0)), vec3(0.94, 1.0, 0.99), 0.72);
+      if (isThickCrystal) {
+        vec3 jewelGlow = clamp(vFillColor.rgb * (isDark > 0.5 ? 1.15 : 1.95) + vec3(0.08, 0.18, 0.14), 0.0, 1.0);
+        causticRgb = mix(causticRgb, jewelGlow, isDark > 0.5 ? 0.74 : 0.68);
+      }
+
+      // Carve the bright focused caustic pocket right through the shadow penumbra
+      float causticMix = clamp(causticStrength * (isDark > 0.5 ? 0.58 : (isThickCrystal ? 0.76 : 0.88)), 0.0, 0.92);
+      vec3 outCol = mix(shadowRgb, causticRgb, causticMix);
+      float outAlpha = max(
+        shAlpha * (1.0 - causticMix * (isDark > 0.5 ? 0.14 : (isThickCrystal ? 0.28 : 0.44))),
+        causticStrength * (isDark > 0.5 ? 0.22 : (isThickCrystal ? 0.32 : 0.26))
+      );
+      if (outAlpha <= 0.002) discard;
+      fragColor = vec4(outCol, clamp(outAlpha, 0.0, 0.95));
       return;
     }
     discard;
@@ -834,19 +1348,30 @@ void main() {
     }
   }
 
-  // Live Yasvara Kaca Optical Glass Pass (3D Snell refraction + Cauchy dispersion + Fresnel rim)
+  // Live Yasvara Kaca Optical Glass Pass (Clear Borosilicate OR Thick Deep-Tinted Crystal Glass)
   bool isActiveLiquidGlass = supportsGlass && morph > 0.01 && uKacaMode.x > 1.5;
   if (supportsGlass && morph > 0.01 && uKacaMode.x > 0.5 && fillMask > 0.002) {
-    float glassStrength = clamp(morph, 0.0, 1.0);
-    vec3 glassRgb = evaluateKacaGlass(
-      vScreenPx,
-      vLocalPx,
-      vHalfSize,
-      d,
-      effRadius,
-      vFillColor,
-      glassStrength
-    );
+    bool isThickCrystal = morph > 1.005;
+    float glassStrength = isThickCrystal ? clamp(morph - 1.0, 0.0, 1.0) : clamp(morph, 0.0, 1.0);
+    vec3 glassRgb = isThickCrystal
+      ? evaluateThickCrystalGlass(
+          vScreenPx,
+          vLocalPx,
+          vHalfSize,
+          d,
+          effRadius,
+          vFillColor,
+          glassStrength
+        )
+      : evaluateKacaGlass(
+          vScreenPx,
+          vLocalPx,
+          vHalfSize,
+          d,
+          effRadius,
+          vFillColor,
+          glassStrength
+        );
     color.rgb = mix(vFillColor.rgb, glassRgb, glassStrength);
     color.a = mix(vFillColor.a, 1.0, glassStrength) * fillMask;
   }
@@ -897,6 +1422,7 @@ export class SdfBatchRenderer {
   private readonly uKacaLinearLightLoc: WebGLUniformLocation | null;
   private readonly uKacaLightDirLoc: WebGLUniformLocation | null;
   private readonly uKacaPointerLoc: WebGLUniformLocation | null;
+  private readonly uKacaCursorLoc: WebGLUniformLocation | null;
   private readonly uAdaptiveIconLoc: WebGLUniformLocation | null;
 
   private sharpTex: WebGLTexture | null = null;
@@ -907,6 +1433,10 @@ export class SdfBatchRenderer {
   private pointerPxX = 0;
   private pointerPxY = 0;
   private pointerAlpha = 0;
+  private cursorRadiusPx = 14.5;
+  private cursorPress = 0;
+  private cursorModeCode = 0;
+  private cursorActive = 0;
   private adaptiveIconsEnabled = false;
   private adaptiveGlassBaseLuma = 0.96;
   private adaptiveGlassTintMix = 0.14;
@@ -925,6 +1455,7 @@ export class SdfBatchRenderer {
     this.uKacaLinearLightLoc = gl.getUniformLocation(this.program, 'uKacaLinearLight');
     this.uKacaLightDirLoc = gl.getUniformLocation(this.program, 'uKacaLightDir');
     this.uKacaPointerLoc = gl.getUniformLocation(this.program, 'uKacaPointer');
+    this.uKacaCursorLoc = gl.getUniformLocation(this.program, 'uKacaCursor');
     this.uAdaptiveIconLoc = gl.getUniformLocation(this.program, 'uAdaptiveIcon');
 
     // Zero-copy Float32Array view directly inside hand-written WAT WebAssembly.Memory
@@ -964,15 +1495,26 @@ export class SdfBatchRenderer {
     this.sharpTex = sharpTex;
     this.blurTex = blurTex;
     this.kacaParams = params;
-    // Dynamically tilt the dual-lobe specular light direction with WallpaperParallax
-    const lx = 0.8660254 + parallaxX * 0.42;
-    const ly = 0.5 + parallaxY * 0.42;
-    const inv = 1 / Math.max(0.001, Math.hypot(lx, ly));
-    this.lightDirX = lx * inv;
-    this.lightDirY = ly * inv;
+    // Dynamically tilt & normalize the dual-lobe specular light direction in native WASM SIMD128 (`f64x2`)
+    const kernel = getYasvaraWasmKernel();
+    kernel.computeKacaLightF64x2(parallaxX, parallaxY);
+    this.lightDirX = kernel.kacaLightMemF64[0];
+    this.lightDirY = kernel.kacaLightMemF64[1];
     this.pointerPxX = pointerPxX;
     this.pointerPxY = pointerPxY;
     this.pointerAlpha = pointerAlpha;
+  }
+
+  public setOpticalCursor(
+    radiusPx: number,
+    press: number,
+    modeCode: number,
+    active: boolean,
+  ): void {
+    this.cursorRadiusPx = radiusPx;
+    this.cursorPress = press;
+    this.cursorModeCode = modeCode;
+    this.cursorActive = active ? 1.0 : 0.0;
   }
 
   public setAdaptiveIcons(
@@ -1003,11 +1545,16 @@ export class SdfBatchRenderer {
     d[o + 4] = opts.radius ?? 0;
     d[o + 5] = opts.borderWidth ?? 0;
     d[o + 6] = shapeType;
-    // Encode Kaca glass strength in slot 7 when not using ExpressiveMorph
+    // Encode Kaca glass strength in slot 7 when not using ExpressiveMorph:
+    //   [0..1]   => Clear Optical Borosilicate Glass
+    //   (1..2]   => Thick Deep-Tinted Optical Crystal Glass (1.0 + strength)
+    const thickVal = opts.thickGlass !== undefined && opts.thickGlass > 0.005
+      ? 1.0 + Math.min(1.0, Math.max(0.01, opts.thickGlass))
+      : null;
     d[o + 7] =
       shapeType === SdfShapeType.ExpressiveMorph
         ? (opts.morphFactor ?? 0)
-        : (opts.glass ?? opts.morphFactor ?? 0);
+        : (thickVal ?? opts.glass ?? opts.morphFactor ?? 0);
 
     d[o + 8] = opts.fill[0];
     d[o + 9] = opts.fill[1];
@@ -1066,12 +1613,58 @@ export class SdfBatchRenderer {
     });
   }
 
+  public pushOpticalCursor(
+    snap: OpticalCursorSnapshot,
+    isDark: boolean,
+    isLiquid: boolean,
+    accentColor: RGBA,
+  ): void {
+    if (!snap.active || snap.alpha <= 0.004) return;
+    const r = snap.radius;
+    this.push({
+      x: snap.lensX - r,
+      y: snap.lensY - r,
+      w: r * 2,
+      h: r * 2,
+      radius: isLiquid ? 1.0 : 0.0,
+      borderWidth: isDark ? 1.0 : 0.0,
+      shapeType: SdfShapeType.OpticalCursor,
+      morphFactor: snap.alpha,
+      fill: accentColor,
+      extra0: snap.coreX - snap.lensX,
+      extra1: snap.coreY - snap.lensY,
+      extra2: snap.press,
+      extra3: snap.modeCode,
+    });
+  }
+
   public flush(viewportW: number, viewportH: number, timeSec: number): number {
     if (this.count === 0) return 0;
+
+    // 4-plane branchless native W3C WebAssembly SIMD128 (`f32x4` + `i8x16.shuffle` + 7x `v128` memcpy)
+    // viewport frustum culling & stream compaction before uploading GPU vertex buffer!
+    const visibleCount = getYasvaraWasmKernel().cullAndPackSdfSimd128(
+      this.count,
+      viewportW,
+      viewportH,
+      36,
+    );
+    if (visibleCount <= 0) {
+      this.count = 0;
+      return 0;
+    }
+
     const gl = this.gl;
     gl.useProgram(this.program);
     gl.uniform2f(this.uViewportLoc, viewportW, viewportH);
     gl.uniform1f(this.uTimeLoc, timeSec);
+    gl.uniform4f(
+      this.uKacaCursorLoc,
+      this.cursorRadiusPx,
+      this.cursorPress,
+      this.cursorModeCode,
+      this.cursorActive,
+    );
 
     const kp = this.kacaParams;
     if (kp && this.sharpTex && this.blurTex && kp.shaderPath > 0) {
@@ -1122,14 +1715,21 @@ export class SdfBatchRenderer {
         0.0,
       );
     } else {
+      if (this.sharpTex) {
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, this.sharpTex);
+        gl.uniform1i(this.uBackdropSharpLoc, 1);
+      }
       gl.uniform4f(this.uKacaModeLoc, 0, 0, 2, 0);
+      gl.uniform2f(this.uKacaLightDirLoc, this.lightDirX, this.lightDirY);
+      gl.uniform3f(this.uKacaPointerLoc, this.pointerPxX, this.pointerPxY, this.pointerAlpha);
       gl.uniform4f(this.uAdaptiveIconLoc, 0.0, 0.96, 0.14, 0.0);
     }
 
     gl.bindVertexArray(this.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.data.subarray(0, this.count * FLOATS_PER_INSTANCE));
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.count);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.data.subarray(0, visibleCount * FLOATS_PER_INSTANCE));
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, visibleCount);
     gl.bindVertexArray(null);
 
     this.count = 0;

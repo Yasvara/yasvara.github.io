@@ -1,4 +1,5 @@
 import { M3Palette, RGBA, SeedId } from './m3Color';
+import { getYasvaraWasmKernel } from './wasmKernel';
 
 /**
  * Exact 1:1 mirror of `enum YasKacaArchetype` in:
@@ -38,27 +39,27 @@ export const KACA_ARCHETYPE_SPECS: readonly KacaArchetypeSpec[] = [
     key: 'liquid_regular',
     label: 'Liquid Regular',
     shortLabel: 'Liquid',
-    detail: 'n=4 squircle bevel · refractive rim',
+    detail: 'Borosilicate clear · caustic shadow',
     path: KacaShaderPath.LiquidGlass,
-    blurRadiusPx: 24,
+    blurRadiusPx: 5,
   },
   {
     id: KacaArchetype.LiquidClear,
     key: 'liquid_clear',
     label: 'Liquid Clear',
     shortLabel: 'Clear',
-    detail: 'Optical crystal · high rim gloss',
+    detail: 'Pure optical quartz · razor rim',
     path: KacaShaderPath.LiquidGlass,
-    blurRadiusPx: 14,
+    blurRadiusPx: 2,
   },
   {
     id: KacaArchetype.PrismaticCrown,
     key: 'prismatic_crown',
     label: 'Prismatic Crown',
     shortLabel: 'Prismatic',
-    detail: '3x3 CIE chromatic edge dispersion',
+    detail: 'Curved-bevel CIE prism dispersion',
     path: KacaShaderPath.LiquidGlass,
-    blurRadiusPx: 20,
+    blurRadiusPx: 4,
   },
   {
     id: KacaArchetype.HyperFrost,
@@ -301,30 +302,32 @@ export function solveKacaUniforms(archetype: KacaArchetype, palette: M3Palette):
 
   switch (archetype) {
     case KacaArchetype.LiquidRegular:
+      // Optical Borosilicate Clear (Schott Borofloat 33: IOR 1.474, Abbe Vd 65.4)
       cornerExponent = 4.0;
-      bevelRatio = 0.22;
-      refractionPx = 38.0;
-      falloffP = 2.0;
-      rimSharpMix = 0.68;
-      dispersion = 0.17;
-      saturation = 1.26;
-      rimIntensity = 0.92;
-      lumaCeiling = isDark ? 0.36 : 0.98;
-      tintAlpha = isDark ? 0.14 : 0.09;
-      blurRadiusPx = 11;
+      bevelRatio = 0.21;
+      refractionPx = 34.0;
+      falloffP = 2.1;
+      rimSharpMix = 0.86;
+      dispersion = 0.11;
+      saturation = 1.16;
+      rimIntensity = 0.96;
+      lumaCeiling = isDark ? 0.38 : 0.99;
+      tintAlpha = isDark ? 0.085 : 0.045;
+      blurRadiusPx = 5;
       break;
     case KacaArchetype.LiquidClear:
+      // Ultra-pure water-white optical quartz / borosilicate
       cornerExponent = 4.0;
-      bevelRatio = 0.25;
-      refractionPx = 44.0;
+      bevelRatio = 0.24;
+      refractionPx = 40.0;
       falloffP = 2.2;
-      rimSharpMix = 0.96;
-      dispersion = 0.21;
-      saturation = 1.20;
-      rimIntensity = 0.98;
-      lumaCeiling = isDark ? 0.44 : 0.99;
-      tintAlpha = isDark ? 0.05 : 0.03;
-      blurRadiusPx = 3;
+      rimSharpMix = 0.98;
+      dispersion = 0.13;
+      saturation = 1.12;
+      rimIntensity = 0.99;
+      lumaCeiling = isDark ? 0.44 : 0.995;
+      tintAlpha = isDark ? 0.035 : 0.02;
+      blurRadiusPx = 2;
       break;
     case KacaArchetype.FluentAcrylic:
       cornerExponent = 2.8;
@@ -332,25 +335,25 @@ export function solveKacaUniforms(archetype: KacaArchetype, palette: M3Palette):
       refractionPx = 20.0;
       falloffP = 1.8;
       rimSharpMix = 0.22;
-      dispersion = 0.08;
-      saturation = 1.40;
-      rimIntensity = 0.62;
+      dispersion = 0.06;
+      saturation = 1.38;
+      rimIntensity = 0.64;
       lumaCeiling = isDark ? 0.26 : 0.96;
       tintAlpha = isDark ? 0.28 : 0.32;
       blurRadiusPx = 28;
       break;
     case KacaArchetype.PrismaticCrown:
       cornerExponent = 4.0;
-      bevelRatio = 0.27;
-      refractionPx = 48.0;
+      bevelRatio = 0.26;
+      refractionPx = 44.0;
       falloffP = 2.0;
-      rimSharpMix = 0.90;
-      dispersion = 0.44;
-      saturation = 1.38;
+      rimSharpMix = 0.92;
+      dispersion = 0.34;
+      saturation = 1.32;
       rimIntensity = 0.98;
-      lumaCeiling = isDark ? 0.38 : 0.98;
-      tintAlpha = isDark ? 0.08 : 0.05;
-      blurRadiusPx = 6;
+      lumaCeiling = isDark ? 0.40 : 0.99;
+      tintAlpha = isDark ? 0.055 : 0.03;
+      blurRadiusPx = 4;
       break;
   }
 
@@ -437,40 +440,29 @@ export function stepParallaxState(
   dtSec: number,
   reducedMotion: boolean,
 ): boolean {
-  if (reducedMotion) {
-    const moved =
-      Math.abs(state.x) > 0.0005 ||
-      Math.abs(state.y) > 0.0005 ||
-      Math.abs(state.pointerAlpha) > 0.001;
-    state.x = 0;
-    state.y = 0;
-    state.pointerAlpha = 0;
-    return moved;
-  }
-  const dt = Math.min(0.05, Math.max(0.001, dtSec));
-  // Equivalent to SMOOTHING = 0.25 at 60Hz, frame-rate independent
-  const alpha = 1 - Math.exp(-dt * 12.0);
-  const specAlpha = 1 - Math.exp(-dt * 18.0);
-  const fadeAlpha = 1 - Math.exp(-dt * 9.0);
+  const kernel = getYasvaraWasmKernel();
+  const pm = kernel.kacaParallaxMemF64;
+  pm[0] = state.x;
+  pm[1] = state.y;
+  pm[2] = state.targetX;
+  pm[3] = state.targetY;
+  pm[4] = state.pointerPxX;
+  pm[5] = state.pointerPxY;
+  pm[6] = state.targetPointerPxX;
+  pm[7] = state.targetPointerPxY;
+  pm[8] = state.pointerAlpha;
+  pm[9] = 0;
+  pm[10] = state.targetPointerAlpha;
+  pm[11] = 0;
 
-  const nx = state.x + (state.targetX - state.x) * alpha;
-  const ny = state.y + (state.targetY - state.y) * alpha;
-  const npx = state.pointerPxX + (state.targetPointerPxX - state.pointerPxX) * specAlpha;
-  const npy = state.pointerPxY + (state.targetPointerPxY - state.pointerPxY) * specAlpha;
-  const npa = state.pointerAlpha + (state.targetPointerAlpha - state.pointerAlpha) * fadeAlpha;
+  const moving = kernel.stepKacaParallaxF64x2(dtSec, reducedMotion);
 
-  const moving =
-    Math.abs(nx - state.x) > 0.0004 ||
-    Math.abs(ny - state.y) > 0.0004 ||
-    Math.abs(npx - state.pointerPxX) > 0.25 ||
-    Math.abs(npy - state.pointerPxY) > 0.25 ||
-    Math.abs(npa - state.pointerAlpha) > 0.002;
-
-  state.x = Math.max(-1, Math.min(1, nx));
-  state.y = Math.max(-1, Math.min(1, ny));
-  state.pointerPxX = npx;
-  state.pointerPxY = npy;
-  state.pointerAlpha = npa < 0.002 && state.targetPointerAlpha === 0 ? 0 : Math.max(0, Math.min(1, npa));
+  state.x = Math.max(-1, Math.min(1, pm[0]));
+  state.y = Math.max(-1, Math.min(1, pm[1]));
+  state.pointerPxX = pm[4];
+  state.pointerPxY = pm[5];
+  state.pointerAlpha =
+    pm[8] < 0.002 && state.targetPointerAlpha === 0 ? 0 : Math.max(0, Math.min(1, pm[8]));
   return moving;
 }
 
@@ -562,4 +554,153 @@ export function computeAdaptiveInkColor(
     ink[3],
   ];
 }
+
+/**
+ * Pure reference model matching the WebGL2 curved-bevel-only chromatic dispersion mask in `SdfBatchRenderer`.
+ * Guarantees zero rainbow fringing across flat glass interiors and concentrates subtle realistic prism
+ * dispersion strictly along curved superellipse bevels & rounded corners.
+ */
+export function computeCurvedBevelDispersionWeight(
+  bevelCurve: number,
+  cornerCurvature: number,
+  dispersionParam: number,
+): number {
+  const b = Math.max(0, Math.min(1, bevelCurve));
+  const c = Math.max(0, Math.min(1, cornerCurvature));
+  const d = Math.max(0, dispersionParam);
+  const bevelPrismZone = smoothstep(0.18, 0.88, b);
+  const cornerFocus = 0.16 + 0.84 * c;
+  return Math.max(0, Math.min(1, bevelPrismZone * cornerFocus * d * 2.8));
+}
+
+/**
+ * Pure reference model matching the analytical borosilicate refractive caustic shadow cast beneath
+ * floating glass slabs (`SdfBatchRenderer` outer shadow zone): combines tight contact occlusion,
+ * directional ambient penumbra, and a focused luminous caustic band along the light transmission side.
+ */
+export function computeCausticShadowProfile(
+  distOutsidePx: number,
+  shiftedDistPx: number,
+  lightTransmissionAlign: number,
+  glassStrength: number,
+  isDark: boolean,
+): { shadowAlpha: number; causticIntensity: number } {
+  if (distOutsidePx <= 0 || distOutsidePx >= 30 || glassStrength <= 0.01) {
+    return { shadowAlpha: 0, causticIntensity: 0 };
+  }
+  const g = Math.max(0, Math.min(1, glassStrength));
+  const fade = smoothstep(29.0, 2.5, distOutsidePx);
+  const align = Math.max(0, Math.min(1, lightTransmissionAlign));
+
+  const contactAO = Math.exp(-distOutsidePx * 0.62) * 0.42;
+  const softDrop = Math.exp(-Math.max(shiftedDistPx, 0) * 0.115) * 0.72;
+  const baseShadow = (contactAO + softDrop) * fade * g * (isDark ? 0.30 : 0.125);
+
+  // Focused refractive caustic ribbon peaks ~4-12px outside the light-transmitting bevel
+  const causticBand = Math.exp(-Math.pow((distOutsidePx - 6.8) / 4.2, 2));
+  const causticIntensity = causticBand * (0.18 + 0.82 * align * align) * fade * g * (isDark ? 0.34 : 0.62);
+
+  return {
+    shadowAlpha: Math.max(0, Math.min(1, baseShadow)),
+    causticIntensity: Math.max(0, Math.min(1, causticIntensity)),
+  };
+}
+
+/**
+ * Optical gradient frost solver for the scrolled floating navbar pill:
+ * preserves 100% razor-sharp curved borosilicate bevel refraction while frosting the flat
+ * interior (`rimSharpMix <= 0.36`, `blurRadiusPx >= 22`) and lifting the translucent veil
+ * so navigation labels stay effortlessly legible over scrolling cards and headings.
+ */
+export function solveNavbarGlassUniforms(base: KacaUniformParams): KacaUniformParams {
+  if (base.shaderPath !== KacaShaderPath.LiquidGlass) {
+    return base;
+  }
+  return {
+    ...base,
+    blurRadiusPx: Math.max(base.blurRadiusPx, 22),
+    rimSharpMix: Math.min(base.rimSharpMix, 0.36),
+    tintAlpha: base.isDark
+      ? Math.max(base.tintAlpha, 0.28)
+      : Math.max(base.tintAlpha, 0.26),
+  };
+}
+
+/**
+ * Pure reference model matching `evaluateThickCrystalGlass` in `SdfBatchRenderer`:
+ * simulates thick 14mm optical filter crystal (IOR 1.56) using Beer-Lambert depth absorption
+ * for deep contrast-safe primary CTAs/medallions plus focused internal caustic transmission
+ * along the light-exit bevel.
+ */
+export function computeThickCrystalTransmission(
+  fillRgb: readonly [number, number, number],
+  backdropRgb: readonly [number, number, number],
+  bevelCurve: number,
+  exitLightAlign: number,
+): { rgb: [number, number, number]; coreLuma: number; causticBoost: number } {
+  const b = Math.max(0, Math.min(1, bevelCurve));
+  const exitAlign = Math.max(0, Math.min(1, exitLightAlign));
+  const fillY = fillRgb[0] * 0.2126 + fillRgb[1] * 0.7152 + fillRgb[2] * 0.0722;
+
+  let r: number;
+  let g: number;
+  let bl: number;
+  let causticBoost: number;
+
+  if (fillY < 0.48) {
+    // Deep Beer-Lambert jewel crystal (e.g. Light Mode emerald/sapphire/terracotta primary CTA)
+    const refrMix = 0.40 + 0.36 * b;
+    const coreScale = 0.48 + 0.20 * (1 - b);
+    const transGain = 0.42 + 0.46 * b;
+    const tr = Math.min(1, fillRgb[0] * 1.38 + 0.015) * backdropRgb[0] * transGain;
+    const tg = Math.min(1, fillRgb[1] * 1.38 + 0.015) * backdropRgb[1] * transGain;
+    const tb = Math.min(1, fillRgb[2] * 1.38 + 0.015) * backdropRgb[2] * transGain;
+
+    causticBoost = b * (0.20 + 0.80 * Math.pow(exitAlign, 1.6)) * 0.46;
+    const cr = Math.min(1, fillRgb[0] * 2.15 + 0.06);
+    const cg = Math.min(1, fillRgb[1] * 2.15 + 0.14);
+    const cb = Math.min(1, fillRgb[2] * 2.15 + 0.10);
+
+    r = Math.min(1, fillRgb[0] * coreScale * (1 - refrMix) + tr * refrMix + cr * causticBoost);
+    g = Math.min(1, fillRgb[1] * coreScale * (1 - refrMix) + tg * refrMix + cg * causticBoost);
+    bl = Math.min(1, fillRgb[2] * coreScale * (1 - refrMix) + tb * refrMix + cb * causticBoost);
+  } else {
+    // Illuminated thick jade/accent crystal (e.g. Dark Mode light pastel primary with dark ink)
+    const refrMix = 0.24 + 0.26 * b;
+    causticBoost = b * (0.18 + 0.82 * Math.pow(exitAlign, 1.6)) * 0.24;
+    r = Math.min(1, fillRgb[0] * 0.84 * (1 - refrMix) + (backdropRgb[0] * 0.34 + fillRgb[0] * 0.72) * refrMix + causticBoost * 0.45);
+    g = Math.min(1, fillRgb[1] * 0.84 * (1 - refrMix) + (backdropRgb[1] * 0.34 + fillRgb[1] * 0.72) * refrMix + causticBoost * 0.5);
+    bl = Math.min(1, fillRgb[2] * 0.84 * (1 - refrMix) + (backdropRgb[2] * 0.34 + fillRgb[2] * 0.72) * refrMix + causticBoost * 0.48);
+  }
+
+  const coreLuma = r * 0.2126 + g * 0.7152 + bl * 0.0722;
+  return { rgb: [r, g, bl], coreLuma, causticBoost };
+}
+
+/**
+ * Pure reference model matching the radial cursor-to-bevel reflection & prism excitation
+ * in `SdfBatchRenderer`: guarantees symmetric, continuous illumination across component
+ * borders (zero 180-degree normal flip dead-zone when hovering near glass edges).
+ */
+export function computeCursorBevelLight(
+  cursorDistPx: number,
+  pointerAlpha: number,
+  bevelCurve: number,
+): { rimGlow: number; surfaceSheen: number; prismExcite: number } {
+  const a = Math.max(0, Math.min(1, pointerAlpha));
+  const b = Math.max(0, Math.min(1, bevelCurve));
+  const d = Math.max(0, cursorDistPx);
+
+  const rimProx = a * Math.exp(-Math.pow(d / 115, 2));
+  const faceSpot = a * Math.exp(-Math.pow(d / 105, 2));
+  const faceWide = a * Math.exp(-Math.pow(d / 230, 2));
+
+  return {
+    rimGlow: rimProx * (0.25 + 0.75 * b),
+    surfaceSheen: faceSpot * 0.65 + faceWide * 0.35,
+    prismExcite: rimProx * b,
+  };
+}
+
+
 

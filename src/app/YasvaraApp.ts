@@ -78,6 +78,7 @@ import {
   KacaUniformParams,
   parseKacaArchetype,
   solveKacaUniforms,
+  solveNavbarGlassUniforms,
   stepParallaxState,
 } from '../engine/kacaEngine';
 import {
@@ -97,6 +98,7 @@ import {
   withAlpha,
   YASVARA_SEEDS,
 } from '../engine/m3Color';
+import { OpticalCursorController } from '../engine/opticalCursor';
 import { computeScrollChoreography, ScrollChoreography, ScrollController } from '../engine/scroll';
 import { SdfBatchRenderer, SdfIconId, SdfShapeType } from '../engine/sdfBatch';
 import { clamp, lerp, Spring, SPRING_PRESETS } from '../engine/spring';
@@ -178,6 +180,7 @@ export class YasvaraApp {
   private readonly sandbox: SandboxState = createDefaultSandboxState();
 
   private readonly scroll = new ScrollController();
+  private readonly opticalCursor = new OpticalCursorController();
   private readonly input: InputController;
 
   private activeTab: PageTab = 'home';
@@ -193,6 +196,8 @@ export class YasvaraApp {
   private readonly glassMenuSpring = new Spring(0, SPRING_PRESETS.snappy);
   private tabRevealProgress = 1;
   private readonly backdropTabSpring = new Spring(0, SPRING_PRESETS.expressiveSpatial);
+  private readonly backdropGlassSpring = new Spring(1, SPRING_PRESETS.expressiveSpatial);
+  private backdropCraftProgress = 0;
   private palette: M3Palette = generateM3Palette('rimba', 'light');
   private devices: readonly DeviceRelease[] = FALLBACK_DEVICES;
   private repos: readonly RepoEntry[] = FALLBACK_REPOS;
@@ -277,6 +282,7 @@ export class YasvaraApp {
   private lastPrivacyVisible = false;
   private lastPrivacyPinY = 0;
   private lastChoreo: ScrollChoreography;
+  private currentKacaSharpTex: WebGLTexture | null = null;
   private currentKacaBlurTex: WebGLTexture | null = null;
 
   private destroyed = false;
@@ -305,6 +311,9 @@ export class YasvaraApp {
     this.reducedMotion = host.reducedMotion;
     if (host.autostart || this.reducedMotion) {
       this.bootProgress = 1;
+      if (this.reducedMotion || this.isSoftwareGl) {
+        this.backdropCraftProgress = 1;
+      }
     }
 
     gl.enable(gl.BLEND);
@@ -364,7 +373,7 @@ export class YasvaraApp {
         this.samarPinY = clamp(ny, 0.08, 0.92);
       },
       onKeyDown: (key, shiftKey) => this.handleKeyDown(key, shiftKey),
-      onCursorChange: (cursor) => this.host.onCursor(cursor),
+      onCursorChange: (cursor) => this.applySemanticCursor(cursor),
       onAnyActivity: () => this.wake(1.2),
     });
 
@@ -465,7 +474,13 @@ export class YasvaraApp {
     this.input.handleWheel(deltaY);
   }
 
+  private applySemanticCursor(cursor: string): void {
+    this.opticalCursor.setCursorKind(cursor);
+    this.host.onCursor(cursor);
+  }
+
   public onPointerDown(pointerId: number, x: number, y: number, pointerType: string): void {
+    this.opticalCursor.onPointerDown(x, y, pointerType);
     if (this.sandbox.open) {
       this.skipBootIfRunning();
       if (this.sandboxOverlay.handlePointerDown(x, y, this.sandbox)) {
@@ -485,7 +500,8 @@ export class YasvaraApp {
     this.input.handlePointerDown(pointerId, x, y, pointerType);
   }
 
-  public onPointerMove(pointerId: number, x: number, y: number): void {
+  public onPointerMove(pointerId: number, x: number, y: number, pointerType = 'mouse'): void {
+    this.opticalCursor.onPointerMove(x, y, pointerType);
     this.pointerNormX = clamp(x / Math.max(1, this.viewportW), 0, 1);
     this.pointerNormY = clamp(y / Math.max(1, this.viewportH), 0, 1);
     this.parallax.targetX = clamp((this.pointerNormX - 0.5) * 2, -1, 1);
@@ -499,17 +515,16 @@ export class YasvaraApp {
     this.parallax.targetPointerAlpha = 1;
     if (this.sandbox.open) {
       const res = this.sandboxOverlay.handlePointerMove(x, y, this.sandbox);
-      this.host.onCursor(res.cursor);
-      if (res.changed) this.wake(0.8);
+      this.applySemanticCursor(res.cursor);
+      this.wake(0.8);
       return;
     }
     this.input.handlePointerMove(pointerId, x, y);
-    if (!this.reducedMotion) {
-      this.wake(0.6);
-    }
+    this.wake(0.6);
   }
 
   public onPointerUp(pointerId: number, x: number, y: number): void {
+    this.opticalCursor.onPointerUp();
     if (this.sandbox.open) {
       if (this.sandboxOverlay.handlePointerUp()) {
         this.wake(1.0);
@@ -520,12 +535,14 @@ export class YasvaraApp {
   }
 
   public onPointerLeave(): void {
+    this.opticalCursor.onPointerLeave();
     this.parallax.targetX = 0;
     this.parallax.targetY = 0;
     this.parallax.targetPointerAlpha = 0;
     if (this.sandbox.open) {
       this.sandboxOverlay.handlePointerUp();
-      this.host.onCursor('default');
+      this.applySemanticCursor('default');
+      this.wake(0.6);
       return;
     }
     this.input.handlePointerLeave();
@@ -599,8 +616,21 @@ export class YasvaraApp {
 
   public setGlass(archetype: KacaArchetype | string): void {
     this.skipBootIfRunning();
+    const prevIsGlass = this.kacaArchetype > KacaArchetype.StockAosp;
     const next = parseKacaArchetype(archetype, this.kacaArchetype);
+    const nextIsGlass = next > KacaArchetype.StockAosp;
     this.kacaArchetype = next;
+    if (this.reducedMotion || this.isSoftwareGl) {
+      this.backdropGlassSpring.snap(nextIsGlass ? 1 : 0);
+      this.backdropCraftProgress = 1;
+    } else {
+      this.backdropGlassSpring.setTarget(nextIsGlass ? 1 : 0);
+      if (prevIsGlass !== nextIsGlass) {
+        this.backdropCraftProgress = nextIsGlass ? 0.05 : 0.0;
+      } else {
+        this.backdropCraftProgress = 0.22;
+      }
+    }
     if (this.glassMenuOpen) {
       this.glassMenuOpen = false;
       this.glassMenuSpring.setTarget(0);
@@ -609,7 +639,7 @@ export class YasvaraApp {
     const spec = getKacaArchetypeSpec(next);
     this.showToast(`Kaca · ${spec.label}`);
     this.syncDataAttributes();
-    this.wake(1.0);
+    this.wake(this.isSoftwareGl ? 0.25 : 1.6);
   }
 
   public setGlassMenu(open: boolean): void {
@@ -688,7 +718,7 @@ export class YasvaraApp {
     }
     this.sandbox.seed = this.palette.seed;
     this.sandbox.mode = this.palette.mode;
-    this.host.onCursor('default');
+    this.applySemanticCursor('default');
     this.wake(1.2);
   }
 
@@ -696,7 +726,7 @@ export class YasvaraApp {
     if (!this.sandbox.open) return;
     this.sandbox.open = false;
     this.sandboxOverlay.handlePointerUp();
-    this.host.onCursor('default');
+    this.applySemanticCursor('default');
     this.wake(0.8);
   }
 
@@ -800,15 +830,20 @@ export class YasvaraApp {
 
   private showToast(message: string): void {
     this.toastText = message;
-    this.toastTimer = 2.6;
+    this.toastTimer = this.isSoftwareGl ? 0.2 : 2.6;
     this.toastSpring.setTarget(1);
-    this.wake(2.8);
+    this.wake(this.isSoftwareGl ? 0.35 : 2.8);
   }
 
   private switchTheme(nextSeed: SeedId, nextMode: ThemeMode, originX: number, originY: number): void {
     if (nextSeed === this.palette.seed && nextMode === this.palette.mode) return;
+    const seedChanged = nextSeed !== this.palette.seed;
     this.sandbox.seed = nextSeed;
     this.sandbox.mode = nextMode;
+    if (seedChanged && !this.reducedMotion) {
+      // Trigger live sculptural re-formation when switching between the 4 Nusantara architectures
+      this.backdropCraftProgress = 0.14;
+    }
     this.syncPaletteFromSandbox(originX, originY);
   }
 
@@ -1399,6 +1434,7 @@ export class YasvaraApp {
       }
     }
     if (stepParallaxState(this.parallax, dt, this.reducedMotion)) active = true;
+    if (this.opticalCursor.step(dt, this.reducedMotion)) active = true;
     if (this.tabRevealProgress < 1) {
       this.tabRevealProgress = this.reducedMotion ? 1 : Math.min(1, this.tabRevealProgress + dt * 2.4);
       active = true;
@@ -1406,6 +1442,14 @@ export class YasvaraApp {
     if (this.phoneYawOffset.step(dt, this.reducedMotion)) active = true;
     if (this.phonePitchOffset.step(dt, this.reducedMotion)) active = true;
     if (this.backdropTabSpring.step(dt, this.reducedMotion)) active = true;
+    if (this.backdropGlassSpring.step(dt, this.reducedMotion)) active = true;
+    if (this.bootProgress >= 0.92 && this.backdropCraftProgress < 1) {
+      const craftSpeed = this.isSoftwareGl ? 3.2 : 0.85;
+      this.backdropCraftProgress = this.reducedMotion
+        ? 1
+        : Math.min(1, this.backdropCraftProgress + dt * craftSpeed);
+      active = true;
+    }
     if (this.rustWidgetSpring.step(dt, this.reducedMotion)) active = true;
     if (this.framefxWidgetSpring.step(dt, this.reducedMotion)) active = true;
 
@@ -1586,12 +1630,26 @@ export class YasvaraApp {
         drawCalls += this.text.flush(w, h);
       }
 
+      const sbCursor = this.opticalCursor.getSnapshot();
+      if (sbCursor.active && sbCursor.alpha > 0.004) {
+        this.sdf.begin();
+        this.sdf.pushOpticalCursor(sbCursor, p.mode === 'dark', false, p.primary);
+        drawCalls += this.sdf.flush(w, h, this.elapsedSec);
+      }
+
       this.activeShadersCount = 1;
       return drawCalls;
     }
 
-    // Dynamic 3-Plane WallpaperParallax Material 3 Expressive Backdrop + Kaca Dual-Kawase R8 Blur Pyramid
+    // Dynamic 3-Plane WallpaperParallax Material 3 Expressive Backdrop + Cached Kaca Dual-Kawase R8 Blur Pyramid
     const kacaUniforms = solveKacaUniforms(this.kacaArchetype, p);
+    const backdropTime = this.reducedMotion ? 0 : this.elapsedSec;
+    const glassMixVal = clamp(this.backdropGlassSpring.value, 0, 1);
+    const craftVal = this.reducedMotion ? 1.0 : this.backdropCraftProgress;
+    // Quantize slow background drift to ~24Hz while reacting instantly to scroll, parallax, tab, and theme changes
+    // (cuts full-screen raymarch + Dual-Kawase blur passes by 5x on 120Hz displays during cursor hovering!)
+    const backdropCacheKey = `${this.pixelW}x${this.pixelH}|${p.seed}|${p.mode}|${Math.round(kacaUniforms.blurRadiusPx)}|${Math.round(this.scroll.y * 2)}|${Math.round(this.parallax.x * 250)}|${Math.round(this.parallax.y * 250)}|${Math.round(this.backdropTabSpring.value * 400)}|${Math.round(glassMixVal * 250)}|${Math.round(craftVal * 250)}|${Math.floor(backdropTime * 24)}`;
+
     const { sharpTex, blurTex } = this.kacaPipeline.captureAndBlur(
       this.pixelW,
       this.pixelH,
@@ -1600,28 +1658,40 @@ export class YasvaraApp {
         drawCalls += this.backdrop.render(
           w,
           h,
-          this.reducedMotion ? 0 : this.elapsedSec,
+          backdropTime,
           this.scroll.y,
           this.parallax.x,
           this.parallax.y,
           this.backdropTabSpring.value,
           p,
+          glassMixVal,
+          craftVal,
+          this.isSoftwareGl,
         );
       },
       currentFbo,
       this.isSoftwareGl,
+      backdropCacheKey,
     );
+    this.currentKacaSharpTex = sharpTex;
     this.currentKacaBlurTex = blurTex;
     this.setStackedAdaptiveInk(false, kacaUniforms);
+    const cursorSnap = this.opticalCursor.getSnapshot();
+    this.sdf.setOpticalCursor(
+      cursorSnap.radius,
+      cursorSnap.press,
+      cursorSnap.modeCode,
+      cursorSnap.active,
+    );
     this.sdf.setKacaBackdrop(
       sharpTex,
       blurTex,
       kacaUniforms,
       this.parallax.x,
       this.parallax.y,
-      this.parallax.pointerPxX,
-      this.parallax.pointerPxY,
-      this.parallax.pointerAlpha,
+      cursorSnap.active ? cursorSnap.lensX : this.parallax.pointerPxX,
+      cursorSnap.active ? cursorSnap.lensY : this.parallax.pointerPxY,
+      cursorSnap.active ? cursorSnap.alpha : this.parallax.pointerAlpha,
     );
     activeShaders += kacaUniforms.blurRadiusPx > 0 ? 2 : 1;
 
@@ -1768,7 +1838,7 @@ export class YasvaraApp {
             chip.rect.h,
             selected ? chip.rect.h * 0.5 : 10,
             selected
-              ? p.primaryContainer
+              ? p.primary
               : cHover > 0.2
                 ? p.surfaceContainerHigh
                 : p.mode === 'light'
@@ -1776,13 +1846,15 @@ export class YasvaraApp {
                   : p.surfaceContainer,
             selected ? undefined : withAlpha(p.outlineVariant, 0.65),
             selected ? 0 : 1,
+            selected ? 0 : 0.94,
+            selected ? 0.96 : undefined,
           );
           this.text.drawText(
             chip.label,
             chip.rect.x + chip.rect.w * 0.5,
             cy + Math.round((chip.rect.h - 13) * 0.5),
             { family: 'sans', weight: selected ? 600 : 500, size: 13 },
-            selected ? p.onPrimaryContainer : p.onSurfaceVariant,
+            selected ? p.onPrimary : p.onSurfaceVariant,
             'center',
           );
         }
@@ -1868,6 +1940,8 @@ export class YasvaraApp {
               h: dSize,
               radius: lerp(10, 15, hover),
               fill: hover > 0.2 ? p.primary : p.surfaceContainerHigh,
+              glass: hover > 0.2 ? 0 : 0.72,
+              thickGlass: hover > 0.2 ? 0.92 : undefined,
             });
             this.sdf.pushIcon(
               SdfIconId.ChevronRight,
@@ -2012,7 +2086,8 @@ export class YasvaraApp {
         p.primary,
         undefined,
         0,
-        0.28,
+        0,
+        1.0,
       );
       {
         const pLabelW = this.text.measureWidth(HERO_SPEC.primaryCta, FONT_BTN);
@@ -2144,7 +2219,8 @@ export class YasvaraApp {
             h: wellSize,
             radius: lerp(11, wellSize * 0.5, tile.activeVal),
             fill: isOn ? p.primary : p.surfaceContainerHighest,
-            glass: isOn ? 0.12 : 0.55,
+            glass: isOn ? 0 : 0.64,
+            thickGlass: isOn ? 0.94 : undefined,
           });
           this.sdf.pushIcon(
             tile.icon,
@@ -2226,7 +2302,8 @@ export class YasvaraApp {
           h: chipH,
           radius: chipH * 0.5,
           fill: qssiHover > 0.2 ? p.primary : p.surfaceContainerHighest,
-          glass: qssiHover > 0.2 ? 0.18 : 0.65,
+          glass: qssiHover > 0.2 ? 0 : 0.72,
+          thickGlass: qssiHover > 0.2 ? 0.92 : undefined,
         });
         this.text.drawText(
           copy.qssiChip,
@@ -2299,6 +2376,7 @@ export class YasvaraApp {
           h: playSize,
           radius: lerp(11, playSize * 0.5, larasHover),
           fill: p.primary,
+          thickGlass: 0.94,
         });
         this.sdf.pushIcon(SdfIconId.Play, px + playSize * 0.5 + 1, py + playSize * 0.5, 11, p.onPrimary);
         const tx = px + playSize + 10;
@@ -2347,6 +2425,8 @@ export class YasvaraApp {
           h: playSize,
           radius: lerp(11, playSize * 0.5, pentasHover),
           fill: pentasHover > 0.2 ? p.primary : p.secondaryContainer,
+          glass: pentasHover > 0.2 ? 0 : 0.72,
+          thickGlass: pentasHover > 0.2 ? 0.94 : undefined,
         });
         this.sdf.pushIcon(
           SdfIconId.Play,
@@ -2498,7 +2578,7 @@ export class YasvaraApp {
         const padX = 20 * fly.scale;
         const textTop = movedShaderRect.y + movedShaderRect.h + 14 * fly.scale;
         this.text.drawText(sub.title, fr.x + padX, textTop, FONT_CARD_TITLE, withAlpha(p.onSurface, fa));
-        // M3 Expressive Squircle Disclosure Action Button
+        // M3 Expressive Squircle Disclosure Action Button (harmonized crystal glass button)
         const discSize = 32 * fly.scale;
         const discX = fr.x + fr.w - 18 * fly.scale - discSize;
         const discY = textTop - 4 * fly.scale;
@@ -2509,7 +2589,11 @@ export class YasvaraApp {
           w: discSize,
           h: discSize,
           radius: lerp(11, 16, hover) * fly.scale,
-          fill: withAlpha(discFill, discFill[3] * fa),
+          borderWidth: hover > 0.2 ? 0 : 0.8,
+          fill: withAlpha(discFill, (hover > 0.2 ? 0.98 : 0.65) * fa),
+          stroke: withAlpha(p.outlineVariant, 0.35 * fa),
+          glass: hover > 0.2 ? 0 : 0.72 * fa,
+          thickGlass: hover > 0.2 ? 0.92 * fa : undefined,
         });
         this.sdf.pushIcon(
           SdfIconId.ChevronRight,
@@ -2733,51 +2817,93 @@ export class YasvaraApp {
       }
 
       const totalRows = SECURITY_ROWS.length;
-      for (let i = 0; i < totalRows; i++) {
-        const row = SECURITY_ROWS[i];
-        const rr = this.layout.security.rows[i];
-        const ry = rr.rect.y - sy;
-        if (ry + rr.rect.h < -40 || ry > h + 40) continue;
+      if (totalRows > 0) {
+        const firstRowRect = this.layout.security.rows[0].rect;
+        const lastRowRect = this.layout.security.rows[totalRows - 1].rect;
+        const slabScreenRect = {
+          x: firstRowRect.x,
+          y: firstRowRect.y - sy,
+          w: firstRowRect.w,
+          h: lastRowRect.y + lastRowRect.h - firstRowRect.y,
+        };
+        const slabFly = computeBackgroundFlyAway(slabScreenRect, w, h, bentoModalT, 1.05);
+        if (slabFly.visible) {
+          const sr = slabFly.rect;
+          const fa = slabFly.alpha;
+          const sc = slabFly.scale;
 
-        const rowFly = computeBackgroundFlyAway({ x: rr.rect.x, y: ry, w: rr.rect.w, h: rr.rect.h }, w, h, bentoModalT, 1.05);
-        if (!rowFly.visible) continue;
-        const fr = rowFly.rect;
-        const fa = rowFly.alpha;
+          // Single cohesive optical borosilicate glass slab (eliminates double-bevel & caustic stacking across row gaps)
+          this.sdf.push({
+            x: sr.x,
+            y: sr.y,
+            w: sr.w,
+            h: sr.h,
+            radius: 26 * sc,
+            fill: withAlpha(p.surfaceContainerLow, p.surfaceContainerLow[3] * fa),
+            glass: 0.96 * fa,
+          });
 
-        const isFirst = i === 0;
-        const isLast = i === totalRows - 1;
-        const topR = (isFirst ? 26 : 6) * rowFly.scale;
-        const botR = (isLast ? 26 : 6) * rowFly.scale;
-        this.sdf.push({
-          x: fr.x,
-          y: fr.y,
-          w: fr.w,
-          h: fr.h,
-          shapeType: SdfShapeType.PerCornerRect,
-          extra0: topR,
-          extra1: topR,
-          extra2: botR,
-          extra3: botR,
-          fill: withAlpha(p.surfaceContainerLow, p.surfaceContainerLow[3] * fa),
-          glass: 0.96 * fa,
-        });
+          const pad = (bp === 'mobile' ? 18 : 24) * sc;
+          const grooveInset = (bp === 'mobile' ? 16 : 22) * sc;
+          const grooveDark: RGBA =
+            p.mode === 'dark' ? [0.02, 0.04, 0.05, 0.44 * fa] : [0.06, 0.14, 0.12, 0.13 * fa];
+          const grooveSpec: RGBA =
+            p.mode === 'dark' ? [0.86, 0.95, 1.0, 0.15 * fa] : [1.0, 1.0, 1.0, 0.66 * fa];
 
-        const pad = (bp === 'mobile' ? 18 : 24) * rowFly.scale;
-        this.text.drawText(row.domain, fr.x + pad, fr.y + 18 * rowFly.scale, { family: 'sans', weight: 600, size: 15.5 }, withAlpha(p.onSurface, fa));
-        this.text.drawText(
-          row.enforcement,
-          fr.x + pad,
-          fr.y + 40 * rowFly.scale,
-          FONT_MONO_SM,
-          withAlpha(p.primary, fa),
-          'left',
-          bp === 'mobile' ? Math.max(80, fr.w - pad * 2) : Math.max(80, rr.leftW * rowFly.scale - pad * 1.4),
-        );
+          for (let i = 0; i < totalRows; i++) {
+            const row = SECURITY_ROWS[i];
+            const rr = this.layout.security.rows[i];
+            const frX = sr.x;
+            const frY = sr.y + (rr.rect.y - firstRowRect.y) * sc;
+            const frW = sr.w;
+            const frH = rr.rect.h * sc;
 
-        const detailX = bp === 'mobile' ? fr.x + pad : fr.x + rr.leftW * rowFly.scale + 10;
-        const detailY = bp === 'mobile' ? fr.y + 64 * rowFly.scale : fr.y + 20 * rowFly.scale;
-        const detailW = bp === 'mobile' ? Math.max(80, fr.w - pad * 2) : Math.max(80, fr.w - rr.leftW * rowFly.scale - pad - 10);
-        this.text.drawWrappedText(row.detail, detailX, detailY, detailW, FONT_BODY_SM, withAlpha(p.onSurfaceVariant, fa), 1.45, 3);
+            // Etched-glass recessed horizontal hairline divider between consecutive rows
+            if (i > 0) {
+              const prevRect = this.layout.security.rows[i - 1].rect;
+              const divY = sr.y + ((prevRect.y + prevRect.h + rr.rect.y) * 0.5 - firstRowRect.y) * sc;
+              const divW = Math.max(20, frW - grooveInset * 2);
+              this.sdf.push({
+                x: frX + grooveInset,
+                y: divY - 0.5,
+                w: divW,
+                h: 1,
+                fill: grooveDark,
+              });
+              this.sdf.push({
+                x: frX + grooveInset,
+                y: divY + 0.5,
+                w: divW,
+                h: 1,
+                fill: grooveSpec,
+              });
+            }
+
+            if (frY + frH < -40 || frY > h + 40) continue;
+
+            this.text.drawText(
+              row.domain,
+              frX + pad,
+              frY + 18 * sc,
+              { family: 'sans', weight: 600, size: 15.5 },
+              withAlpha(p.onSurface, fa),
+            );
+            this.text.drawText(
+              row.enforcement,
+              frX + pad,
+              frY + 40 * sc,
+              FONT_MONO_SM,
+              withAlpha(p.primary, fa),
+              'left',
+              bp === 'mobile' ? Math.max(80, frW - pad * 2) : Math.max(80, rr.leftW * sc - pad * 1.4),
+            );
+
+            const detailX = bp === 'mobile' ? frX + pad : frX + rr.leftW * sc + 10;
+            const detailY = bp === 'mobile' ? frY + 64 * sc : frY + 20 * sc;
+            const detailW = bp === 'mobile' ? Math.max(80, frW - pad * 2) : Math.max(80, frW - rr.leftW * sc - pad - 10);
+            this.text.drawWrappedText(row.detail, detailX, detailY, detailW, FONT_BODY_SM, withAlpha(p.onSurfaceVariant, fa), 1.45, 3);
+          }
+        }
       }
     }
 
@@ -2895,7 +3021,8 @@ export class YasvaraApp {
             withAlpha(p.primary, p.primary[3] * ma),
             undefined,
             0,
-            0.28 * ma,
+            0,
+            1.0 * ma,
           );
           {
             const dlLabelW = this.text.measureWidth('View Manifest', FONT_BTN);
@@ -3092,7 +3219,8 @@ export class YasvaraApp {
           p.primary,
           undefined,
           0,
-          0.28,
+          0,
+          1.0,
         );
         {
           const lbl = 'Get Build';
@@ -3469,7 +3597,8 @@ export class YasvaraApp {
         h: tBtn.h,
         radius: lerp(21, 14, teamHover),
         fill: teamHover > 0.2 ? p.primary : p.secondaryContainer,
-        glass: teamHover > 0.2 ? 0.3 : 0.92,
+        glass: teamHover > 0.2 ? 0 : 0.92,
+        thickGlass: teamHover > 0.2 ? 0.96 : undefined,
       });
       {
         const lbl = 'GitHub';
@@ -3806,8 +3935,18 @@ export class YasvaraApp {
       }
     }
 
+    const bentoGlassCtx = {
+      sharpTex: this.currentKacaSharpTex,
+      blurTex: this.currentKacaBlurTex,
+      kacaParams: kacaUniforms,
+      parallaxX: this.parallax.x,
+      parallaxY: this.parallax.y,
+      pointerPxX: this.parallax.pointerPxX,
+      pointerPxY: this.parallax.pointerPxY,
+      pointerAlpha: this.parallax.pointerAlpha,
+    };
     for (const bs of visibleBentoShaders) {
-      drawCalls += this.bentoShader.render(bs.rect, w, h, this.elapsedSec, bs.index, 0, p, bs.alpha);
+      drawCalls += this.bentoShader.render(bs.rect, w, h, this.elapsedSec, bs.index, 0, p, bs.alpha, bentoGlassCtx);
       activeShaders++;
     }
 
@@ -3831,14 +3970,15 @@ export class YasvaraApp {
     // so floating glass physically blurs & refracts everything scrolling beneath it!
     // =========================================================================
     const scrolledNav = this.scroll.y > 12;
+    const navGlassUniforms = scrolledNav ? solveNavbarGlassUniforms(kacaUniforms) : kacaUniforms;
     const hasStackedNavGlass =
-      kacaUniforms.blurRadiusPx > 0.5 &&
+      navGlassUniforms.blurRadiusPx > 0.5 &&
       (scrolledNav || this.layout.mobileToolbar !== null || this.toastSpring.value > 0.02);
     if (hasStackedNavGlass) {
-      this.recaptureStackedGlassLayer(currentFbo, kacaUniforms);
+      this.recaptureStackedGlassLayer(currentFbo, navGlassUniforms);
     }
 
-    this.setStackedAdaptiveInk(hasStackedNavGlass, kacaUniforms);
+    this.setStackedAdaptiveInk(hasStackedNavGlass, navGlassUniforms);
     this.sdf.begin();
     this.text.begin();
     this.pushFloatingNavbarShell();
@@ -3865,9 +4005,18 @@ export class YasvaraApp {
     // Refracts both the live page cards/text AND the floating navbar beneath it!
     // =========================================================================
     if (!this.isAnyModalOpen() && this.glassMenuSpring.value > 0.02) {
-      // If Layer 2A already captured & blurred the entire page, skip redundant blur pyramid and just fast-blit sharp!
-      this.recaptureStackedGlassLayer(currentFbo, kacaUniforms, hasStackedNavGlass);
-      this.setStackedAdaptiveInk(kacaUniforms.blurRadiusPx > 0.5, kacaUniforms);
+      // Soften interior blur for floating glass popover so menu text stays effortlessly legible over busy card typography
+      const popoverUniforms: KacaUniformParams =
+        kacaUniforms.shaderPath === 2
+          ? {
+              ...kacaUniforms,
+              blurRadiusPx: Math.max(kacaUniforms.blurRadiusPx, 18),
+              rimSharpMix: Math.min(kacaUniforms.rimSharpMix, 0.52),
+              tintAlpha: kacaUniforms.isDark ? Math.max(kacaUniforms.tintAlpha, 0.24) : Math.max(kacaUniforms.tintAlpha, 0.18),
+            }
+          : kacaUniforms;
+      this.recaptureStackedGlassLayer(currentFbo, popoverUniforms, false);
+      this.setStackedAdaptiveInk(popoverUniforms.blurRadiusPx > 0.5, popoverUniforms);
       this.sdf.begin();
       this.text.begin();
       this.pushGlassPopoverMenu();
@@ -3945,10 +4094,10 @@ export class YasvaraApp {
           closeW,
           closeH,
           closeH * 0.5,
-          withAlpha(closeBg, closeBg[3] * alpha),
-          withAlpha(p.outlineVariant, 0.65 * alpha),
-          1.0,
-          0,
+          withAlpha(closeBg, closeBg[3] * 0.72 * alpha),
+          withAlpha(p.outlineVariant, 0.45 * alpha),
+          0.9,
+          0.74 * alpha,
         );
         this.sdf.pushIcon(
           SdfIconId.Close,
@@ -3958,10 +4107,10 @@ export class YasvaraApp {
           withAlpha(p.onSurface, alpha),
         );
 
-        // Clean high-contrast tonal info container below the morphed live shader preview (zero bleed-through!)
+        // Clean high-contrast recessed borosilicate info container below the morphed live crystal well
         const infoTop = modalShaderDrawRect.y + modalShaderDrawRect.h + 16;
         const infoH = Math.max(108, my + mh - infoTop - 20);
-        const infoFill = p.mode === 'light' ? withAlpha(p.surfaceContainerLowest, 0.94 * alpha) : withAlpha(p.surfaceContainerLow, 0.96 * alpha);
+        const infoFill = p.mode === 'light' ? withAlpha(p.surfaceContainerLowest, 0.88 * alpha) : withAlpha(p.surfaceContainerLow, 0.90 * alpha);
         this.sdf.push({
           x: mx + 24,
           y: infoTop,
@@ -3970,8 +4119,8 @@ export class YasvaraApp {
           radius: 20,
           borderWidth: 1,
           fill: infoFill,
-          stroke: withAlpha(p.outlineVariant, 0.45 * alpha),
-          glass: 0,
+          stroke: withAlpha(p.outlineVariant, 0.42 * alpha),
+          glass: 0.36 * alpha,
         });
 
         const padIn = bp === 'mobile' ? 16 : 18;
@@ -4026,6 +4175,16 @@ export class YasvaraApp {
           this.modalShaderPulse,
           p,
           1,
+          {
+            sharpTex: this.currentKacaSharpTex,
+            blurTex: this.currentKacaBlurTex,
+            kacaParams: kacaUniforms,
+            parallaxX: this.parallax.x,
+            parallaxY: this.parallax.y,
+            pointerPxX: this.parallax.pointerPxX,
+            pointerPxY: this.parallax.pointerPxY,
+            pointerAlpha: this.parallax.pointerAlpha,
+          },
         );
         activeShaders++;
       }
@@ -4080,6 +4239,37 @@ export class YasvaraApp {
       activeShaders++;
     }
 
+    // Top-Most Option 2 Pass: Optical Crystal Cursor (partial hardware DMA tile blit <2% screen bandwidth!)
+    if (cursorSnap.active && cursorSnap.alpha > 0.004) {
+      const isLiquidCursor = kacaUniforms.shaderPath > 0.5;
+      if (isLiquidCursor) {
+        const tile = this.kacaPipeline.recaptureRegionFromFramebuffer(
+          currentFbo,
+          this.pixelW,
+          this.pixelH,
+          w,
+          h,
+          cursorSnap.lensX,
+          cursorSnap.lensY,
+          Math.ceil(cursorSnap.radius + 48),
+          this.isSoftwareGl,
+        );
+        this.sdf.setKacaBackdrop(
+          tile.sharpTex,
+          tile.blurTex,
+          kacaUniforms,
+          this.parallax.x,
+          this.parallax.y,
+          cursorSnap.lensX,
+          cursorSnap.lensY,
+          cursorSnap.alpha,
+        );
+      }
+      this.sdf.begin();
+      this.sdf.pushOpticalCursor(cursorSnap, p.mode === 'dark', isLiquidCursor, p.primary);
+      drawCalls += this.sdf.flush(w, h, this.elapsedSec);
+    }
+
     this.activeShadersCount = activeShaders;
     return drawCalls;
   }
@@ -4109,16 +4299,18 @@ export class YasvaraApp {
       this.isSoftwareGl,
       skipBlur,
     );
+    this.currentKacaSharpTex = sharpTex;
     this.currentKacaBlurTex = blurTex;
+    const cursorSnap = this.opticalCursor.getSnapshot();
     this.sdf.setKacaBackdrop(
       sharpTex,
       blurTex,
       kacaUniforms,
       this.parallax.x,
       this.parallax.y,
-      this.parallax.pointerPxX,
-      this.parallax.pointerPxY,
-      this.parallax.pointerAlpha,
+      cursorSnap.active ? cursorSnap.lensX : this.parallax.pointerPxX,
+      cursorSnap.active ? cursorSnap.lensY : this.parallax.pointerPxY,
+      cursorSnap.active ? cursorSnap.alpha : this.parallax.pointerAlpha,
     );
   }
 
@@ -4591,7 +4783,8 @@ export class YasvaraApp {
         isAct ? p.primary : h > 0.2 ? p.surfaceContainerHighest : p.surfaceContainerHigh,
         undefined,
         0,
-        isAct ? 0.28 : 0.94,
+        isAct ? 0 : 0.94,
+        isAct ? 1.0 : undefined,
       );
       this.text.drawText(
         chapters[i].tab,
@@ -4803,6 +4996,7 @@ export class YasvaraApp {
     stroke?: RGBA,
     borderWidth = 0,
     glass = 0.94,
+    thickGlass?: number,
   ): void {
     const rip = this.input.ripple;
     const useRip = rip.active && rip.targetId === id;
@@ -4816,6 +5010,7 @@ export class YasvaraApp {
       fill,
       stroke,
       glass,
+      thickGlass,
       rippleX: useRip ? rip.originX : 0,
       rippleY: useRip ? rip.originY : 0,
       rippleRadius: useRip ? rip.radius : 0,
@@ -4837,6 +5032,7 @@ export class YasvaraApp {
     stroke?: RGBA,
     borderWidth = 0,
     glass = 0.94,
+    thickGlass?: number,
   ): void {
     const rip = this.input.ripple;
     const useRip = rip.active && rip.targetId === id;
@@ -4850,6 +5046,7 @@ export class YasvaraApp {
       fill,
       stroke,
       glass,
+      thickGlass,
       extra0: rTL,
       extra1: rTR,
       extra2: rBR,
@@ -5072,6 +5269,7 @@ export class YasvaraApp {
         isZip ? undefined : withAlpha(p.outlineVariant, 0.55),
         isZip ? 0 : 1,
         0,
+        isZip ? 0.92 : undefined,
       );
       this.text.drawText(
         'Flashable ZIP',
@@ -5096,6 +5294,7 @@ export class YasvaraApp {
         !isZip ? undefined : withAlpha(p.outlineVariant, 0.55),
         !isZip ? 0 : 1,
         0,
+        !isZip ? 0.92 : undefined,
       );
       this.text.drawText(
         `Partition Images (${dev.partitionImages.length})`,
@@ -5193,6 +5392,7 @@ export class YasvaraApp {
           undefined,
           0,
           0,
+          0.96,
         );
         {
           const lbl = bp === 'mobile' ? 'Download ZIP' : 'Download ROM ZIP';
@@ -5518,6 +5718,7 @@ export class YasvaraApp {
           undefined,
           0,
           0,
+          hasSel ? 0.96 : undefined,
         );
         {
           const lbl = hasSel ? `Download (${summary.count})` : 'Select Images';

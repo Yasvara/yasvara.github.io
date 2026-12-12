@@ -82,9 +82,13 @@ export class KacaBackdropPipeline {
   private readonly upLoc: Record<string, WebGLUniformLocation | null>;
 
   private sharpLevel: PyramidLevel | null = null;
+  private backdropLevel: PyramidLevel | null = null;
+  private backdropBlurLevel: PyramidLevel | null = null;
   private pyramid: PyramidLevel[] = [];
   private allocatedW = 0;
   private allocatedH = 0;
+  private lastBackdropKey = '';
+  private lastBackdropHadBlur = false;
 
   constructor(gl: WebGL2RenderingContext) {
     this.gl = gl;
@@ -135,6 +139,16 @@ export class KacaBackdropPipeline {
       gl.deleteTexture(this.sharpLevel.tex);
       this.sharpLevel = null;
     }
+    if (this.backdropLevel) {
+      gl.deleteFramebuffer(this.backdropLevel.fbo);
+      gl.deleteTexture(this.backdropLevel.tex);
+      this.backdropLevel = null;
+    }
+    if (this.backdropBlurLevel) {
+      gl.deleteFramebuffer(this.backdropBlurLevel.fbo);
+      gl.deleteTexture(this.backdropBlurLevel.tex);
+      this.backdropBlurLevel = null;
+    }
     for (const lvl of this.pyramid) {
       gl.deleteFramebuffer(lvl.fbo);
       gl.deleteTexture(lvl.tex);
@@ -142,6 +156,8 @@ export class KacaBackdropPipeline {
     this.pyramid = [];
     this.allocatedW = 0;
     this.allocatedH = 0;
+    this.lastBackdropKey = '';
+    this.lastBackdropHadBlur = false;
   }
 
   public ensureSize(canvasW: number, canvasH: number, isSoftwareGl = false): void {
@@ -156,11 +172,13 @@ export class KacaBackdropPipeline {
     this.allocatedW = targetW;
     this.allocatedH = targetH;
     this.sharpLevel = this.createLevel(targetW, targetH);
+    this.backdropLevel = this.createLevel(targetW, targetH);
 
     const plan = planKacaPyramid(targetW, targetH, 40);
     for (let i = 0; i < 4; i++) {
       this.pyramid.push(this.createLevel(plan.levelWidths[i], plan.levelHeights[i]));
     }
+    this.backdropBlurLevel = this.createLevel(plan.levelWidths[0], plan.levelHeights[0]);
   }
 
   /**
@@ -230,11 +248,14 @@ export class KacaBackdropPipeline {
     drawBackdrop: () => void,
     targetFbo: WebGLFramebuffer | null = null,
     isSoftwareGl = false,
+    cacheKey = '',
   ): { sharpTex: WebGLTexture | null; blurTex: WebGLTexture | null } {
     const gl = this.gl;
 
     // Zero-FBO fast path when Stock AOSP / blur disabled
     if (blurRadiusPx <= 0.5) {
+      this.lastBackdropKey = '';
+      this.lastBackdropHadBlur = false;
       gl.bindFramebuffer(gl.FRAMEBUFFER, targetFbo);
       gl.viewport(0, 0, canvasW, canvasH);
       drawBackdrop();
@@ -242,31 +263,57 @@ export class KacaBackdropPipeline {
     }
 
     this.ensureSize(canvasW, canvasH, isSoftwareGl);
-    const sharp = this.sharpLevel;
-    if (!sharp) {
+    const backdrop = this.backdropLevel;
+    const backdropBlur = this.backdropBlurLevel;
+    if (!backdrop || !backdropBlur) {
       drawBackdrop();
       return { sharpTex: null, blurTex: null };
     }
 
     gl.disable(gl.BLEND);
 
-    // 1. Render sharp dynamic parallax backdrop into L0 FBO (invalidate tile memory first)
-    gl.bindFramebuffer(gl.FRAMEBUFFER, sharp.fbo);
-    gl.invalidateFramebuffer(gl.FRAMEBUFFER, INVALIDATE_COLOR);
-    gl.viewport(0, 0, sharp.w, sharp.h);
-    drawBackdrop();
+    const cacheHit =
+      cacheKey.length > 0 &&
+      cacheKey === this.lastBackdropKey &&
+      this.lastBackdropHadBlur;
 
-    // 2. Run Dual-Kawase R8 pyramid (ceil-halved L0..L3)
-    const blurTex = this.runDualKawasePyramid(sharp, blurRadiusPx);
+    let blurTex: WebGLTexture = backdropBlur.tex;
+    if (!cacheHit) {
+      // 1. Render sharp dynamic parallax backdrop into dedicated backdrop FBO
+      gl.bindFramebuffer(gl.FRAMEBUFFER, backdrop.fbo);
+      gl.invalidateFramebuffer(gl.FRAMEBUFFER, INVALIDATE_COLOR);
+      gl.viewport(0, 0, backdrop.w, backdrop.h);
+      drawBackdrop();
 
-    // 3. Hardware DMA fast-blit sharp backdrop onto target framebuffer (default screen or Wave FBO)
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, sharp.fbo);
+      // 2. Run Dual-Kawase R8 pyramid and cache L0 result into dedicated backdropBlur FBO
+      const pyramidTex = this.runDualKawasePyramid(backdrop, blurRadiusPx);
+      if (this.pyramid.length > 0 && pyramidTex === this.pyramid[0].tex) {
+        const src = this.pyramid[0];
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, src.fbo);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, backdropBlur.fbo);
+        gl.blitFramebuffer(
+          0, 0, src.w, src.h,
+          0, 0, backdropBlur.w, backdropBlur.h,
+          gl.COLOR_BUFFER_BIT,
+          gl.NEAREST,
+        );
+        blurTex = backdropBlur.tex;
+        this.lastBackdropHadBlur = true;
+      } else {
+        blurTex = pyramidTex;
+        this.lastBackdropHadBlur = false;
+      }
+      this.lastBackdropKey = cacheKey;
+    }
+
+    // 3. Hardware DMA fast-blit cached sharp backdrop onto target framebuffer (1 blit on cache hit!)
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, backdrop.fbo);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, targetFbo);
     gl.blitFramebuffer(
       0,
       0,
-      sharp.w,
-      sharp.h,
+      backdrop.w,
+      backdrop.h,
       0,
       0,
       canvasW,
@@ -278,7 +325,7 @@ export class KacaBackdropPipeline {
     gl.viewport(0, 0, canvasW, canvasH);
     gl.enable(gl.BLEND);
 
-    return { sharpTex: sharp.tex, blurTex };
+    return { sharpTex: backdrop.tex, blurTex };
   }
 
   /**
@@ -338,6 +385,73 @@ export class KacaBackdropPipeline {
     gl.enable(gl.BLEND);
 
     return { sharpTex: sharp.tex, blurTex };
+  }
+
+  /**
+   * Ultra-low-bandwidth partial hardware DMA tile capture for the Optical Crystal Cursor:
+   * Copies ONLY a small square region (`~160x160` px) around `(centerCssX, centerCssY)` from the
+   * final composited framebuffer into `sharpLevel` so the cursor lens refracts live cards, icons,
+   * typography, and 3D glass at <2% of full-screen blit bandwidth (zero blur pyramid cost!).
+   */
+  public recaptureRegionFromFramebuffer(
+    sourceFbo: WebGLFramebuffer | null,
+    canvasW: number,
+    canvasH: number,
+    viewportW: number,
+    viewportH: number,
+    centerCssX: number,
+    centerCssY: number,
+    halfExtentCss = 84,
+    isSoftwareGl = false,
+  ): { sharpTex: WebGLTexture | null; blurTex: WebGLTexture | null } {
+    const gl = this.gl;
+    this.ensureSize(canvasW, canvasH, isSoftwareGl);
+    const sharp = this.sharpLevel;
+    if (!sharp || viewportW <= 0 || viewportH <= 0) {
+      return { sharpTex: null, blurTex: null };
+    }
+
+    const sx = canvasW / viewportW;
+    const sy = canvasH / viewportH;
+    const cxDev = centerCssX * sx;
+    // Flip Y from top-down CSS px to bottom-up OpenGL framebuffer px
+    const cyDev = (viewportH - centerCssY) * sy;
+    const padX = halfExtentCss * sx;
+    const padY = halfExtentCss * sy;
+
+    const srcX0 = Math.max(0, Math.floor(cxDev - padX));
+    const srcY0 = Math.max(0, Math.floor(cyDev - padY));
+    const srcX1 = Math.min(canvasW, Math.ceil(cxDev + padX));
+    const srcY1 = Math.min(canvasH, Math.ceil(cyDev + padY));
+
+    if (srcX1 <= srcX0 || srcY1 <= srcY0) {
+      return { sharpTex: sharp.tex, blurTex: this.backdropBlurLevel?.tex ?? sharp.tex };
+    }
+
+    const scaleToSharpX = sharp.w / canvasW;
+    const scaleToSharpY = sharp.h / canvasH;
+    const dstX0 = Math.max(0, Math.floor(srcX0 * scaleToSharpX));
+    const dstY0 = Math.max(0, Math.floor(srcY0 * scaleToSharpY));
+    const dstX1 = Math.min(sharp.w, Math.max(dstX0 + 1, Math.ceil(srcX1 * scaleToSharpX)));
+    const dstY1 = Math.min(sharp.h, Math.max(dstY0 + 1, Math.ceil(srcY1 * scaleToSharpY)));
+
+    gl.disable(gl.BLEND);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, sourceFbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, sharp.fbo);
+    gl.blitFramebuffer(
+      srcX0, srcY0, srcX1, srcY1,
+      dstX0, dstY0, dstX1, dstY1,
+      gl.COLOR_BUFFER_BIT,
+      gl.LINEAR,
+    );
+    gl.bindFramebuffer(gl.FRAMEBUFFER, sourceFbo);
+    gl.viewport(0, 0, canvasW, canvasH);
+    gl.enable(gl.BLEND);
+
+    return {
+      sharpTex: sharp.tex,
+      blurTex: this.backdropBlurLevel?.tex ?? this.pyramid[0]?.tex ?? sharp.tex,
+    };
   }
 
   public dispose(): void {

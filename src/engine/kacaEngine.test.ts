@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   computeAdaptiveInkColor,
+  computeCausticShadowProfile,
+  computeCursorBevelLight,
+  computeCurvedBevelDispersionWeight,
   computeLayerParallaxPx,
+  computeThickCrystalTransmission,
   createParallaxState,
   evaluateStaggerReveal,
   getSeedMotifIndex,
@@ -12,6 +16,7 @@ import {
   parseKacaArchetype,
   planKacaPyramid,
   solveKacaUniforms,
+  solveNavbarGlassUniforms,
   stepParallaxState,
 } from './kacaEngine';
 import { generateM3Palette, YASVARA_SEEDS } from './m3Color';
@@ -139,4 +144,90 @@ test('computeAdaptiveInkColor adapts dark/light glass ink dynamically for legibi
   const lightOverWhite = computeAdaptiveInkColor(lightTitle, 0.98, 0.12, 0.18);
   assert.ok(lightOverWhite[0] < 0.2);
 });
+
+test('computeCurvedBevelDispersionWeight isolates subtle prism strictly to curved bevels', () => {
+  // Flat interior (bevelCurve <= 0.18) must produce strictly zero chromatic dispersion
+  assert.equal(computeCurvedBevelDispersionWeight(0.0, 1.0, 0.11), 0);
+  assert.equal(computeCurvedBevelDispersionWeight(0.15, 1.0, 0.11), 0);
+
+  // Straight outer bevel stays whisper-subtle while curved corner bevel shows realistic borosilicate prism
+  const straightBevel = computeCurvedBevelDispersionWeight(0.85, 0.0, 0.11);
+  const curvedCorner = computeCurvedBevelDispersionWeight(0.85, 1.0, 0.11);
+  assert.ok(straightBevel > 0 && straightBevel < 0.08);
+  assert.ok(curvedCorner > straightBevel * 4.0);
+  assert.ok(curvedCorner < 0.45);
+});
+
+test('computeCausticShadowProfile focuses luminous caustic light on transmission side beneath glass', () => {
+  const inside = computeCausticShadowProfile(0, 0, 1, 1, false);
+  assert.equal(inside.shadowAlpha, 0);
+  assert.equal(inside.causticIntensity, 0);
+
+  const farAway = computeCausticShadowProfile(30, 30, 1, 1, false);
+  assert.equal(farAway.shadowAlpha, 0);
+  assert.equal(farAway.causticIntensity, 0);
+
+  const litSide = computeCausticShadowProfile(7, 2, 0.95, 1, false);
+  const backSide = computeCausticShadowProfile(7, 10, 0.0, 1, false);
+  assert.ok(litSide.shadowAlpha > 0.04);
+  assert.ok(litSide.causticIntensity > backSide.causticIntensity * 3.0);
+});
+
+test('solveNavbarGlassUniforms applies optical gradient frost for Liquid Glass while leaving Stock unchanged', () => {
+  const light = generateM3Palette(YASVARA_SEEDS[0].id, 'light');
+  const dark = generateM3Palette(YASVARA_SEEDS[0].id, 'dark');
+
+  const baseLiquidLight = solveKacaUniforms(KacaArchetype.LiquidRegular, light);
+  const navLiquidLight = solveNavbarGlassUniforms(baseLiquidLight);
+  assert.ok(navLiquidLight.blurRadiusPx >= 22);
+  assert.ok(navLiquidLight.rimSharpMix <= 0.36);
+  assert.ok(navLiquidLight.tintAlpha >= 0.26);
+  assert.equal(navLiquidLight.shaderPath, KacaShaderPath.LiquidGlass);
+
+  const baseLiquidDark = solveKacaUniforms(KacaArchetype.LiquidClear, dark);
+  const navLiquidDark = solveNavbarGlassUniforms(baseLiquidDark);
+  assert.ok(navLiquidDark.blurRadiusPx >= 22);
+  assert.ok(navLiquidDark.tintAlpha >= 0.28);
+
+  const stock = solveKacaUniforms(KacaArchetype.StockAosp, light);
+  assert.equal(solveNavbarGlassUniforms(stock), stock);
+});
+
+test('computeThickCrystalTransmission preserves deep WCAG core contrast and focuses bottom internal caustics', () => {
+  const lightEmerald: [number, number, number] = [0.11, 0.37, 0.23];
+  const whiteBackdrop: [number, number, number] = [0.95, 0.98, 0.96];
+  const darkEmerald: [number, number, number] = [0.58, 0.84, 0.67];
+  const obsidianBackdrop: [number, number, number] = [0.06, 0.08, 0.09];
+
+  // Center of dark primary CTA stays deep velvety emerald for crisp white text (>7:1 contrast)
+  const centerDark = computeThickCrystalTransmission(lightEmerald, whiteBackdrop, 0.0, 0.0);
+  assert.ok(centerDark.coreLuma > 0.08 && centerDark.coreLuma < 0.28);
+  assert.equal(centerDark.causticBoost, 0);
+
+  // Light-exit bevel focuses brighter translucent emerald caustic than unlit bevel
+  const exitBevel = computeThickCrystalTransmission(lightEmerald, whiteBackdrop, 0.9, 1.0);
+  const entryBevel = computeThickCrystalTransmission(lightEmerald, whiteBackdrop, 0.9, 0.0);
+  assert.ok(exitBevel.causticBoost > entryBevel.causticBoost * 3.5);
+  assert.ok(exitBevel.coreLuma > centerDark.coreLuma);
+
+  // Dark-mode illuminated jade primary stays bright enough for crisp dark onPrimary ink
+  const darkModeCenter = computeThickCrystalTransmission(darkEmerald, obsidianBackdrop, 0.0, 0.0);
+  assert.ok(darkModeCenter.coreLuma > 0.56);
+});
+
+test('computeCursorBevelLight provides continuous cursor reflection and prism excitation without edge dead-spots', () => {
+  const atEdge = computeCursorBevelLight(0, 1, 1);
+  const nearEdge = computeCursorBevelLight(40, 1, 0.9);
+  const farAway = computeCursorBevelLight(450, 1, 1);
+  const inactive = computeCursorBevelLight(0, 0, 1);
+
+  assert.ok(atEdge.rimGlow > 0.95);
+  assert.ok(atEdge.surfaceSheen > 0.95);
+  assert.ok(atEdge.prismExcite > 0.95);
+  assert.ok(nearEdge.rimGlow > farAway.rimGlow * 10);
+  assert.equal(inactive.rimGlow, 0);
+  assert.equal(inactive.surfaceSheen, 0);
+});
+
+
 

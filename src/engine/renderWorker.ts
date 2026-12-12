@@ -27,7 +27,7 @@ export type MainToWorkerMsg =
   | { type: 'reducedMotion'; reduced: boolean }
   | { type: 'wheel'; deltaY: number }
   | { type: 'pointerdown'; pointerId: number; x: number; y: number; pointerType: string }
-  | { type: 'pointermove'; pointerId: number; x: number; y: number }
+  | { type: 'pointermove'; pointerId: number; x: number; y: number; pointerType?: string }
   | { type: 'pointerup'; pointerId: number; x: number; y: number }
   | { type: 'pointerleave' }
   | { type: 'keydown'; key: string; shiftKey: boolean }
@@ -118,7 +118,7 @@ self.onmessage = (e: MessageEvent<MainToWorkerMsg>) => {
         app?.onPointerDown(msg.pointerId, msg.x, msg.y, msg.pointerType);
         break;
       case 'pointermove':
-        app?.onPointerMove(msg.pointerId, msg.x, msg.y);
+        app?.onPointerMove(msg.pointerId, msg.x, msg.y, msg.pointerType);
         break;
       case 'pointerup':
         app?.onPointerUp(msg.pointerId, msg.x, msg.y);
