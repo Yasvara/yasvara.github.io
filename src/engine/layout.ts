@@ -11,6 +11,18 @@ import { FEATURE_FILTER_CHIPS, FeatureCategoryFilter } from '../data/featureSear
 import { DeviceDownloadTab, IMAGE_PRESET_SPECS, ImagePresetId } from './deviceDownloads';
 import { KACA_ARCHETYPE_SPECS, KacaArchetype } from './kacaEngine';
 import { SeedId, YASVARA_SEEDS } from './m3Color';
+import {
+  getThemesForEngine,
+  WALLPAPER_ENGINES,
+  WALLPAPER_INSPECTOR_TABS,
+  WALLPAPER_OVERLAY_MODES,
+  WALLPAPER_PALETTES,
+  WALLPAPER_SIZE_PRESETS,
+  WALLPAPER_SLIDERS,
+  WallpaperEngineId,
+  WallpaperInspectorTab,
+  WallpaperSliderId,
+} from './wallpaperEngine';
 import { getYasvaraWasmKernel } from './wasmKernel';
 
 export type Breakpoint = 'desktop' | 'tablet' | 'mobile';
@@ -69,6 +81,24 @@ export type HitTargetKind =
   | 'repo-row'
   | 'team-github'
   | 'credit-row'
+  | 'wp-engine'
+  | 'wp-inspector-tab'
+  | 'wp-randomize'
+  | 'wp-seed-copy'
+  | 'wp-seed-input'
+  | 'wp-history'
+  | 'wp-theme'
+  | 'wp-palette'
+  | 'wp-tune-reset'
+  | 'wp-slider'
+  | 'wp-size-preset'
+  | 'wp-width-input'
+  | 'wp-height-input'
+  | 'wp-swap-orient'
+  | 'wp-overlay-mode'
+  | 'wp-apply-site'
+  | 'wp-reset-site'
+  | 'wp-download-png'
   | 'footer-credits'
   | 'footer-github';
 
@@ -202,6 +232,53 @@ export interface TeamLayout {
   readonly creditsEndY: number;
 }
 
+export interface WallpaperSliderLayout {
+  readonly id: WallpaperSliderId;
+  readonly labelY: number;
+  readonly track: Rect;
+  readonly hit: Rect;
+}
+
+export interface WallpaperStudioLayout {
+  readonly sectionTop: number;
+  readonly sectionEnd: number;
+  readonly previewStage: Rect;
+  readonly metaRowY: number;
+  readonly overlayToggleTabs: readonly Rect[];
+  readonly dock: Rect;
+  readonly engineTabs: readonly Rect[];
+  readonly seedHeaderY: number;
+  readonly historyDots: readonly Rect[];
+  readonly seedBox: Rect;
+  readonly seedCopyBtn: Rect;
+  readonly randomizeBtn: Rect;
+  readonly inspectorTabBar: Rect;
+  readonly inspectorTabs: readonly Rect[];
+  readonly bodyTopY: number;
+  readonly bodyHeight: number;
+  // Themes inspector tab
+  readonly themeHeaderY: number;
+  readonly themeCards: readonly Rect[];
+  readonly paletteHeaderY: number;
+  readonly paletteChips: readonly Rect[];
+  // Tune inspector tab
+  readonly tuneHeaderY: number;
+  readonly tuneResetBtn: Rect;
+  readonly sliders: readonly WallpaperSliderLayout[];
+  // Export inspector tab
+  readonly sizeHeaderY: number;
+  readonly sizePresets: readonly Rect[];
+  readonly widthInput: Rect;
+  readonly heightInput: Rect;
+  readonly swapBtn: Rect;
+  readonly exportOverlayHeaderY: number;
+  readonly exportOverlayTabs: readonly Rect[];
+  // Persistent bottom actions
+  readonly downloadBtn: Rect;
+  readonly applyBtn: Rect;
+  readonly resetBtn: Rect;
+}
+
 export interface FooterLayout {
   readonly y: number;
   readonly dividerY: number;
@@ -264,6 +341,7 @@ export interface PageLayout {
   readonly lepasGames: LepasGamesLayout;
   readonly security: SecurityLayout;
   readonly releases: ReleasesLayout;
+  readonly wallpaperStudio: WallpaperStudioLayout;
   readonly team: TeamLayout;
   readonly footer: FooterLayout;
   readonly modal: ModalLayout;
@@ -289,6 +367,7 @@ export function computePageLayout(
   activeTab: PageTab = 'home',
   searchFiltering = false,
   searchResultCount = 0,
+  wpEngine: WallpaperEngineId = 'expressive',
 ): PageLayout {
   const w = Math.max(320, width);
   const h = Math.max(540, height);
@@ -863,6 +942,295 @@ export function computePageLayout(
   }
   const releasesEnd = ry + 32;
 
+  // ---- Wallpapers Tab: Pure Algorithmic WebGL2 Generator Studio (3-Tab Inspector) ----
+  const wpTop = pageHeaderEndY + (bp === 'mobile' ? 14 : 4);
+  const wpDockPad = bp === 'mobile' ? 14 : 18;
+  let wpPreviewStage: Rect;
+  let wpMetaRowY: number;
+  let wpOverlayToggleTabs: Rect[];
+  let wpDockX: number;
+  let wpDockY: number;
+  let wpDockW: number;
+
+  const buildOverlayGroup = (rightEdge: number, y: number, totalW: number, hBtn: number): Rect[] => {
+    const seam = 2;
+    const count = WALLPAPER_OVERLAY_MODES.length;
+    const itemW = Math.floor((totalW - seam * (count - 1)) / count);
+    const startX = rightEdge - totalW;
+    return WALLPAPER_OVERLAY_MODES.map((_, idx) => ({
+      x: startX + idx * (itemW + seam),
+      y,
+      w: idx === count - 1 ? totalW - (itemW + seam) * idx : itemW,
+      h: hBtn,
+    }));
+  };
+
+  if (bp === 'desktop') {
+    const colGap = 24;
+    const leftW = Math.round((contentW - colGap) * 0.545);
+    wpDockW = contentW - colGap - leftW;
+    wpDockX = contentX + leftW + colGap;
+    wpDockY = wpTop;
+    wpPreviewStage = { x: contentX, y: wpTop, w: leftW, h: 560 };
+    wpMetaRowY = wpPreviewStage.y + wpPreviewStage.h + 12;
+    wpOverlayToggleTabs = buildOverlayGroup(wpPreviewStage.x + wpPreviewStage.w, wpMetaRowY, 174, 34);
+  } else {
+    const stageH = bp === 'mobile' ? 356 : 436;
+    wpPreviewStage = { x: contentX, y: wpTop, w: contentW, h: stageH };
+    wpMetaRowY = wpPreviewStage.y + wpPreviewStage.h + 10;
+    const ovTotalW = bp === 'mobile' ? 156 : 174;
+    wpOverlayToggleTabs = buildOverlayGroup(contentX + contentW, wpMetaRowY, ovTotalW, 34);
+    wpDockX = contentX;
+    wpDockY = wpMetaRowY + 46;
+    wpDockW = contentW;
+  }
+
+  const wpInnerX = wpDockX + wpDockPad;
+  const wpInnerW = wpDockW - wpDockPad * 2;
+  let wpCy = wpDockY + wpDockPad;
+
+  // 1. 4-way Engine Segmented Control (Expressive | Paper | Glass | Caustic)
+  const wpEngH = bp === 'mobile' ? 40 : 38;
+  const wpEngSeam = 3;
+  const wpEngW = Math.floor((wpInnerW - wpEngSeam * (WALLPAPER_ENGINES.length - 1)) / WALLPAPER_ENGINES.length);
+  const wpEngineTabs: Rect[] = WALLPAPER_ENGINES.map((_, idx) => ({
+    x: wpInnerX + idx * (wpEngW + wpEngSeam),
+    y: wpCy,
+    w: idx === WALLPAPER_ENGINES.length - 1 ? wpInnerW - (wpEngW + wpEngSeam) * idx : wpEngW,
+    h: wpEngH,
+  }));
+  wpCy += wpEngH + 12;
+
+  // 2. Seed Header + Recent Roll History Dots (6 slots)
+  const wpSeedHeaderY = wpCy;
+  const histDotSize = 18;
+  const histGap = 6;
+  const histCount = 6;
+  const histTotalW = histCount * histDotSize + (histCount - 1) * histGap;
+  const histStartX = wpInnerX + wpInnerW - histTotalW;
+  const wpHistoryDots: Rect[] = [];
+  for (let i = 0; i < histCount; i++) {
+    wpHistoryDots.push({
+      x: histStartX + i * (histDotSize + histGap),
+      y: wpSeedHeaderY,
+      w: histDotSize,
+      h: histDotSize,
+    });
+  }
+  wpCy += 21;
+
+  // Seed Input + Copy + Randomize Row
+  const wpSeedH = bp === 'mobile' ? 40 : 38;
+  const wpCopyW = wpSeedH;
+  const wpRandW = bp === 'mobile' ? 96 : 114;
+  const wpSeedGap = 6;
+  const wpSeedBoxW = Math.max(120, wpInnerW - wpCopyW - wpRandW - wpSeedGap * 2);
+  const wpSeedBox: Rect = { x: wpInnerX, y: wpCy, w: wpSeedBoxW, h: wpSeedH };
+  const wpSeedCopyBtn: Rect = { x: wpSeedBox.x + wpSeedBox.w + wpSeedGap, y: wpCy, w: wpCopyW, h: wpSeedH };
+  const wpRandomizeBtn: Rect = {
+    x: wpSeedCopyBtn.x + wpSeedCopyBtn.w + wpSeedGap,
+    y: wpCy,
+    w: wpInnerW - wpSeedBoxW - wpCopyW - wpSeedGap * 2,
+    h: wpSeedH,
+  };
+  wpCy += wpSeedH + 12;
+
+  // 3. 3-Way Inspector Sub-Tab Bar (Themes | Tune | Export)
+  const wpInspBarH = 38;
+  const wpInspectorTabBar: Rect = { x: wpInnerX, y: wpCy, w: wpInnerW, h: wpInspBarH };
+  const wpInspPad = 4;
+  const wpInspInnerW = wpInnerW - wpInspPad * 2;
+  const wpInspCount = WALLPAPER_INSPECTOR_TABS.length;
+  const wpInspW = Math.floor(wpInspInnerW / wpInspCount);
+  const wpInspectorTabs: Rect[] = WALLPAPER_INSPECTOR_TABS.map((_, idx) => ({
+    x: wpInnerX + wpInspPad + idx * wpInspW,
+    y: wpCy + wpInspPad,
+    w: idx === wpInspCount - 1 ? wpInspInnerW - wpInspW * idx : wpInspW,
+    h: wpInspBarH - wpInspPad * 2,
+  }));
+  wpCy += wpInspBarH + 14;
+
+  // 4. Fixed-Height Inspector Body Region (prevents dock jump when switching tabs!)
+  const wpBodyTopY = wpCy;
+  const wpBodyHeight = bp === 'mobile' ? 356 : 332;
+
+  // --- TAB A: THEMES (Engine-Filtered Theme Cards + 6 Colorway Swatches) ---
+  const wpThemeHeaderY = wpBodyTopY;
+  const wpThemeGridY = wpBodyTopY + 22;
+  const activeEngineThemes = getThemesForEngine(wpEngine);
+  const wpThemeCols = 2;
+  const wpThemeRows = Math.ceil(activeEngineThemes.length / wpThemeCols);
+  const wpThemeGap = 8;
+  const wpThemeCardH = wpThemeRows <= 2 ? (bp === 'mobile' ? 76 : 80) : (bp === 'mobile' ? 60 : 62);
+  const wpThemeCardW = Math.floor((wpInnerW - wpThemeGap) / wpThemeCols);
+  const wpThemeCards: Rect[] = activeEngineThemes.map((_, idx) => {
+    const col = idx % wpThemeCols;
+    const row = Math.floor(idx / wpThemeCols);
+    return {
+      x: wpInnerX + col * (wpThemeCardW + wpThemeGap),
+      y: wpThemeGridY + row * (wpThemeCardH + wpThemeGap),
+      w: col === wpThemeCols - 1 ? wpInnerW - (wpThemeCardW + wpThemeGap) * col : wpThemeCardW,
+      h: wpThemeCardH,
+    };
+  });
+
+  // Colorway Swatches pinned neatly to lower portion of Themes tab
+  const wpPalCols = bp === 'mobile' ? 3 : 6;
+  const wpPalRows = Math.ceil(WALLPAPER_PALETTES.length / wpPalCols);
+  const wpPalChipH = 34;
+  const wpPalGap = 6;
+  const wpPalBlockH = 20 + wpPalRows * wpPalChipH + (wpPalRows - 1) * wpPalGap;
+  const wpPaletteHeaderY = wpBodyTopY + wpBodyHeight - wpPalBlockH;
+  const wpPalGridY = wpPaletteHeaderY + 20;
+  const wpPalChipW = Math.floor((wpInnerW - wpPalGap * (wpPalCols - 1)) / wpPalCols);
+  const wpPaletteChips: Rect[] = WALLPAPER_PALETTES.map((_, idx) => {
+    const col = idx % wpPalCols;
+    const row = Math.floor(idx / wpPalCols);
+    return {
+      x: wpInnerX + col * (wpPalChipW + wpPalGap),
+      y: wpPalGridY + row * (wpPalChipH + wpPalGap),
+      w: col === wpPalCols - 1 ? wpInnerW - (wpPalChipW + wpPalGap) * col : wpPalChipW,
+      h: wpPalChipH,
+    };
+  });
+
+  // --- TAB B: TUNE (6 Spacious Precision Sliders + Reset Tune Button) ---
+  const wpTuneHeaderY = wpBodyTopY;
+  const wpTuneResetBtn: Rect = {
+    x: wpInnerX + wpInnerW - 88,
+    y: wpBodyTopY - 3,
+    w: 88,
+    h: 24,
+  };
+  const wpSliders: WallpaperSliderLayout[] = [];
+  let wpSliderCy = wpBodyTopY + 26;
+  const wpSliderBlockH = bp === 'mobile' ? 48 : 44;
+  const wpSliderGap = bp === 'mobile' ? 6 : 6;
+  for (let i = 0; i < WALLPAPER_SLIDERS.length; i++) {
+    const spec = WALLPAPER_SLIDERS[i];
+    const labelY = wpSliderCy;
+    const trackY = wpSliderCy + 24;
+    wpSliders.push({
+      id: spec.id,
+      labelY,
+      track: { x: wpInnerX, y: trackY, w: wpInnerW, h: 6 },
+      hit: { x: wpInnerX, y: trackY - 12, w: wpInnerW, h: 30 },
+    });
+    wpSliderCy += wpSliderBlockH + (i < WALLPAPER_SLIDERS.length - 1 ? wpSliderGap : 0);
+  }
+
+  // --- TAB C: EXPORT (6 Device Size Cards + Custom W×H + Swap + Overlay Mode) ---
+  const wpSizeHeaderY = wpBodyTopY;
+  let wpExpCy = wpBodyTopY + 22;
+  const wpSizeCols = 2;
+  const wpSizeRows = Math.ceil(WALLPAPER_SIZE_PRESETS.length / wpSizeCols);
+  const wpSizeGap = 8;
+  const wpSizeCardH = bp === 'mobile' ? 54 : 52;
+  const wpSizeCardW = Math.floor((wpInnerW - wpSizeGap) / wpSizeCols);
+  const wpSizePresets: Rect[] = WALLPAPER_SIZE_PRESETS.map((_, idx) => {
+    const col = idx % wpSizeCols;
+    const row = Math.floor(idx / wpSizeCols);
+    return {
+      x: wpInnerX + col * (wpSizeCardW + wpSizeGap),
+      y: wpExpCy + row * (wpSizeCardH + wpSizeGap),
+      w: col === wpSizeCols - 1 ? wpInnerW - (wpSizeCardW + wpSizeGap) * col : wpSizeCardW,
+      h: wpSizeCardH,
+    };
+  });
+  wpExpCy += wpSizeRows * wpSizeCardH + (wpSizeRows - 1) * wpSizeGap + 12;
+
+  const wpDimH = 40;
+  const wpSwapW = 46;
+  const wpSepW = 20;
+  const wpDimGap = 6;
+  const wpDimInputW = Math.floor((wpInnerW - wpSwapW - wpSepW - wpDimGap * 2) / 2);
+  const wpWidthInput: Rect = { x: wpInnerX, y: wpExpCy, w: wpDimInputW, h: wpDimH };
+  const wpHeightInput: Rect = { x: wpInnerX + wpDimInputW + wpSepW, y: wpExpCy, w: wpDimInputW, h: wpDimH };
+  const wpSwapBtn: Rect = {
+    x: wpInnerX + wpInnerW - wpSwapW,
+    y: wpExpCy,
+    w: wpSwapW,
+    h: wpDimH,
+  };
+  wpExpCy += wpDimH + 14;
+
+  const wpExportOverlayHeaderY = wpExpCy;
+  const wpExportOverlayTabs = buildOverlayGroup(wpInnerX + wpInnerW, wpExpCy + 20, wpInnerW, 34);
+
+  // 5. Persistent Bottom Action Row: Download PNG (Primary) + Apply to Site + Reset
+  wpCy = wpBodyTopY + wpBodyHeight + 14;
+  let wpDownloadBtn: Rect;
+  let wpApplyBtn: Rect;
+  let wpResetBtn: Rect;
+  if (bp === 'mobile') {
+    const dlBtnH = 46;
+    wpDownloadBtn = { x: wpInnerX, y: wpCy, w: wpInnerW, h: dlBtnH };
+    wpCy += dlBtnH + 8;
+    const secH = 44;
+    const resetW = 84;
+    wpApplyBtn = { x: wpInnerX, y: wpCy, w: wpInnerW - resetW - 3, h: secH };
+    wpResetBtn = { x: wpApplyBtn.x + wpApplyBtn.w + 3, y: wpCy, w: resetW, h: secH };
+    wpCy += secH;
+  } else {
+    const actH = 46;
+    const actSeam = 3;
+    const resetW = 74;
+    const applyW = 142;
+    const dlW = wpInnerW - applyW - resetW - actSeam * 2;
+    wpDownloadBtn = { x: wpInnerX, y: wpCy, w: dlW, h: actH };
+    wpApplyBtn = { x: wpDownloadBtn.x + dlW + actSeam, y: wpCy, w: applyW, h: actH };
+    wpResetBtn = { x: wpApplyBtn.x + applyW + actSeam, y: wpCy, w: resetW, h: actH };
+    wpCy += actH;
+  }
+
+  const wpDockH = wpCy - wpDockY + wpDockPad;
+  const wpDock: Rect = { x: wpDockX, y: wpDockY, w: wpDockW, h: wpDockH };
+
+  // Align desktop preview stage bottom cleanly with dock bottom
+  if (bp === 'desktop') {
+    const targetStageH = Math.max(520, wpDockH - 46);
+    wpPreviewStage = { x: wpPreviewStage.x, y: wpPreviewStage.y, w: wpPreviewStage.w, h: targetStageH };
+    wpMetaRowY = wpPreviewStage.y + wpPreviewStage.h + 12;
+    wpOverlayToggleTabs = buildOverlayGroup(wpPreviewStage.x + wpPreviewStage.w, wpMetaRowY, 174, 34);
+  }
+
+  const wpSectionEnd = Math.max(wpDock.y + wpDock.h, wpMetaRowY + 40) + 24;
+  const wallpaperStudio: WallpaperStudioLayout = {
+    sectionTop: wpTop,
+    sectionEnd: wpSectionEnd,
+    previewStage: wpPreviewStage,
+    metaRowY: wpMetaRowY,
+    overlayToggleTabs: wpOverlayToggleTabs,
+    dock: wpDock,
+    engineTabs: wpEngineTabs,
+    seedHeaderY: wpSeedHeaderY,
+    historyDots: wpHistoryDots,
+    seedBox: wpSeedBox,
+    seedCopyBtn: wpSeedCopyBtn,
+    randomizeBtn: wpRandomizeBtn,
+    inspectorTabBar: wpInspectorTabBar,
+    inspectorTabs: wpInspectorTabs,
+    bodyTopY: wpBodyTopY,
+    bodyHeight: wpBodyHeight,
+    themeHeaderY: wpThemeHeaderY,
+    themeCards: wpThemeCards,
+    paletteHeaderY: wpPaletteHeaderY,
+    paletteChips: wpPaletteChips,
+    tuneHeaderY: wpTuneHeaderY,
+    tuneResetBtn: wpTuneResetBtn,
+    sliders: wpSliders,
+    sizeHeaderY: wpSizeHeaderY,
+    sizePresets: wpSizePresets,
+    widthInput: wpWidthInput,
+    heightInput: wpHeightInput,
+    swapBtn: wpSwapBtn,
+    exportOverlayHeaderY: wpExportOverlayHeaderY,
+    exportOverlayTabs: wpExportOverlayTabs,
+    downloadBtn: wpDownloadBtn,
+    applyBtn: wpApplyBtn,
+    resetBtn: wpResetBtn,
+  };
+
   // ---- Active-Tab Footer Anchor (Home = Strict Single Full Page; Other Tabs = Clean Below-Content Footer) ----
   const isHomeFullPage = activeTab === 'home';
   const footerH = isHomeFullPage ? (bp === 'mobile' ? 0 : 54) : bp === 'mobile' ? 148 + mobileBottomPad : 96;
@@ -876,6 +1244,9 @@ export function computePageLayout(
       break;
     case 'devices':
       contentBottomY = lepasEndY + 40;
+      break;
+    case 'wallpapers':
+      contentBottomY = wpSectionEnd + 16;
       break;
     case 'team':
       contentBottomY = releasesEnd + 28;
@@ -1037,7 +1408,7 @@ export function computePageLayout(
     imagesDownloadBtn,
   };
 
-  const navScrollTargets = [0, 0, 0, 0];
+  const navScrollTargets = NAV_ITEMS.map(() => 0);
 
   return {
     activeTab,
@@ -1118,6 +1489,7 @@ export function computePageLayout(
       reposHeaderY,
       repoRows,
     },
+    wallpaperStudio,
     team: {
       headerY: teamHeaderY,
       card: teamCard,
@@ -1149,6 +1521,7 @@ export function buildHitTargets(
   glassMenuOpen = false,
   deviceDownloadOpen = false,
   deviceDownloadTab: DeviceDownloadTab = 'zip',
+  wpInspectorTab: WallpaperInspectorTab = 'themes',
 ): HitTarget[] {
   const targets: HitTarget[] = [];
 
@@ -1403,6 +1776,175 @@ export function buildHitTargets(
       rect: layout.releases.communitySubmitBtn,
       fixed: false,
       url: 'https://github.com/Yasvara',
+      cursor: 'pointer',
+    });
+  }
+  if (layout.activeTab === 'wallpapers') {
+    const wp = layout.wallpaperStudio;
+    for (let i = 0; i < wp.engineTabs.length; i++) {
+      targets.push({
+        id: `wp-engine-${i}`,
+        kind: 'wp-engine',
+        rect: wp.engineTabs[i],
+        fixed: false,
+        index: i,
+        cursor: 'pointer',
+      });
+    }
+    targets.push({
+      id: 'wp-seed-input',
+      kind: 'wp-seed-input',
+      rect: wp.seedBox,
+      fixed: false,
+      cursor: 'pointer',
+    });
+    targets.push({
+      id: 'wp-seed-copy',
+      kind: 'wp-seed-copy',
+      rect: wp.seedCopyBtn,
+      fixed: false,
+      cursor: 'pointer',
+    });
+    targets.push({
+      id: 'wp-randomize',
+      kind: 'wp-randomize',
+      rect: wp.randomizeBtn,
+      fixed: false,
+      cursor: 'pointer',
+    });
+    for (let i = 0; i < wp.historyDots.length; i++) {
+      targets.push({
+        id: `wp-history-${i}`,
+        kind: 'wp-history',
+        rect: wp.historyDots[i],
+        fixed: false,
+        index: i,
+        cursor: 'pointer',
+      });
+    }
+    for (let i = 0; i < wp.inspectorTabs.length; i++) {
+      targets.push({
+        id: `wp-inspector-tab-${i}`,
+        kind: 'wp-inspector-tab',
+        rect: wp.inspectorTabs[i],
+        fixed: false,
+        index: i,
+        cursor: 'pointer',
+      });
+    }
+    for (let i = 0; i < wp.overlayToggleTabs.length; i++) {
+      targets.push({
+        id: `wp-overlay-${i}`,
+        kind: 'wp-overlay-mode',
+        rect: wp.overlayToggleTabs[i],
+        fixed: false,
+        index: i,
+        cursor: 'pointer',
+      });
+    }
+
+    if (wpInspectorTab === 'themes') {
+      for (let i = 0; i < wp.themeCards.length; i++) {
+        targets.push({
+          id: `wp-theme-${i}`,
+          kind: 'wp-theme',
+          rect: wp.themeCards[i],
+          fixed: false,
+          index: i,
+          cursor: 'pointer',
+        });
+      }
+      for (let i = 0; i < wp.paletteChips.length; i++) {
+        targets.push({
+          id: `wp-palette-${i}`,
+          kind: 'wp-palette',
+          rect: wp.paletteChips[i],
+          fixed: false,
+          index: i,
+          cursor: 'pointer',
+        });
+      }
+    } else if (wpInspectorTab === 'tune') {
+      targets.push({
+        id: 'wp-tune-reset',
+        kind: 'wp-tune-reset',
+        rect: wp.tuneResetBtn,
+        fixed: false,
+        cursor: 'pointer',
+      });
+      for (let i = 0; i < wp.sliders.length; i++) {
+        targets.push({
+          id: `wp-slider-${wp.sliders[i].id}`,
+          kind: 'wp-slider',
+          rect: wp.sliders[i].hit,
+          fixed: false,
+          index: i,
+          cursor: 'grab',
+        });
+      }
+    } else {
+      for (let i = 0; i < wp.sizePresets.length; i++) {
+        targets.push({
+          id: `wp-size-${i}`,
+          kind: 'wp-size-preset',
+          rect: wp.sizePresets[i],
+          fixed: false,
+          index: i,
+          cursor: 'pointer',
+        });
+      }
+      targets.push({
+        id: 'wp-width-input',
+        kind: 'wp-width-input',
+        rect: wp.widthInput,
+        fixed: false,
+        cursor: 'pointer',
+      });
+      targets.push({
+        id: 'wp-height-input',
+        kind: 'wp-height-input',
+        rect: wp.heightInput,
+        fixed: false,
+        cursor: 'pointer',
+      });
+      targets.push({
+        id: 'wp-swap-orient',
+        kind: 'wp-swap-orient',
+        rect: wp.swapBtn,
+        fixed: false,
+        cursor: 'pointer',
+      });
+      for (let i = 0; i < wp.exportOverlayTabs.length; i++) {
+        targets.push({
+          id: `wp-export-overlay-${i}`,
+          kind: 'wp-overlay-mode',
+          rect: wp.exportOverlayTabs[i],
+          fixed: false,
+          index: i,
+          cursor: 'pointer',
+        });
+      }
+    }
+
+    targets.push({
+      id: 'wp-download-png',
+      kind: 'wp-download-png',
+      rect: wp.downloadBtn,
+      fixed: false,
+      cursor: 'pointer',
+    });
+    targets.push({
+      id: 'wp-apply-site',
+      kind: 'wp-apply-site',
+      rect: wp.applyBtn,
+      fixed: false,
+      cursor: 'pointer',
+    });
+    targets.push({
+      id: 'wp-reset-site',
+      kind: 'wp-reset-site',
+      rect: wp.resetBtn,
+      fixed: false,
       cursor: 'pointer',
     });
   }

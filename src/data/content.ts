@@ -1,6 +1,6 @@
 import type { DevicePartitionImage, DeviceZipArtifact } from '../engine/deviceDownloads';
 
-export type PageTab = 'home' | 'features' | 'devices' | 'team';
+export type PageTab = 'home' | 'features' | 'devices' | 'wallpapers' | 'team';
 
 export interface NavItemSpec {
   readonly id: PageTab;
@@ -183,7 +183,7 @@ export const NAV_ITEMS: readonly NavItemSpec[] = [
   {
     id: 'features',
     label: 'Features',
-    shortLabel: 'Features',
+    shortLabel: 'Core',
     path: '/features/',
     title: 'Features — Yasvara AOSP (framefx, Rust Core & Subsystems)',
     description:
@@ -198,6 +198,16 @@ export const NAV_ITEMS: readonly NavItemSpec[] = [
     title: 'Devices & Manifest — Yasvara AOSP',
     description:
       'Official Yasvara AOSP yasvara-17.0 source manifest, supported devices including POCO F7 (onyx), and verified Lepas 120 FPS supported games.',
+    act: 6,
+  },
+  {
+    id: 'wallpapers',
+    label: 'Wallpapers',
+    shortLabel: 'Walls',
+    path: '/wallpapers/',
+    title: 'Wallpapers Studio — Yasvara AOSP Algorithmic WebGL2 Generator',
+    description:
+      'Pure algorithmic WebGL2 wallpaper studio for Yasvara AOSP: 3D Blown Glass, Material 3 Expressive Nusantara, and Liquid Caustic silk with deterministic seeds and custom device export.',
     act: 6,
   },
   {
@@ -216,6 +226,7 @@ export function parseTabFromPathname(pathname: string): PageTab {
   const clean = pathname.replace(/\/+$/, '').toLowerCase();
   if (clean.endsWith('/features')) return 'features';
   if (clean.endsWith('/devices')) return 'devices';
+  if (clean.endsWith('/wallpapers')) return 'wallpapers';
   if (clean.endsWith('/team')) return 'team';
   return 'home';
 }

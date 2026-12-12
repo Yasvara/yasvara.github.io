@@ -5,6 +5,12 @@ import type { FeatureCategoryFilter } from '../data/featureSearch';
 import type { KacaArchetype } from './kacaEngine';
 import { SeedId, ThemeMode } from './m3Color';
 import type { MainToWorkerMsg, WorkerToMainMsg } from './renderWorker';
+import type {
+  WallpaperEngineId,
+  WallpaperInspectorTab,
+  WallpaperOverlayMode,
+  WallpaperPaletteId,
+} from './wallpaperEngine';
 
 declare global {
   interface Window {
@@ -22,6 +28,16 @@ declare global {
       closeModal: () => void;
       openSandbox: (app?: SandboxAppId) => void;
       closeSandbox: () => void;
+      setWallpaperEngine: (engine: WallpaperEngineId) => void;
+      setWallpaperVariant: (variant: number) => void;
+      setWallpaperPalette: (paletteId: WallpaperPaletteId) => void;
+      setWallpaperInspectorTab: (tab: WallpaperInspectorTab) => void;
+      setWallpaperOverlay: (mode: WallpaperOverlayMode) => void;
+      randomizeWallpaper: () => void;
+      setWallpaperSize: (width: number, height: number) => void;
+      applyWallpaperToSite: () => void;
+      resetSiteWallpaper: () => void;
+      downloadWallpaperPng: () => void;
       getState: () => Record<string, unknown>;
     };
   }
@@ -44,6 +60,50 @@ const SCROLL_KEYS = new Set([
 ]);
 
 const PREFS_STORAGE_PREFIX = 'yasvara_vm_prefs_v1:';
+const WALLPAPER_STORAGE_KEY = 'yasvara_applied_wallpaper_v1';
+
+function readPersistedWallpaper(): string {
+  try {
+    return window.localStorage.getItem(WALLPAPER_STORAGE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function savePersistedWallpaper(serialized: string): void {
+  try {
+    if (serialized) {
+      window.localStorage.setItem(WALLPAPER_STORAGE_KEY, serialized);
+    } else {
+      window.localStorage.removeItem(WALLPAPER_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+function triggerPngDownload(filename: string, width: number, height: number, pixels: Uint8Array): void {
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = width;
+  outCanvas.height = height;
+  const ctx = outCanvas.getContext('2d');
+  if (!ctx) return;
+  const clamped = new Uint8ClampedArray(pixels.length);
+  clamped.set(pixels);
+  const imgData = new ImageData(clamped, width, height);
+  ctx.putImageData(imgData, 0, 0);
+  outCanvas.toBlob((blob) => {
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }, 'image/png');
+}
 
 function readAllPersistedVmPrefs(): Record<string, Record<string, unknown>> {
   const out: Record<string, Record<string, unknown>> = {};
@@ -221,6 +281,36 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
       case 'closeSandbox':
         mainApp.closeSandbox();
         break;
+      case 'setWallpaperEngine':
+        mainApp.setWallpaperEngine(msg.engine);
+        break;
+      case 'setWallpaperVariant':
+        mainApp.setWallpaperVariant(msg.variant);
+        break;
+      case 'setWallpaperPalette':
+        mainApp.setWallpaperPalette(msg.paletteId);
+        break;
+      case 'setWallpaperInspectorTab':
+        mainApp.setWallpaperInspectorTab(msg.tab);
+        break;
+      case 'setWallpaperOverlay':
+        mainApp.setWallpaperOverlay(msg.mode);
+        break;
+      case 'randomizeWallpaper':
+        mainApp.randomizeWallpaper();
+        break;
+      case 'setWallpaperSize':
+        mainApp.setWallpaperSize(msg.width, msg.height);
+        break;
+      case 'applyWallpaperToSite':
+        mainApp.applyWallpaperToSite();
+        break;
+      case 'resetSiteWallpaper':
+        mainApp.resetSiteWallpaper();
+        break;
+      case 'downloadWallpaperPng':
+        mainApp.downloadWallpaperPng();
+        break;
       case 'dispose':
         mainApp.dispose();
         break;
@@ -245,6 +335,9 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
     try {
       const offscreen = canvas.transferControlToOffscreen();
       worker = new Worker(new URL('./renderWorker.ts', import.meta.url), { type: 'module' });
+      worker.onerror = (err) => {
+        console.error('[Yasvara Worker Error]', err.message || err);
+      };
       worker.onmessage = (e: MessageEvent<WorkerToMainMsg>) => {
         const msg = e.data;
         switch (msg.type) {
@@ -271,6 +364,12 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
           case 'persistPrefs':
             savePersistedVmPrefs(msg.appId, msg.entries);
             break;
+          case 'persistWallpaper':
+            savePersistedWallpaper(msg.serialized);
+            break;
+          case 'downloadPng':
+            triggerPngDownload(msg.filename, msg.width, msg.height, new Uint8Array(msg.buffer));
+            break;
           case 'error':
             console.error('[Yasvara Worker]', msg.message);
             break;
@@ -288,6 +387,7 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
           baseUrl,
           initialTab,
           initialPrefs: readAllPersistedVmPrefs(),
+          initialWallpaper: readPersistedWallpaper(),
         } satisfies MainToWorkerMsg,
         [offscreen],
       );
@@ -307,6 +407,7 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
       autostart,
       baseUrl,
       initialTab,
+      initialWallpaper: readPersistedWallpaper(),
       thread: 'main',
       onCursor: (cursor) => {
         lastSemanticCursor = cursor;
@@ -316,6 +417,8 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
       onCopyText: copyToClipboard,
       onThemeColor: applyThemeColor,
       onRouteChange: (tab) => applyRouteMeta(tab, true),
+      onPersistWallpaper: savePersistedWallpaper,
+      onDownloadPng: triggerPngDownload,
       onStateSync: (dataset, state) => {
         mirroredState = state;
         applyDataset(canvas, dataset);
@@ -398,9 +501,10 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
   };
 
   const onKeyDown = (e: KeyboardEvent): void => {
-    const typingSearch = canvas.dataset.searchFocused === '1';
-    if (typingSearch) {
-      if (e.key === 'Backspace' || e.key === ' ' || e.key === 'Escape') {
+    const typingInput =
+      canvas.dataset.searchFocused === '1' || canvas.dataset.wallpaperInput === '1';
+    if (typingInput) {
+      if (e.key === 'Backspace' || e.key === ' ' || e.key === 'Escape' || e.key === 'Enter') {
         e.preventDefault();
       }
       dispatch({ type: 'keydown', key: e.key, shiftKey: e.shiftKey });
@@ -470,6 +574,22 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
     closeModal: () => dispatch({ type: 'closeModal' }),
     openSandbox: (app?: SandboxAppId) => dispatch({ type: 'openSandbox', app }),
     closeSandbox: () => dispatch({ type: 'closeSandbox' }),
+    setWallpaperEngine: (engine: WallpaperEngineId) =>
+      dispatch({ type: 'setWallpaperEngine', engine }),
+    setWallpaperVariant: (variant: number) =>
+      dispatch({ type: 'setWallpaperVariant', variant }),
+    setWallpaperPalette: (paletteId: WallpaperPaletteId) =>
+      dispatch({ type: 'setWallpaperPalette', paletteId }),
+    setWallpaperInspectorTab: (tab: WallpaperInspectorTab) =>
+      dispatch({ type: 'setWallpaperInspectorTab', tab }),
+    setWallpaperOverlay: (mode: WallpaperOverlayMode) =>
+      dispatch({ type: 'setWallpaperOverlay', mode }),
+    randomizeWallpaper: () => dispatch({ type: 'randomizeWallpaper' }),
+    setWallpaperSize: (width: number, height: number) =>
+      dispatch({ type: 'setWallpaperSize', width, height }),
+    applyWallpaperToSite: () => dispatch({ type: 'applyWallpaperToSite' }),
+    resetSiteWallpaper: () => dispatch({ type: 'resetSiteWallpaper' }),
+    downloadWallpaperPng: () => dispatch({ type: 'downloadWallpaperPng' }),
     getState: () => (mainApp ? mainApp.getState() : mirroredState),
   };
 

@@ -8,6 +8,12 @@ import type { PageTab } from '../data/content';
 import type { FeatureCategoryFilter } from '../data/featureSearch';
 import type { KacaArchetype } from './kacaEngine';
 import { SeedId, ThemeMode } from './m3Color';
+import type {
+  WallpaperEngineId,
+  WallpaperInspectorTab,
+  WallpaperOverlayMode,
+  WallpaperPaletteId,
+} from './wallpaperEngine';
 
 export type MainToWorkerMsg =
   | {
@@ -21,6 +27,7 @@ export type MainToWorkerMsg =
       baseUrl: string;
       initialTab?: PageTab;
       initialPrefs?: Record<string, Record<string, unknown>>;
+      initialWallpaper?: string;
     }
   | { type: 'resize'; viewportW: number; viewportH: number; dpr: number }
   | { type: 'visibility'; hidden: boolean }
@@ -44,6 +51,16 @@ export type MainToWorkerMsg =
   | { type: 'closeModal' }
   | { type: 'openSandbox'; app?: SandboxAppId }
   | { type: 'closeSandbox' }
+  | { type: 'setWallpaperEngine'; engine: WallpaperEngineId }
+  | { type: 'setWallpaperVariant'; variant: number }
+  | { type: 'setWallpaperPalette'; paletteId: WallpaperPaletteId }
+  | { type: 'setWallpaperInspectorTab'; tab: WallpaperInspectorTab }
+  | { type: 'setWallpaperOverlay'; mode: WallpaperOverlayMode }
+  | { type: 'randomizeWallpaper' }
+  | { type: 'setWallpaperSize'; width: number; height: number }
+  | { type: 'applyWallpaperToSite' }
+  | { type: 'resetSiteWallpaper' }
+  | { type: 'downloadWallpaperPng' }
   | { type: 'dispose' };
 
 export type WorkerToMainMsg =
@@ -54,14 +71,23 @@ export type WorkerToMainMsg =
   | { type: 'routeChange'; tab: PageTab }
   | { type: 'state'; dataset: Record<string, string>; state: Record<string, unknown> }
   | { type: 'persistPrefs'; appId: string; entries: Record<string, unknown> }
+  | { type: 'persistWallpaper'; serialized: string }
+  | { type: 'downloadPng'; filename: string; width: number; height: number; buffer: ArrayBuffer }
   | { type: 'error'; message: string };
 
 let app: YasvaraApp | null = null;
 let lastStatePostMs = 0;
 let lastDatasetSig = '';
 
-function post(msg: WorkerToMainMsg): void {
-  (self as unknown as { postMessage: (m: WorkerToMainMsg) => void }).postMessage(msg);
+function post(msg: WorkerToMainMsg, transfer?: Transferable[]): void {
+  const scope = self as unknown as {
+    postMessage: (m: WorkerToMainMsg, t?: Transferable[]) => void;
+  };
+  if (transfer && transfer.length > 0) {
+    scope.postMessage(msg, transfer);
+  } else {
+    scope.postMessage(msg);
+  }
 }
 
 self.onmessage = (e: MessageEvent<MainToWorkerMsg>) => {
@@ -84,15 +110,24 @@ self.onmessage = (e: MessageEvent<MainToWorkerMsg>) => {
           autostart: msg.autostart,
           baseUrl: msg.baseUrl,
           initialTab: msg.initialTab,
+          initialWallpaper: msg.initialWallpaper,
           thread: 'worker',
           onCursor: (cursor) => post({ type: 'cursor', cursor }),
           onOpenUrl: (url) => post({ type: 'openUrl', url }),
           onCopyText: (text) => post({ type: 'copyText', text }),
           onThemeColor: (rgb) => post({ type: 'themeColor', rgb }),
           onRouteChange: (tab) => post({ type: 'routeChange', tab }),
+          onPersistWallpaper: (serialized) => post({ type: 'persistWallpaper', serialized }),
+          onDownloadPng: (filename, width, height, pixels) => {
+            const copy = pixels.byteOffset === 0 && pixels.byteLength === pixels.buffer.byteLength
+              ? pixels
+              : new Uint8Array(pixels);
+            const buf = copy.buffer as ArrayBuffer;
+            post({ type: 'downloadPng', filename, width, height, buffer: buf }, [buf]);
+          },
           onStateSync: (dataset, state) => {
             const now = performance.now();
-            const sig = `${dataset.ready}|${dataset.tab}|${dataset.glass}|${dataset.glassMenu}|${dataset.searchFocused}|${dataset.searchQuery}|${dataset.seed}|${dataset.mode}|${dataset.act}|${dataset.scroll}|${dataset.modal}|${dataset.sandbox}|${dataset.sandboxRoute}|${dataset.toast}|${dataset.telemetry}|${dataset.webgpu}|${dataset.drawCalls}`;
+            const sig = `${dataset.ready}|${dataset.tab}|${dataset.glass}|${dataset.glassMenu}|${dataset.searchFocused}|${dataset.searchQuery}|${dataset.wallpaperInput}|${dataset.wallpaperEngine}|${dataset.wallpaperVariant}|${dataset.wallpaperPalette}|${dataset.wallpaperInspectorTab}|${dataset.wallpaperOverlay}|${dataset.wallpaperSeed}|${dataset.wallpaperApplied}|${dataset.seed}|${dataset.mode}|${dataset.act}|${dataset.scroll}|${dataset.modal}|${dataset.sandbox}|${dataset.sandboxRoute}|${dataset.toast}|${dataset.telemetry}|${dataset.webgpu}|${dataset.drawCalls}`;
             if (sig !== lastDatasetSig || now - lastStatePostMs > 180) {
               lastDatasetSig = sig;
               lastStatePostMs = now;
@@ -167,6 +202,36 @@ self.onmessage = (e: MessageEvent<MainToWorkerMsg>) => {
         break;
       case 'closeSandbox':
         app?.closeSandbox();
+        break;
+      case 'setWallpaperEngine':
+        app?.setWallpaperEngine(msg.engine);
+        break;
+      case 'setWallpaperVariant':
+        app?.setWallpaperVariant(msg.variant);
+        break;
+      case 'setWallpaperPalette':
+        app?.setWallpaperPalette(msg.paletteId);
+        break;
+      case 'setWallpaperInspectorTab':
+        app?.setWallpaperInspectorTab(msg.tab);
+        break;
+      case 'setWallpaperOverlay':
+        app?.setWallpaperOverlay(msg.mode);
+        break;
+      case 'randomizeWallpaper':
+        app?.randomizeWallpaper();
+        break;
+      case 'setWallpaperSize':
+        app?.setWallpaperSize(msg.width, msg.height);
+        break;
+      case 'applyWallpaperToSite':
+        app?.applyWallpaperToSite();
+        break;
+      case 'resetSiteWallpaper':
+        app?.resetSiteWallpaper();
+        break;
+      case 'downloadWallpaperPng':
+        app?.downloadWallpaperPng();
         break;
       case 'dispose':
         app?.dispose();

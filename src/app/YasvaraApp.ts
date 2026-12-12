@@ -103,6 +103,36 @@ import { computeScrollChoreography, ScrollChoreography, ScrollController } from 
 import { SdfBatchRenderer, SdfIconId, SdfShapeType } from '../engine/sdfBatch';
 import { clamp, lerp, Spring, SPRING_PRESETS } from '../engine/spring';
 import { TextEngine, TextStyle } from '../engine/textEngine';
+import {
+  buildWallpaperFilename,
+  clampExportDimensions,
+  computePreviewFrameRect,
+  createConfigFromTheme,
+  createDefaultExportSpec,
+  createDefaultWallpaperConfig,
+  decodeSeedCode,
+  deserializeWallpaperConfig,
+  encodeSeedCode,
+  formatAspectRatio,
+  generateRandomSeed24,
+  getThemesForEngine,
+  getThemeSpec,
+  getWallpaperEngineSpec,
+  hexToRgba,
+  serializeWallpaperConfig,
+  WALLPAPER_ENGINES,
+  WALLPAPER_INSPECTOR_TABS,
+  WALLPAPER_OVERLAY_MODES,
+  WALLPAPER_PALETTES,
+  WALLPAPER_SIZE_PRESETS,
+  WALLPAPER_SLIDERS,
+  WallpaperConfig,
+  WallpaperEngineId,
+  WallpaperExportSpec,
+  WallpaperInspectorTab,
+  WallpaperOverlayMode,
+  WallpaperPaletteId,
+} from '../engine/wallpaperEngine';
 import { getYasvaraWasmKernel } from '../engine/wasmKernel';
 import { probeWebGpuCompute, WebGpuComputeReport } from '../engine/webgpuCompute';
 import type { CompiledComposeBundle } from '../compose/composeIR';
@@ -112,6 +142,7 @@ import { ArchSchematicRenderer } from '../scenes/archSchematicShader';
 import { BentoMicroShaderRenderer } from '../scenes/bentoMicroShaders';
 import { BootRevealRenderer } from '../scenes/bootShader';
 import { ExpressiveBackdropRenderer } from '../scenes/expressiveBackdrop';
+import { GenerativeWallpaperRenderer } from '../scenes/generativeWallpaperRenderer';
 import { HeroTitleDoodleRenderer } from '../scenes/heroDoodleShader';
 import { PhoneHardwareRenderer } from '../scenes/phoneRenderer';
 import { PrivacySchematicRenderer } from '../scenes/privacySchematicShader';
@@ -135,12 +166,15 @@ export interface YasvaraHost {
   readonly autostart: boolean;
   readonly baseUrl: string;
   readonly initialTab?: PageTab;
+  readonly initialWallpaper?: string;
   readonly thread: 'worker' | 'main';
   readonly onCursor: (cursor: string) => void;
   readonly onOpenUrl: (url: string) => void;
   readonly onCopyText: (text: string) => void;
   readonly onThemeColor: (rgb: string) => void;
   readonly onRouteChange?: (tab: PageTab) => void;
+  readonly onPersistWallpaper?: (serialized: string) => void;
+  readonly onDownloadPng?: (filename: string, width: number, height: number, pixels: Uint8Array) => void;
   readonly onStateSync: (dataset: Record<string, string>, state: Record<string, unknown>) => void;
 }
 
@@ -166,6 +200,7 @@ export class YasvaraApp {
   private readonly sdf: SdfBatchRenderer;
   private readonly text: TextEngine;
   private readonly backdrop: ExpressiveBackdropRenderer;
+  private readonly genWallpaper: GenerativeWallpaperRenderer;
   private readonly heroDoodle: HeroTitleDoodleRenderer;
   private readonly kacaPipeline: KacaBackdropPipeline;
   private readonly boot: BootRevealRenderer;
@@ -266,6 +301,15 @@ export class YasvaraApp {
   private deviceDownloadSourceRect: Rect | null = null;
   private readonly deviceDownloadSpring = new Spring(0, SPRING_PRESETS.sharedElement);
 
+  private wallpaperConfig: WallpaperConfig = createDefaultWallpaperConfig();
+  private wallpaperExportSpec: WallpaperExportSpec = createDefaultExportSpec();
+  private wallpaperInspectorTab: WallpaperInspectorTab = 'themes';
+  private wallpaperHistory: WallpaperConfig[] = [createDefaultWallpaperConfig()];
+  private appliedWallpaper: WallpaperConfig | null = null;
+  private wallpaperFocusedField: null | 'seed' | 'width' | 'height' = null;
+  private wallpaperEditBuffer = '';
+  private wallpaperLastExport = '';
+
   private toastText = '';
   private toastTimer = 0;
   private readonly toastSpring = new Spring(0, SPRING_PRESETS.snappy);
@@ -297,7 +341,6 @@ export class YasvaraApp {
       stencil: false,
       powerPreference: 'high-performance',
       preserveDrawingBuffer: false,
-      desynchronized: true,
     }) as WebGL2RenderingContext | null;
     if (!gl) {
       throw new Error('WebGL2 context unavailable in this browser.');
@@ -326,6 +369,7 @@ export class YasvaraApp {
     this.sdf = new SdfBatchRenderer(gl);
     this.text = new TextEngine(gl, atlasDpr);
     this.backdrop = new ExpressiveBackdropRenderer(gl);
+    this.genWallpaper = new GenerativeWallpaperRenderer(gl);
     this.heroDoodle = new HeroTitleDoodleRenderer(gl);
     this.kacaPipeline = new KacaBackdropPipeline(gl);
     this.boot = new BootRevealRenderer(gl);
@@ -338,9 +382,26 @@ export class YasvaraApp {
     this.composeSurface = new ComposeWebGLSurface(gl);
     this.framefxMedia.preloadAll();
 
+    if (host.initialWallpaper) {
+      const restored = deserializeWallpaperConfig(host.initialWallpaper);
+      if (restored) {
+        this.appliedWallpaper = restored;
+        this.wallpaperConfig = restored;
+        this.wallpaperHistory = [restored];
+      }
+    }
+
     this.activeTab = host.initialTab ?? 'home';
     this.backdropTabSpring.snap(getTabIndex(this.activeTab));
-    this.layout = computePageLayout(host.viewportW, host.viewportH, this.repos.length, this.activeTab);
+    this.layout = computePageLayout(
+      host.viewportW,
+      host.viewportH,
+      this.repos.length,
+      this.activeTab,
+      false,
+      0,
+      this.wallpaperConfig.engine,
+    );
     this.lastChoreo = computeScrollChoreography(0, this.layout.height, this.layout.bounds);
 
     this.input = new InputController({
@@ -371,6 +432,10 @@ export class YasvaraApp {
       onSamarDrag: (nx, ny) => {
         this.samarPinX = clamp(nx, 0.08, 0.92);
         this.samarPinY = clamp(ny, 0.08, 0.92);
+      },
+      onWallpaperSliderDrag: (sliderIndex, norm01) => {
+        this.commitWallpaperInput();
+        this.updateWallpaperSlider(sliderIndex, norm01);
       },
       onKeyDown: (key, shiftKey) => this.handleKeyDown(key, shiftKey),
       onCursorChange: (cursor) => this.applySemanticCursor(cursor),
@@ -423,6 +488,9 @@ export class YasvaraApp {
     this.canvas.width = this.pixelW;
     this.canvas.height = this.pixelH;
     this.text.setAtlasDpr(this.isSoftwareGl ? 1.5 : Math.min(this.rawDpr, 2.5));
+    if (this.isSoftwareGl) {
+      this.navSpringInit = false;
+    }
 
     this.recomputeLayout();
     this.wake(0.8);
@@ -441,6 +509,7 @@ export class YasvaraApp {
       this.activeTab,
       filtering,
       filtering ? this.filteredFeatures.length : 0,
+      this.wallpaperConfig.engine,
     );
     this.scroll.setBounds(this.layout.bounds.totalHeight, this.viewportH);
     this.rebuildHitTargets();
@@ -603,8 +672,13 @@ export class YasvaraApp {
     }
     this.activeTab = tab;
     this.featureSearchFocused = false;
-    this.tabRevealProgress = this.reducedMotion ? 1 : 0;
-    this.backdropTabSpring.setTarget(getTabIndex(tab));
+    this.wallpaperFocusedField = null;
+    this.tabRevealProgress = this.reducedMotion || this.isSoftwareGl ? 1 : 0;
+    if (this.isSoftwareGl) {
+      this.backdropTabSpring.snap(getTabIndex(tab));
+    } else {
+      this.backdropTabSpring.setTarget(getTabIndex(tab));
+    }
     this.recomputeLayout();
     this.scroll.scrollTo(0, true);
     if (notifyHost) {
@@ -612,6 +686,237 @@ export class YasvaraApp {
     }
     this.syncDataAttributes();
     this.wake(1.2);
+  }
+
+  private pushWallpaperHistory(cfg: WallpaperConfig): void {
+    const code = encodeSeedCode(cfg.engine, cfg.seed, cfg.variant);
+    const next = [
+      cfg,
+      ...this.wallpaperHistory.filter((item) => encodeSeedCode(item.engine, item.seed, item.variant) !== code),
+    ].slice(0, 6);
+    this.wallpaperHistory = next;
+  }
+
+  private updateWallpaperSlider(sliderIndex: number, norm01: number): void {
+    const spec = WALLPAPER_SLIDERS[sliderIndex];
+    if (!spec) return;
+    const t = clamp(norm01, 0, 1);
+    const v = spec.min + t * (spec.max - spec.min);
+    this.wallpaperConfig = {
+      ...this.wallpaperConfig,
+      [spec.id]: v,
+    };
+    this.syncDataAttributes();
+    this.wake(0.8);
+  }
+
+  private commitWallpaperInput(): void {
+    if (!this.wallpaperFocusedField) return;
+    const field = this.wallpaperFocusedField;
+    const raw = this.wallpaperEditBuffer.trim();
+    this.wallpaperFocusedField = null;
+    this.wallpaperEditBuffer = '';
+    if (!raw) {
+      this.syncDataAttributes();
+      return;
+    }
+    if (field === 'seed') {
+      const parsed = decodeSeedCode(raw, this.wallpaperConfig.engine, this.wallpaperConfig.variant);
+      if (!parsed) {
+        this.showToast(`Invalid seed code "${raw}"`);
+        this.syncDataAttributes();
+        return;
+      }
+      const engineChanged = parsed.engine !== this.wallpaperConfig.engine;
+      this.wallpaperConfig = {
+        ...this.wallpaperConfig,
+        engine: parsed.engine,
+        variant: parsed.variant,
+        seed: parsed.seed,
+      };
+      if (engineChanged) {
+        this.recomputeLayout();
+      }
+      this.pushWallpaperHistory(this.wallpaperConfig);
+      this.showToast(`Loaded seed ${encodeSeedCode(parsed.engine, parsed.seed, parsed.variant)}`);
+    } else if (field === 'width') {
+      const n = Number.parseInt(raw, 10);
+      if (Number.isFinite(n) && n > 0) {
+        const clamped = clampExportDimensions(n, this.wallpaperExportSpec.height);
+        this.wallpaperExportSpec = {
+          ...this.wallpaperExportSpec,
+          presetId: 'custom',
+          width: clamped.width,
+          height: clamped.height,
+        };
+      }
+    } else if (field === 'height') {
+      const n = Number.parseInt(raw, 10);
+      if (Number.isFinite(n) && n > 0) {
+        const clamped = clampExportDimensions(this.wallpaperExportSpec.width, n);
+        this.wallpaperExportSpec = {
+          ...this.wallpaperExportSpec,
+          presetId: 'custom',
+          width: clamped.width,
+          height: clamped.height,
+        };
+      }
+    }
+    this.syncDataAttributes();
+    this.wake(0.9);
+  }
+
+  public setWallpaperEngine(engine: WallpaperEngineId): void {
+    this.skipBootIfRunning();
+    this.commitWallpaperInput();
+    if (this.wallpaperConfig.engine === engine) return;
+    const themes = getThemesForEngine(engine);
+    const next = createConfigFromTheme(themes[0]);
+    this.wallpaperConfig = next;
+    this.recomputeLayout();
+    this.pushWallpaperHistory(next);
+    this.syncDataAttributes();
+    this.wake(1.0);
+  }
+
+  public setWallpaperVariant(variant: number): void {
+    this.skipBootIfRunning();
+    this.commitWallpaperInput();
+    const theme = getThemeSpec(this.wallpaperConfig.engine, variant);
+    const next = createConfigFromTheme(theme);
+    this.wallpaperConfig = next;
+    this.pushWallpaperHistory(next);
+    this.showToast(`Theme: ${theme.label}`);
+    this.syncDataAttributes();
+    this.wake(1.0);
+  }
+
+  public setWallpaperPalette(paletteId: WallpaperPaletteId): void {
+    this.skipBootIfRunning();
+    this.commitWallpaperInput();
+    this.wallpaperConfig = { ...this.wallpaperConfig, paletteId };
+    this.syncDataAttributes();
+    this.wake(0.9);
+  }
+
+  public setWallpaperInspectorTab(tab: WallpaperInspectorTab): void {
+    this.skipBootIfRunning();
+    this.commitWallpaperInput();
+    if (this.wallpaperInspectorTab === tab) return;
+    this.wallpaperInspectorTab = tab;
+    this.rebuildHitTargets();
+    this.syncDataAttributes();
+    this.wake(0.8);
+  }
+
+  public setWallpaperOverlay(mode: WallpaperOverlayMode): void {
+    this.skipBootIfRunning();
+    this.commitWallpaperInput();
+    if (this.wallpaperExportSpec.overlayMode === mode) return;
+    this.wallpaperExportSpec = { ...this.wallpaperExportSpec, overlayMode: mode };
+    this.syncDataAttributes();
+    this.wake(0.8);
+  }
+
+  private resetWallpaperTune(): void {
+    const theme = getThemeSpec(this.wallpaperConfig.engine, this.wallpaperConfig.variant);
+    this.wallpaperConfig = {
+      ...this.wallpaperConfig,
+      complexity: theme.defaultComplexity,
+      refraction: theme.defaultRefraction,
+      scale: theme.defaultScale,
+      colorShift: 0,
+      angle: theme.defaultAngle,
+      grain: theme.defaultGrain,
+    };
+    this.showToast(`Reset ${theme.label} parameters`);
+    this.syncDataAttributes();
+    this.wake(0.9);
+  }
+
+  public randomizeWallpaper(): void {
+    this.skipBootIfRunning();
+    this.commitWallpaperInput();
+    const nextSeed = generateRandomSeed24(this.wallpaperConfig.seed);
+    const next: WallpaperConfig = {
+      ...this.wallpaperConfig,
+      seed: nextSeed,
+      complexity: 0.28 + ((nextSeed & 0xff) / 255) * 0.62,
+      refraction: 0.35 + (((nextSeed >>> 8) & 0xff) / 255) * 0.58,
+      scale: 0.25 + (((nextSeed >>> 16) & 0xff) / 255) * 0.50,
+      colorShift: ((((nextSeed * 7) & 0xff) / 255) - 0.5) * 0.6,
+      angle: (((nextSeed * 13) & 0xff) / 255),
+    };
+    this.wallpaperConfig = next;
+    this.pushWallpaperHistory(next);
+    this.showToast(`Generated ${encodeSeedCode(next.engine, next.seed, next.variant)}`);
+    this.syncDataAttributes();
+    this.wake(1.0);
+  }
+
+  public setWallpaperSize(width: number, height: number): void {
+    this.skipBootIfRunning();
+    this.commitWallpaperInput();
+    const clamped = clampExportDimensions(width, height);
+    const matched = WALLPAPER_SIZE_PRESETS.find(
+      (s) => s.width === clamped.width && s.height === clamped.height,
+    );
+    this.wallpaperExportSpec = {
+      ...this.wallpaperExportSpec,
+      presetId: matched ? matched.id : 'custom',
+      width: clamped.width,
+      height: clamped.height,
+    };
+    this.syncDataAttributes();
+    this.wake(0.9);
+  }
+
+  public applyWallpaperToSite(): void {
+    this.skipBootIfRunning();
+    this.commitWallpaperInput();
+    this.appliedWallpaper = { ...this.wallpaperConfig };
+    const serialized = serializeWallpaperConfig(this.appliedWallpaper);
+    this.host.onPersistWallpaper?.(serialized);
+    this.showToast(
+      `Applied ${encodeSeedCode(this.appliedWallpaper.engine, this.appliedWallpaper.seed, this.appliedWallpaper.variant)} to site`,
+    );
+    this.syncDataAttributes();
+    this.wake(1.2);
+  }
+
+  public resetSiteWallpaper(): void {
+    this.skipBootIfRunning();
+    this.commitWallpaperInput();
+    this.appliedWallpaper = null;
+    this.host.onPersistWallpaper?.('');
+    this.showToast('Restored default Yasvara backdrop');
+    this.syncDataAttributes();
+    this.wake(1.2);
+  }
+
+  public downloadWallpaperPng(): void {
+    this.skipBootIfRunning();
+    this.commitWallpaperInput();
+    const exp = this.wallpaperExportSpec;
+    const renderTime = this.reducedMotion ? 0 : this.elapsedSec;
+    const result = this.genWallpaper.renderToPixels(
+      exp.width,
+      exp.height,
+      renderTime,
+      this.wallpaperConfig,
+      this.palette,
+    );
+    if (!result) {
+      this.showToast('Unable to export PNG');
+      this.syncDataAttributes();
+      return;
+    }
+    const filename = buildWallpaperFilename(this.wallpaperConfig, result.width, result.height);
+    this.wallpaperLastExport = filename;
+    this.host.onDownloadPng?.(filename, result.width, result.height, result.pixels);
+    this.showToast(`Exported ${result.width}×${result.height} PNG`);
+    this.syncDataAttributes();
+    this.wake(1.0);
   }
 
   public setGlass(archetype: KacaArchetype | string): void {
@@ -742,6 +1047,7 @@ export class YasvaraApp {
       this.glassMenuOpen,
       this.deviceDownloadState.open,
       this.deviceDownloadState.activeTab,
+      this.wallpaperInspectorTab,
     );
   }
 
@@ -857,7 +1163,7 @@ export class YasvaraApp {
         this.pixelW,
         this.pixelH,
         () => this.renderSceneContents(null),
-        this.reducedMotion,
+        this.reducedMotion || this.isSoftwareGl,
       );
     }
     const s = this.sandbox;
@@ -1286,6 +1592,122 @@ export class YasvaraApp {
           }
         }
         break;
+      case 'wp-engine':
+        if (target.index !== undefined) {
+          const spec = WALLPAPER_ENGINES[target.index];
+          if (spec) this.setWallpaperEngine(spec.id);
+        }
+        break;
+      case 'wp-inspector-tab':
+        if (target.index !== undefined) {
+          const tabSpec = WALLPAPER_INSPECTOR_TABS[target.index];
+          if (tabSpec) this.setWallpaperInspectorTab(tabSpec.id);
+        }
+        break;
+      case 'wp-seed-input':
+        this.commitWallpaperInput();
+        this.wallpaperFocusedField = 'seed';
+        this.wallpaperEditBuffer = encodeSeedCode(
+          this.wallpaperConfig.engine,
+          this.wallpaperConfig.seed,
+          this.wallpaperConfig.variant,
+        );
+        this.syncDataAttributes();
+        this.wake(0.8);
+        break;
+      case 'wp-seed-copy': {
+        this.commitWallpaperInput();
+        const code = encodeSeedCode(
+          this.wallpaperConfig.engine,
+          this.wallpaperConfig.seed,
+          this.wallpaperConfig.variant,
+        );
+        this.host.onCopyText(code);
+        this.showToast(`Copied seed ${code}`);
+        this.syncDataAttributes();
+        this.wake(0.8);
+        break;
+      }
+      case 'wp-randomize':
+        this.randomizeWallpaper();
+        break;
+      case 'wp-history':
+        if (target.index !== undefined) {
+          this.commitWallpaperInput();
+          const saved = this.wallpaperHistory[target.index];
+          if (saved) {
+            const engineChanged = saved.engine !== this.wallpaperConfig.engine;
+            this.wallpaperConfig = { ...saved };
+            if (engineChanged) this.recomputeLayout();
+            this.showToast(`Restored ${encodeSeedCode(saved.engine, saved.seed, saved.variant)}`);
+            this.syncDataAttributes();
+            this.wake(0.9);
+          }
+        }
+        break;
+      case 'wp-theme':
+        if (target.index !== undefined) {
+          this.setWallpaperVariant(target.index);
+        }
+        break;
+      case 'wp-palette':
+        if (target.index !== undefined) {
+          const palSpec = WALLPAPER_PALETTES[target.index];
+          if (palSpec) this.setWallpaperPalette(palSpec.id);
+        }
+        break;
+      case 'wp-tune-reset':
+        this.resetWallpaperTune();
+        break;
+      case 'wp-size-preset':
+        if (target.index !== undefined) {
+          const sz = WALLPAPER_SIZE_PRESETS[target.index];
+          if (sz) {
+            this.commitWallpaperInput();
+            this.wallpaperExportSpec = {
+              ...this.wallpaperExportSpec,
+              presetId: sz.id,
+              width: sz.width,
+              height: sz.height,
+            };
+            this.syncDataAttributes();
+            this.wake(0.9);
+          }
+        }
+        break;
+      case 'wp-width-input':
+        this.commitWallpaperInput();
+        this.wallpaperFocusedField = 'width';
+        this.wallpaperEditBuffer = String(this.wallpaperExportSpec.width);
+        this.syncDataAttributes();
+        this.wake(0.8);
+        break;
+      case 'wp-height-input':
+        this.commitWallpaperInput();
+        this.wallpaperFocusedField = 'height';
+        this.wallpaperEditBuffer = String(this.wallpaperExportSpec.height);
+        this.syncDataAttributes();
+        this.wake(0.8);
+        break;
+      case 'wp-swap-orient':
+        this.commitWallpaperInput();
+        this.setWallpaperSize(this.wallpaperExportSpec.height, this.wallpaperExportSpec.width);
+        break;
+      case 'wp-overlay-mode':
+        if (target.index !== undefined) {
+          const ov = WALLPAPER_OVERLAY_MODES[target.index];
+          if (ov) this.setWallpaperOverlay(ov.id);
+        }
+        break;
+      case 'wp-download-png':
+        this.downloadWallpaperPng();
+        break;
+      case 'wp-apply-site':
+        this.applyWallpaperToSite();
+        break;
+      case 'wp-reset-site':
+        this.resetSiteWallpaper();
+        break;
       default:
         break;
     }
@@ -1293,6 +1715,15 @@ export class YasvaraApp {
       if (this.featureSearchFocused) {
         this.featureSearchFocused = false;
         this.syncDataAttributes();
+      }
+    }
+    if (
+      target.kind !== 'wp-seed-input' &&
+      target.kind !== 'wp-width-input' &&
+      target.kind !== 'wp-height-input'
+    ) {
+      if (this.wallpaperFocusedField !== null) {
+        this.commitWallpaperInput();
       }
     }
   }
@@ -1308,6 +1739,42 @@ export class YasvaraApp {
       return true;
     }
     if (this.isAnyModalOpen()) return false;
+
+    if (this.activeTab === 'wallpapers' && this.wallpaperFocusedField !== null) {
+      if (key === 'Escape') {
+        this.wallpaperFocusedField = null;
+        this.wallpaperEditBuffer = '';
+        this.syncDataAttributes();
+        return true;
+      }
+      if (key === 'Enter') {
+        this.commitWallpaperInput();
+        return true;
+      }
+      if (key === 'Backspace') {
+        this.wallpaperEditBuffer = this.wallpaperEditBuffer.slice(0, -1);
+        this.wake(0.6);
+        return true;
+      }
+      if (key.length === 1) {
+        if (this.wallpaperFocusedField === 'seed') {
+          if (this.wallpaperEditBuffer.length < 24 && /^[a-zA-Z0-9_-]$/.test(key)) {
+            this.wallpaperEditBuffer += key.toUpperCase();
+            this.wake(0.6);
+          }
+        } else if (this.wallpaperEditBuffer.length < 4 && /^[0-9]$/.test(key)) {
+          this.wallpaperEditBuffer += key;
+          this.wake(0.6);
+        }
+        return true;
+      }
+      return false;
+    }
+
+    if (this.activeTab === 'wallpapers' && (key === 'r' || key === 'R')) {
+      this.randomizeWallpaper();
+      return true;
+    }
 
     if (this.activeTab === 'features' && this.featureSearchFocused) {
       if (key === 'Escape') {
@@ -1341,7 +1808,8 @@ export class YasvaraApp {
   }
 
   private wake(cooldownSec = 0.8): void {
-    this.idleCooldown = Math.max(this.idleCooldown, cooldownSec);
+    const effectiveCooldown = this.isSoftwareGl ? Math.min(cooldownSec, 0.08) : cooldownSec;
+    this.idleCooldown = Math.max(this.idleCooldown, effectiveCooldown);
     if (this.rafId === null && !this.hidden && !this.destroyed) {
       this.lastTs = performance.now();
       this.rafId = globalThis.requestAnimationFrame(this.frame);
@@ -1389,9 +1857,10 @@ export class YasvaraApp {
 
   private update(dt: number): boolean {
     let active = false;
+    const snapFast = this.reducedMotion || this.isSoftwareGl;
 
     if (this.bootProgress < 1) {
-      this.bootProgress = Math.min(1, this.bootProgress + dt / 1.35);
+      this.bootProgress = snapFast ? 1 : Math.min(1, this.bootProgress + dt / 1.35);
       active = true;
     }
 
@@ -1399,18 +1868,18 @@ export class YasvaraApp {
       if (this.sandboxOverlay.step(dt, this.sandbox)) {
         active = true;
       }
-    } else if (this.scroll.step(dt, this.reducedMotion)) {
+    } else if (this.scroll.step(dt, snapFast)) {
       active = true;
       this.input.refreshHover();
     }
 
     if (this.input.stepRipple(dt)) active = true;
     if (this.wave.step(dt)) active = true;
-    if (this.modeIconSpring.step(dt, this.reducedMotion)) active = true;
-    if (this.brandBounceSpring.step(dt, this.reducedMotion)) active = true;
-    if (this.heroTitleBounceSpring.step(dt, this.reducedMotion)) active = true;
-    if (this.heroDoodleMorphSpring.step(dt, this.reducedMotion)) active = true;
-    if (this.glassMenuSpring.step(dt, this.reducedMotion)) active = true;
+    if (this.modeIconSpring.step(dt, snapFast)) active = true;
+    if (this.brandBounceSpring.step(dt, snapFast)) active = true;
+    if (this.heroTitleBounceSpring.step(dt, snapFast)) active = true;
+    if (this.heroDoodleMorphSpring.step(dt, snapFast)) active = true;
+    if (this.glassMenuSpring.step(dt, snapFast)) active = true;
     if (this.activeTab === 'home' && !this.sandbox.open) {
       const hHover = this.getHoverSpring('hero-title').value;
       const b = this.lastHeroDoodleBounds;
@@ -1424,7 +1893,7 @@ export class YasvaraApp {
         hHover,
         this.parallax.pointerAlpha > 0.05 ? targetCx : 0,
         this.parallax.pointerAlpha > 0.05 ? targetCy : 0,
-        this.reducedMotion,
+        snapFast,
       );
       if (
         doodleActive &&
@@ -1433,25 +1902,24 @@ export class YasvaraApp {
         active = true;
       }
     }
-    if (stepParallaxState(this.parallax, dt, this.reducedMotion)) active = true;
-    if (this.opticalCursor.step(dt, this.reducedMotion)) active = true;
+    if (stepParallaxState(this.parallax, dt, snapFast)) active = true;
+    if (this.opticalCursor.step(dt, snapFast)) active = true;
     if (this.tabRevealProgress < 1) {
-      this.tabRevealProgress = this.reducedMotion ? 1 : Math.min(1, this.tabRevealProgress + dt * 2.4);
+      this.tabRevealProgress = snapFast ? 1 : Math.min(1, this.tabRevealProgress + dt * 2.4);
       active = true;
     }
-    if (this.phoneYawOffset.step(dt, this.reducedMotion)) active = true;
-    if (this.phonePitchOffset.step(dt, this.reducedMotion)) active = true;
-    if (this.backdropTabSpring.step(dt, this.reducedMotion)) active = true;
-    if (this.backdropGlassSpring.step(dt, this.reducedMotion)) active = true;
+    if (this.phoneYawOffset.step(dt, snapFast)) active = true;
+    if (this.phonePitchOffset.step(dt, snapFast)) active = true;
+    if (this.backdropTabSpring.step(dt, snapFast)) active = true;
+    if (this.backdropGlassSpring.step(dt, snapFast)) active = true;
     if (this.bootProgress >= 0.92 && this.backdropCraftProgress < 1) {
-      const craftSpeed = this.isSoftwareGl ? 3.2 : 0.85;
-      this.backdropCraftProgress = this.reducedMotion
+      this.backdropCraftProgress = snapFast
         ? 1
-        : Math.min(1, this.backdropCraftProgress + dt * craftSpeed);
+        : Math.min(1, this.backdropCraftProgress + dt * 0.85);
       active = true;
     }
-    if (this.rustWidgetSpring.step(dt, this.reducedMotion)) active = true;
-    if (this.framefxWidgetSpring.step(dt, this.reducedMotion)) active = true;
+    if (this.rustWidgetSpring.step(dt, snapFast)) active = true;
+    if (this.framefxWidgetSpring.step(dt, snapFast)) active = true;
 
     const choreo = computeScrollChoreography(this.scroll.y, this.viewportH, this.layout.bounds);
     this.lastChoreo = choreo;
@@ -1470,36 +1938,36 @@ export class YasvaraApp {
         this.navTrailX.setTarget(targetCenter);
         this.navPillW.setTarget(activeNavRect.w);
       }
-      if (this.navLeadX.step(dt, this.reducedMotion)) active = true;
-      if (this.navTrailX.step(dt, this.reducedMotion)) active = true;
-      if (this.navPillW.step(dt, this.reducedMotion)) active = true;
+      if (this.navLeadX.step(dt, snapFast)) active = true;
+      if (this.navTrailX.step(dt, snapFast)) active = true;
+      if (this.navPillW.step(dt, snapFast)) active = true;
     }
 
     const hoveredId = this.input.hoveredTarget?.id ?? '';
     for (const [id, spring] of this.hoverSprings) {
       spring.setTarget(id === hoveredId ? 1 : 0);
-      if (spring.step(dt, this.reducedMotion)) active = true;
+      if (spring.step(dt, snapFast)) active = true;
     }
     if (hoveredId && !this.hoverSprings.has(hoveredId)) {
       const s = this.getHoverSpring(hoveredId);
       s.setTarget(1);
-      s.step(dt, this.reducedMotion);
+      s.step(dt, snapFast);
       active = true;
     }
 
     const activeArchMedia: FramefxMediaId | null =
       this.lastArchVisible && choreo.archChapterIndex === 1 ? 'luwes' : null;
-    if (!this.reducedMotion && this.framefxMedia.step(dt, activeArchMedia)) {
+    if (!snapFast && this.framefxMedia.step(dt, activeArchMedia)) {
       active = true;
     }
 
     if (this.archImpulseAge < 2.2) {
-      this.archImpulseAge += dt;
+      this.archImpulseAge = snapFast ? 2.2 : this.archImpulseAge + dt;
       active = true;
     }
 
     if (this.deviceDownloadState.open) {
-      if (this.deviceDownloadSpring.step(dt, this.reducedMotion)) {
+      if (this.deviceDownloadSpring.step(dt, snapFast)) {
         active = true;
       } else if (this.deviceDownloadSpring.target === 0 && this.deviceDownloadSpring.value < 0.01) {
         this.deviceDownloadState = closeDeviceDownload(this.deviceDownloadState);
@@ -1510,7 +1978,7 @@ export class YasvaraApp {
     }
 
     if (this.modalCardIndex !== null) {
-      if (this.modalSpring.step(dt, this.reducedMotion)) {
+      if (this.modalSpring.step(dt, snapFast)) {
         active = true;
       } else if (this.modalSpring.target === 0 && this.modalSpring.value < 0.01) {
         this.modalCardIndex = null;
@@ -1520,19 +1988,19 @@ export class YasvaraApp {
         this.syncDataAttributes();
       }
       if (this.modalShaderPulse > 0.01) {
-        this.modalShaderPulse = Math.max(0, this.modalShaderPulse - dt * 1.4);
+        this.modalShaderPulse = snapFast ? 0 : Math.max(0, this.modalShaderPulse - dt * 1.4);
         active = true;
       }
     }
 
     if (this.toastTimer > 0) {
-      this.toastTimer -= dt;
+      this.toastTimer -= snapFast ? Math.max(dt, 0.25) : dt;
       if (this.toastTimer <= 0) {
         this.toastSpring.setTarget(0);
       }
       active = true;
     }
-    if (this.toastSpring.step(dt, this.reducedMotion)) active = true;
+    if (this.toastSpring.step(dt, snapFast)) active = true;
 
     return active;
   }
@@ -1646,28 +2114,42 @@ export class YasvaraApp {
     const backdropTime = this.reducedMotion ? 0 : this.elapsedSec;
     const glassMixVal = clamp(this.backdropGlassSpring.value, 0, 1);
     const craftVal = this.reducedMotion ? 1.0 : this.backdropCraftProgress;
+    const appliedWpKey = this.appliedWallpaper ? serializeWallpaperConfig(this.appliedWallpaper) : 'default';
     // Quantize slow background drift to ~24Hz while reacting instantly to scroll, parallax, tab, and theme changes
     // (cuts full-screen raymarch + Dual-Kawase blur passes by 5x on 120Hz displays during cursor hovering!)
-    const backdropCacheKey = `${this.pixelW}x${this.pixelH}|${p.seed}|${p.mode}|${Math.round(kacaUniforms.blurRadiusPx)}|${Math.round(this.scroll.y * 2)}|${Math.round(this.parallax.x * 250)}|${Math.round(this.parallax.y * 250)}|${Math.round(this.backdropTabSpring.value * 400)}|${Math.round(glassMixVal * 250)}|${Math.round(craftVal * 250)}|${Math.floor(backdropTime * 24)}`;
+    const backdropCacheKey = `${this.pixelW}x${this.pixelH}|${p.seed}|${p.mode}|${appliedWpKey}|${Math.round(kacaUniforms.blurRadiusPx)}|${Math.round(this.scroll.y * 2)}|${Math.round(this.parallax.x * 250)}|${Math.round(this.parallax.y * 250)}|${Math.round(this.backdropTabSpring.value * 400)}|${Math.round(glassMixVal * 250)}|${Math.round(craftVal * 250)}|${Math.floor(backdropTime * 24)}`;
 
     const { sharpTex, blurTex } = this.kacaPipeline.captureAndBlur(
       this.pixelW,
       this.pixelH,
       kacaUniforms.blurRadiusPx,
       () => {
-        drawCalls += this.backdrop.render(
-          w,
-          h,
-          backdropTime,
-          this.scroll.y,
-          this.parallax.x,
-          this.parallax.y,
-          this.backdropTabSpring.value,
-          p,
-          glassMixVal,
-          craftVal,
-          this.isSoftwareGl,
-        );
+        if (this.appliedWallpaper) {
+          drawCalls += this.genWallpaper.renderFullscreen(
+            this.pixelW,
+            this.pixelH,
+            backdropTime,
+            this.parallax.x,
+            this.parallax.y,
+            this.appliedWallpaper,
+            p,
+            this.isSoftwareGl,
+          );
+        } else {
+          drawCalls += this.backdrop.render(
+            w,
+            h,
+            backdropTime,
+            this.scroll.y,
+            this.parallax.x,
+            this.parallax.y,
+            this.backdropTabSpring.value,
+            p,
+            glassMixVal,
+            craftVal,
+            this.isSoftwareGl,
+          );
+        }
       },
       currentFbo,
       this.isSoftwareGl,
@@ -1700,7 +2182,7 @@ export class YasvaraApp {
 
     const tab = this.activeTab;
 
-    // ---- EDITORIAL PAGE HEADER FOR FEATURES / DEVICES / TEAM TABS ----
+    // ---- EDITORIAL PAGE HEADER FOR FEATURES / DEVICES / WALLPAPERS / TEAM TABS ----
     const hdrReveal = tab !== 'home' ? evaluateStaggerReveal(this.tabRevealProgress, 0) : { alpha: 1, translateY: 0 };
     if (tab !== 'home') {
       const ph = this.layout.pageHeader;
@@ -1714,6 +2196,10 @@ export class YasvaraApp {
           devices: {
             title: 'Devices',
             subtitle: 'Official yasvara-17.0 manifest, supported devices, and Lepas 120 FPS support.',
+          },
+          wallpapers: {
+            title: 'Wallpapers',
+            subtitle: 'Procedural WebGL2 studio — deterministic seeds, custom device ratios, lossless PNG export.',
           },
           team: {
             title: 'Team',
@@ -1732,7 +2218,7 @@ export class YasvaraApp {
           meta.subtitle,
           this.layout.contentX,
           ph.subtitleY - sy + hdrReveal.translateY,
-          Math.min(680, this.layout.contentW),
+          Math.min(760, this.layout.contentW),
           bp === 'mobile' ? FONT_BODY_SM : FONT_BODY,
           withAlpha(p.onSurfaceVariant, hdrReveal.alpha),
           1.45,
@@ -3728,6 +4214,12 @@ export class YasvaraApp {
       }
     }
 
+    // ---- WALLPAPERS TAB: PURE ALGORITHMIC WEBGL2 WALLPAPER STUDIO ----
+    let wallpaperPreviewFrame: Rect | null = null;
+    if (tab === 'wallpapers') {
+      wallpaperPreviewFrame = this.pushWallpaperStudioUI(sy, h, bp, p);
+    }
+
     // ---- CLEAN FOOTER (PIXELOS-STYLE SINGLE ROW ON HOME; UNIVERSAL PUBLIC COPY ZERO DEVICE LOCK) ----
     const footY = this.layout.footer.y - sy;
     const renderFooter = !(tab === 'home' && bp === 'mobile') && modalFocusT < 0.55;
@@ -3962,6 +4454,30 @@ export class YasvaraApp {
       );
     }
 
+    if (wallpaperPreviewFrame) {
+      const exp = this.wallpaperExportSpec;
+      const isPortrait = exp.height >= exp.width;
+      const frameRadius = isPortrait
+        ? Math.min(26, Math.max(14, Math.round(wallpaperPreviewFrame.w * 0.1)))
+        : 16;
+      drawCalls += this.genWallpaper.renderInRect(
+        w,
+        h,
+        wallpaperPreviewFrame,
+        frameRadius,
+        exp.width,
+        exp.height,
+        backdropTime,
+        this.parallax.x,
+        this.parallax.y,
+        this.wallpaperConfig,
+        p,
+        this.isSoftwareGl,
+      );
+      activeShaders++;
+      drawCalls += this.renderWallpaperFrameOverlay(wallpaperPreviewFrame, frameRadius, w, h, p);
+    }
+
     drawCalls += this.text.flush(w, h);
 
     // =========================================================================
@@ -3970,7 +4486,20 @@ export class YasvaraApp {
     // so floating glass physically blurs & refracts everything scrolling beneath it!
     // =========================================================================
     const scrolledNav = this.scroll.y > 12;
-    const navGlassUniforms = scrolledNav ? solveNavbarGlassUniforms(kacaUniforms) : kacaUniforms;
+    const baseNavGlass = scrolledNav || this.layout.mobileToolbar !== null
+      ? solveNavbarGlassUniforms(kacaUniforms)
+      : kacaUniforms;
+    const navGlassUniforms: KacaUniformParams =
+      this.layout.mobileToolbar !== null && baseNavGlass.blurRadiusPx > 0.5
+        ? {
+            ...baseNavGlass,
+            blurRadiusPx: Math.max(baseNavGlass.blurRadiusPx, 18),
+            rimSharpMix: Math.min(baseNavGlass.rimSharpMix, 0.45),
+            tintAlpha: baseNavGlass.isDark
+              ? Math.max(baseNavGlass.tintAlpha, 0.56)
+              : Math.max(baseNavGlass.tintAlpha, 0.64),
+          }
+        : baseNavGlass;
     const hasStackedNavGlass =
       navGlassUniforms.blurRadiusPx > 0.5 &&
       (scrolledNav || this.layout.mobileToolbar !== null || this.toastSpring.value > 0.02);
@@ -4446,12 +4975,14 @@ export class YasvaraApp {
         h: tb.pill.h,
         radius: tb.pill.h * 0.5,
         borderWidth: 1.0,
-        fill: p.mode === 'light' ? p.surfaceContainerHigh : p.surfaceContainerHighest,
-        stroke: withAlpha(p.outlineVariant, 0.65),
-        glass: 1.0,
+        fill: p.mode === 'light'
+          ? withAlpha(p.surfaceContainerLowest, 0.92)
+          : withAlpha(p.surfaceContainerHigh, 0.92),
+        stroke: withAlpha(p.outlineVariant, 0.72),
+        glass: 0.78,
       });
 
-      // Map directly 1:1 to active multi-page tab (Home, Features, Devices, Team)
+      // Map directly 1:1 to active multi-page tab (Home, Core, Devices, Walls, Team)
       const activeTabIdx = getTabIndex(this.activeTab);
 
       for (let i = 0; i < tb.tabs.length; i++) {
@@ -4466,16 +4997,19 @@ export class YasvaraApp {
             tab.rect.h,
             tab.rect.h * 0.5,
             p.primaryContainer,
+            withAlpha(p.primary, 0.35),
+            1,
+            0.35,
           );
         }
         this.text.drawText(
           tab.label,
           tab.rect.x + tab.rect.w * 0.5,
-          tab.rect.y + (tab.rect.h - 13) * 0.5,
-          { family: 'sans', weight: isAct ? 700 : 600, size: 12.5 },
-          isAct ? p.onPrimaryContainer : p.onSurfaceVariant,
+          tab.rect.y + (tab.rect.h - 12) * 0.5,
+          { family: 'sans', weight: isAct ? 700 : 600, size: 12 },
+          isAct ? p.onPrimaryContainer : p.onSurface,
           'center',
-          tab.rect.w - 6,
+          tab.rect.w - 4,
         );
       }
 
@@ -5117,6 +5651,27 @@ export class YasvaraApp {
       sandboxControls: this.sandbox.open ? this.sandboxOverlay.getControlRects() : {},
       bentoCards: this.layout.bento.cards,
       copyShaBtn: this.layout.releases.copyShaBtn,
+      wallpaperEngine: this.wallpaperConfig.engine,
+      wallpaperVariant: this.wallpaperConfig.variant,
+      wallpaperTheme: getThemeSpec(this.wallpaperConfig.engine, this.wallpaperConfig.variant).label,
+      wallpaperPalette: this.wallpaperConfig.paletteId,
+      wallpaperInspectorTab: this.wallpaperInspectorTab,
+      wallpaperSeedCode: encodeSeedCode(
+        this.wallpaperConfig.engine,
+        this.wallpaperConfig.seed,
+        this.wallpaperConfig.variant,
+      ),
+      wallpaperConfig: this.wallpaperConfig,
+      wallpaperExportSpec: this.wallpaperExportSpec,
+      wallpaperApplied: this.appliedWallpaper
+        ? encodeSeedCode(
+            this.appliedWallpaper.engine,
+            this.appliedWallpaper.seed,
+            this.appliedWallpaper.variant,
+          )
+        : null,
+      wallpaperLastExport: this.wallpaperLastExport,
+      wallpaperStudio: this.layout.wallpaperStudio,
     };
   }
 
@@ -5130,6 +5685,18 @@ export class YasvaraApp {
       glassMenu: this.glassMenuOpen ? 'open' : 'closed',
       searchFocused: this.featureSearchFocused ? '1' : '0',
       searchQuery: this.featureSearchQuery,
+      wallpaperInput: this.wallpaperFocusedField !== null ? '1' : '0',
+      wallpaperEngine: this.wallpaperConfig.engine,
+      wallpaperVariant: String(this.wallpaperConfig.variant),
+      wallpaperPalette: this.wallpaperConfig.paletteId,
+      wallpaperInspectorTab: this.wallpaperInspectorTab,
+      wallpaperOverlay: this.wallpaperExportSpec.overlayMode,
+      wallpaperSeed: encodeSeedCode(
+        this.wallpaperConfig.engine,
+        this.wallpaperConfig.seed,
+        this.wallpaperConfig.variant,
+      ),
+      wallpaperApplied: this.appliedWallpaper ? '1' : '0',
       thread: this.host.thread,
       wasmSimd: kernel.simdEnabled ? 'true' : 'false',
       wasmBytes: String(kernel.byteLength),
@@ -5156,6 +5723,1110 @@ export class YasvaraApp {
       renderer: this.rendererName,
     };
     this.host.onStateSync(dataset, this.getState());
+  }
+
+  private pushWallpaperStudioUI(sy: number, viewportH: number, bp: string, p: M3Palette): Rect | null {
+    const wp = this.layout.wallpaperStudio;
+    const rev = evaluateStaggerReveal(this.tabRevealProgress, 1);
+    const offY = -sy + rev.translateY;
+    if (wp.sectionEnd + offY < -60 || wp.sectionTop + offY > viewportH + 60) {
+      return null;
+    }
+
+    const cfg = this.wallpaperConfig;
+    const exp = this.wallpaperExportSpec;
+    const seedCode = encodeSeedCode(cfg.engine, cfg.seed, cfg.variant);
+    const ratioStr = formatAspectRatio(exp.width, exp.height);
+    const orientLabel = exp.width === exp.height ? 'Square' : exp.height > exp.width ? 'Portrait' : 'Landscape';
+    const isLight = p.mode === 'light';
+    const cardFill = isLight
+      ? withAlpha(p.surfaceContainerLowest, 0.74)
+      : withAlpha(p.surfaceContainerLow, 0.80);
+    const controlFill = isLight
+      ? withAlpha(p.surfaceContainerLowest, 0.84)
+      : withAlpha(p.surfaceContainerHigh, 0.86);
+    const controlHoverFill = isLight
+      ? withAlpha(p.surfaceContainerLow, 0.94)
+      : withAlpha(p.surfaceContainerHighest, 0.94);
+    const strokeIdle = withAlpha(p.outlineVariant, isLight ? 0.56 : 0.48);
+    const secLabelStyle: TextStyle = { family: 'mono', weight: 600, size: 11, letterSpacing: 0.7 };
+    const blinkOn = Math.floor(this.elapsedSec * 2.2) % 2 === 0;
+
+    // ---- LEFT COLUMN: WYSIWYG STUDIO PLINTH + METADATA + 3-WAY OVERLAY SWITCHER ----
+    const stageRect: Rect = {
+      x: wp.previewStage.x,
+      y: wp.previewStage.y + offY,
+      w: wp.previewStage.w,
+      h: wp.previewStage.h,
+    };
+    this.sdf.push({
+      x: stageRect.x,
+      y: stageRect.y,
+      w: stageRect.w,
+      h: stageRect.h,
+      radius: 26,
+      borderWidth: 1,
+      fill: cardFill,
+      stroke: strokeIdle,
+      glass: 0.92,
+    });
+
+    const previewPad = bp === 'mobile' ? 16 : 24;
+    const previewFrame = computePreviewFrameRect(stageRect, exp.width, exp.height, previewPad);
+
+    // Unboxed inline metadata line beneath the studio plinth
+    const metaY = wp.metaRowY + offY;
+    const firstOvX = wp.overlayToggleTabs[0]?.x ?? (stageRect.x + stageRect.w);
+    const ovH = wp.overlayToggleTabs[0]?.h ?? 34;
+    const metaText =
+      bp === 'mobile'
+        ? `${exp.width}×${exp.height} · ${ratioStr}`
+        : `${exp.width} × ${exp.height}  ·  ${ratioStr}  ·  ${seedCode}`;
+    const metaMaxW = Math.max(80, firstOvX - stageRect.x - 14);
+    this.text.drawText(
+      metaText,
+      stageRect.x + 4,
+      metaY + Math.round((ovH - 12) * 0.5),
+      FONT_MONO_SM,
+      p.onSurfaceVariant,
+      'left',
+      metaMaxW,
+    );
+
+    // 3-way Preview Overlay Switcher (Clean | Lock | Home)
+    for (let i = 0; i < wp.overlayToggleTabs.length; i++) {
+      const r = wp.overlayToggleTabs[i];
+      const ry = r.y + offY;
+      const ov = WALLPAPER_OVERLAY_MODES[i];
+      const active = exp.overlayMode === ov.id;
+      const hov = this.getHoverSpring(`wp-overlay-${i}`).value;
+      const isFirst = i === 0;
+      const isLast = i === wp.overlayToggleTabs.length - 1;
+      this.pushInteractiveCorners(
+        `wp-overlay-${i}`,
+        r.x,
+        ry,
+        r.w,
+        r.h,
+        isFirst ? 17 : 5,
+        isLast ? 17 : 5,
+        isLast ? 17 : 5,
+        isFirst ? 17 : 5,
+        active ? p.secondaryContainer : hov > 0.2 ? controlHoverFill : controlFill,
+        active ? withAlpha(p.primary, 0.45) : strokeIdle,
+        1,
+        0.84,
+      );
+      this.text.drawText(
+        ov.shortLabel,
+        r.x + r.w * 0.5,
+        ry + (r.h - 11.5) * 0.5,
+        { family: 'sans', weight: active ? 700 : 500, size: 11.5 },
+        active ? p.onSecondaryContainer : p.onSurface,
+        'center',
+      );
+    }
+
+    // ---- RIGHT COLUMN: KACA STUDIO CONTROL DOCK (3-TAB INSPECTOR) ----
+    const dockY = wp.dock.y + offY;
+    this.sdf.push({
+      x: wp.dock.x,
+      y: dockY,
+      w: wp.dock.w,
+      h: wp.dock.h,
+      radius: 26,
+      borderWidth: 1,
+      fill: cardFill,
+      stroke: strokeIdle,
+      glass: 0.94,
+    });
+
+    // 1. 4-Way Generative Engine Segmented Control
+    const engStyle: TextStyle = { family: 'sans', weight: 600, size: bp === 'mobile' ? 12 : 12.5 };
+    for (let i = 0; i < wp.engineTabs.length; i++) {
+      const r = wp.engineTabs[i];
+      const ry = r.y + offY;
+      const spec = WALLPAPER_ENGINES[i];
+      const active = cfg.engine === spec.id;
+      const hov = this.getHoverSpring(`wp-engine-${i}`).value;
+      const isFirst = i === 0;
+      const isLast = i === wp.engineTabs.length - 1;
+      const rOuter = 15;
+      const rInner = 5;
+      this.pushInteractiveCorners(
+        `wp-engine-${i}`,
+        r.x,
+        ry,
+        r.w,
+        r.h,
+        isFirst ? rOuter : rInner,
+        isLast ? rOuter : rInner,
+        isLast ? rOuter : rInner,
+        isFirst ? rOuter : rInner,
+        active ? p.primary : hov > 0.2 ? controlHoverFill : controlFill,
+        active ? withAlpha(p.primary, 0.2) : strokeIdle,
+        active ? 0 : 1,
+        active ? 0.94 : 0.72,
+        active ? 0.90 : undefined,
+      );
+      this.text.drawText(
+        spec.shortLabel,
+        r.x + r.w * 0.5,
+        ry + (r.h - engStyle.size) * 0.5,
+        engStyle,
+        active ? p.onPrimary : p.onSurface,
+        'center',
+        r.w - 8,
+      );
+    }
+
+    // 2. Seed Header + Recent Roll History Dots
+    const seedHdrY = wp.seedHeaderY + offY;
+    this.text.drawText('SEED', wp.seedBox.x + 2, seedHdrY + 3, secLabelStyle, p.onSurfaceVariant);
+
+    const histStartX = wp.historyDots[0]?.x ?? wp.seedBox.x;
+    if (bp !== 'mobile') {
+      this.text.drawText(
+        'HISTORY',
+        histStartX - 8,
+        seedHdrY + 3,
+        { family: 'mono', weight: 500, size: 10.5, letterSpacing: 0.6 },
+        withAlpha(p.onSurfaceVariant, 0.75),
+        'right',
+      );
+    }
+    for (let i = 0; i < wp.historyDots.length; i++) {
+      const dr = wp.historyDots[i];
+      const dry = dr.y + offY;
+      const saved = this.wallpaperHistory[i];
+      const isCurrent = saved ? encodeSeedCode(saved.engine, saved.seed, saved.variant) === seedCode : false;
+      const hov = this.getHoverSpring(`wp-history-${i}`).value;
+      const dotR = isCurrent ? 6.5 : saved ? 5.2 + hov * 1.2 : 4.0;
+      this.sdf.push({
+        x: dr.x + (dr.w - dotR * 2) * 0.5,
+        y: dry + (dr.h - dotR * 2) * 0.5,
+        w: dotR * 2,
+        h: dotR * 2,
+        radius: dotR,
+        borderWidth: saved ? 0 : 1.1,
+        fill: isCurrent
+          ? p.primary
+          : saved
+            ? withAlpha(p.primary, 0.36 + hov * 0.32)
+            : [0, 0, 0, 0],
+        stroke: saved ? undefined : withAlpha(p.outlineVariant, 0.65),
+        glass: 0,
+      });
+    }
+
+    // Seed Input Box + Copy + Randomize
+    const sb = wp.seedBox;
+    const sbY = sb.y + offY;
+    const seedFocused = this.wallpaperFocusedField === 'seed';
+    const sbHover = this.getHoverSpring('wp-seed-input').value;
+    this.pushInteractivePill(
+      'wp-seed-input',
+      sb.x,
+      sbY,
+      sb.w,
+      sb.h,
+      12,
+      controlFill,
+      seedFocused ? p.primary : sbHover > 0.2 ? p.outline : strokeIdle,
+      seedFocused ? 2 : 1,
+      0.72,
+    );
+    const shownSeed = seedFocused
+      ? `${this.wallpaperEditBuffer}${blinkOn ? '|' : ''}`
+      : seedCode;
+    this.text.drawText(
+      shownSeed,
+      sb.x + 14,
+      sbY + (sb.h - 13) * 0.5,
+      FONT_MONO_MD,
+      p.onSurface,
+      'left',
+      sb.w - 24,
+    );
+
+    const cp = wp.seedCopyBtn;
+    const cpY = cp.y + offY;
+    const cpHover = this.getHoverSpring('wp-seed-copy').value;
+    this.pushInteractivePill(
+      'wp-seed-copy',
+      cp.x,
+      cpY,
+      cp.w,
+      cp.h,
+      12,
+      cpHover > 0.2 ? controlHoverFill : controlFill,
+      strokeIdle,
+      1,
+      0.78,
+    );
+    this.sdf.pushIcon(SdfIconId.Copy, cp.x + cp.w * 0.5, cpY + cp.h * 0.5, 14, p.onSurface);
+
+    const rb = wp.randomizeBtn;
+    const rbY = rb.y + offY;
+    const rbHover = this.getHoverSpring('wp-randomize').value;
+    this.pushInteractivePill(
+      'wp-randomize',
+      rb.x,
+      rbY,
+      rb.w,
+      rb.h,
+      12,
+      rbHover > 0.2 ? p.primaryContainer : p.secondaryContainer,
+      withAlpha(p.primary, 0.28),
+      1,
+      0.88,
+    );
+    const rbLbl = bp === 'mobile' ? 'Random' : 'Randomize';
+    const rbStyle: TextStyle = { family: 'sans', weight: 600, size: 12.5 };
+    const rbTw = this.text.measureWidth(rbLbl, rbStyle);
+    const rbStart = rb.x + (rb.w - (14 + 6 + rbTw)) * 0.5;
+    this.sdf.pushIcon(SdfIconId.Glass, rbStart + 7, rbY + rb.h * 0.5, 13, p.onSecondaryContainer);
+    this.text.drawText(rbLbl, rbStart + 20, rbY + (rb.h - 12.5) * 0.5, rbStyle, p.onSecondaryContainer);
+
+    // 3. 3-Way Inspector Sub-Tab Bar (Themes | Tune | Export)
+    const ib = wp.inspectorTabBar;
+    const ibY = ib.y + offY;
+    this.sdf.push({
+      x: ib.x,
+      y: ibY,
+      w: ib.w,
+      h: ib.h,
+      radius: 13,
+      borderWidth: 1,
+      fill: isLight ? withAlpha(p.surfaceContainer, 0.72) : withAlpha(p.surfaceContainer, 0.82),
+      stroke: withAlpha(p.outlineVariant, 0.42),
+      glass: 0,
+    });
+    for (let i = 0; i < wp.inspectorTabs.length; i++) {
+      const tr = wp.inspectorTabs[i];
+      const tryY = tr.y + offY;
+      const tabSpec = WALLPAPER_INSPECTOR_TABS[i];
+      const active = this.wallpaperInspectorTab === tabSpec.id;
+      const hov = this.getHoverSpring(`wp-inspector-tab-${i}`).value;
+      if (active || hov > 0.15) {
+        this.pushInteractivePill(
+          `wp-inspector-tab-${i}`,
+          tr.x,
+          tryY,
+          tr.w,
+          tr.h,
+          10,
+          active
+            ? isLight
+              ? [1, 1, 1, 0.96]
+              : p.surfaceContainerHighest
+            : withAlpha(p.surfaceContainerLowest, isLight ? 0.55 : 0.25),
+          active ? withAlpha(p.primary, isLight ? 0.34 : 0.45) : undefined,
+          active ? 1 : 0,
+          active ? 0.55 : 0,
+        );
+      }
+      this.text.drawText(
+        tabSpec.label,
+        tr.x + tr.w * 0.5,
+        tryY + (tr.h - 12.5) * 0.5,
+        { family: 'sans', weight: active ? 700 : 500, size: 12.5 },
+        active ? p.primary : p.onSurfaceVariant,
+        'center',
+      );
+    }
+
+    // 4. DYNAMIC INSPECTOR BODY (Cleanly scoped per active sub-tab!)
+    if (this.wallpaperInspectorTab === 'themes') {
+      const engSpec = getWallpaperEngineSpec(cfg.engine);
+      const engineThemes = getThemesForEngine(cfg.engine);
+      const thHdrY = wp.themeHeaderY + offY;
+      this.text.drawText(
+        `${engSpec.label.toUpperCase()} THEMES`,
+        wp.dock.x + (bp === 'mobile' ? 16 : 20),
+        thHdrY + 2,
+        secLabelStyle,
+        p.onSurfaceVariant,
+      );
+      this.text.drawText(
+        `${engineThemes.length} styles`,
+        wp.inspectorTabBar.x + wp.inspectorTabBar.w,
+        thHdrY + 2,
+        { family: 'mono', weight: 500, size: 11 },
+        withAlpha(p.onSurfaceVariant, 0.8),
+        'right',
+      );
+
+      // Engine-filtered Theme Cards Grid (2 columns — ONLY active engine's themes!)
+      for (let i = 0; i < Math.min(engineThemes.length, wp.themeCards.length); i++) {
+        const theme = engineThemes[i];
+        const r = wp.themeCards[i];
+        const ry = r.y + offY;
+        const active = cfg.variant === theme.variant;
+        const hov = this.getHoverSpring(`wp-theme-${i}`).value;
+        this.pushInteractivePill(
+          `wp-theme-${i}`,
+          r.x,
+          ry,
+          r.w,
+          r.h,
+          14,
+          active ? p.primaryContainer : hov > 0.2 ? controlHoverFill : controlFill,
+          active ? withAlpha(p.primary, isLight ? 0.78 : 0.72) : strokeIdle,
+          active ? 1.6 : 1,
+          active ? 0.36 : 0.72,
+        );
+
+        // 3 miniature overlapping swatch dots previewing the theme's signature palette
+        const swY = ry + (r.h > 68 ? 18 : 13);
+        const swStartX = r.x + 12;
+        for (let s = 0; s < 3; s++) {
+          this.sdf.push({
+            x: swStartX + s * 9,
+            y: swY,
+            w: 11,
+            h: 11,
+            radius: 5.5,
+            borderWidth: 1,
+            fill: hexToRgba(theme.swatches[s], 1),
+            stroke: isLight ? [1, 1, 1, 0.88] : [0.06, 0.08, 0.08, 0.82],
+            glass: 0,
+          });
+        }
+
+        const titleY = ry + (r.h > 68 ? 14 : 10);
+        const titleX = swStartX + 36;
+        this.text.drawText(
+          theme.label,
+          titleX,
+          titleY,
+          { family: 'sans', weight: active ? 700 : 600, size: bp === 'mobile' ? 12.5 : 13 },
+          active ? p.onPrimaryContainer : p.onSurface,
+          'left',
+          Math.max(50, r.x + r.w - titleX - 10),
+        );
+        this.text.drawText(
+          theme.subtitle,
+          r.x + 12,
+          ry + (r.h > 68 ? 44 : 36),
+          { family: 'sans', weight: 400, size: bp === 'mobile' ? 10.5 : 11 },
+          active ? withAlpha(p.onPrimaryContainer, 0.85) : p.onSurfaceVariant,
+          'left',
+          r.w - 24,
+        );
+      }
+
+      // 6 Colorway Swatches at bottom of Themes body
+      const palHdrY = wp.paletteHeaderY + offY;
+      this.text.drawText('COLORWAY', wp.inspectorTabBar.x + 2, palHdrY + 2, secLabelStyle, p.onSurfaceVariant);
+      const activePal = WALLPAPER_PALETTES.find((pl) => pl.id === cfg.paletteId);
+      if (activePal) {
+        this.text.drawText(
+          activePal.id === 'site' ? 'Follows Yasvara M3' : `${activePal.label} Studio`,
+          wp.inspectorTabBar.x + wp.inspectorTabBar.w,
+          palHdrY + 2,
+          { family: 'mono', weight: 500, size: 10.5 },
+          withAlpha(p.onSurfaceVariant, 0.8),
+          'right',
+        );
+      }
+
+      for (let i = 0; i < wp.paletteChips.length; i++) {
+        const pal = WALLPAPER_PALETTES[i];
+        const r = wp.paletteChips[i];
+        const ry = r.y + offY;
+        const active = cfg.paletteId === pal.id;
+        const hov = this.getHoverSpring(`wp-palette-${i}`).value;
+        this.pushInteractivePill(
+          `wp-palette-${i}`,
+          r.x,
+          ry,
+          r.w,
+          r.h,
+          10,
+          active ? p.primaryContainer : hov > 0.2 ? controlHoverFill : controlFill,
+          active ? withAlpha(p.primary, isLight ? 0.78 : 0.72) : strokeIdle,
+          active ? 1.5 : 1,
+          active ? 0.36 : 0.72,
+        );
+        const dotColor = pal.id === 'site' ? p.primary : hexToRgba(pal.swatchHex, 1);
+        this.sdf.push({
+          x: r.x + 9,
+          y: ry + (r.h - 11) * 0.5,
+          w: 11,
+          h: 11,
+          radius: 5.5,
+          borderWidth: 1,
+          fill: dotColor,
+          stroke: isLight ? [1, 1, 1, 0.82] : [0.05, 0.07, 0.06, 0.8],
+          glass: 0,
+        });
+        this.text.drawText(
+          pal.label,
+          r.x + 25,
+          ry + (r.h - 11.5) * 0.5,
+          { family: 'sans', weight: active ? 700 : 500, size: 11.5 },
+          active ? p.onPrimaryContainer : p.onSurface,
+          'left',
+          r.w - 30,
+        );
+      }
+    } else if (this.wallpaperInspectorTab === 'tune') {
+      const tuneHdrY = wp.tuneHeaderY + offY;
+      this.text.drawText('PARAMETERS', wp.inspectorTabBar.x + 2, tuneHdrY + 2, secLabelStyle, p.onSurfaceVariant);
+
+      const trb = wp.tuneResetBtn;
+      const trbY = trb.y + offY;
+      const trbHov = this.getHoverSpring('wp-tune-reset').value;
+      this.pushInteractivePill(
+        'wp-tune-reset',
+        trb.x,
+        trbY,
+        trb.w,
+        trb.h,
+        12,
+        trbHov > 0.2 ? p.primaryContainer : controlFill,
+        strokeIdle,
+        1,
+        0.55,
+      );
+      this.text.drawText(
+        'Reset Tune',
+        trb.x + trb.w * 0.5,
+        trbY + (trb.h - 11) * 0.5,
+        { family: 'sans', weight: 600, size: 11 },
+        trbHov > 0.2 ? p.onPrimaryContainer : p.onSurfaceVariant,
+        'center',
+      );
+
+      // 6 Spacious Precision Sliders
+      const sliderLblStyle: TextStyle = { family: 'sans', weight: 600, size: 12.5 };
+      for (let i = 0; i < wp.sliders.length; i++) {
+        const sl = wp.sliders[i];
+        const spec = WALLPAPER_SLIDERS[i];
+        const val = cfg[spec.id];
+        const norm = clamp((val - spec.min) / Math.max(0.0001, spec.max - spec.min), 0, 1);
+        const lblY = sl.labelY + offY;
+        const trackY = sl.track.y + offY;
+        const hov = this.getHoverSpring(`wp-slider-${spec.id}`).value;
+
+        this.text.drawText(spec.label, sl.track.x, lblY, sliderLblStyle, p.onSurface);
+        this.text.drawText(
+          spec.format(val),
+          sl.track.x + sl.track.w,
+          lblY + 1,
+          FONT_MONO_SM,
+          p.onSurfaceVariant,
+          'right',
+        );
+
+        this.sdf.push({
+          x: sl.track.x,
+          y: trackY,
+          w: sl.track.w,
+          h: sl.track.h,
+          radius: sl.track.h * 0.5,
+          fill: withAlpha(p.outlineVariant, isLight ? 0.62 : 0.52),
+          glass: 0,
+        });
+
+        const fillW = Math.max(sl.track.h, sl.track.w * norm);
+        this.sdf.push({
+          x: sl.track.x,
+          y: trackY,
+          w: fillW,
+          h: sl.track.h,
+          radius: sl.track.h * 0.5,
+          fill: p.primary,
+          glass: 0,
+        });
+
+        const thumbSize = 17 + hov * 2.5;
+        const thumbX = sl.track.x + sl.track.w * norm - thumbSize * 0.5;
+        const thumbY = trackY + sl.track.h * 0.5 - thumbSize * 0.5;
+        this.sdf.push({
+          x: thumbX,
+          y: thumbY,
+          w: thumbSize,
+          h: thumbSize,
+          radius: thumbSize * 0.5,
+          borderWidth: 2,
+          fill: isLight ? [1, 1, 1, 0.98] : p.surfaceContainerHighest,
+          stroke: p.primary,
+          glass: 0.72,
+        });
+      }
+    } else {
+      // EXPORT TAB: 6 Device Size Cards + Custom W×H + Swap + Overlay Mode
+      const szHdrY = wp.sizeHeaderY + offY;
+      this.text.drawText('OUTPUT SIZE', wp.widthInput.x + 2, szHdrY + 2, secLabelStyle, p.onSurfaceVariant);
+      this.text.drawText(
+        `${ratioStr} · ${orientLabel}`,
+        wp.swapBtn.x + wp.swapBtn.w,
+        szHdrY + 2,
+        { family: 'mono', weight: 500, size: 11 },
+        p.onSurfaceVariant,
+        'right',
+      );
+
+      for (let i = 0; i < wp.sizePresets.length; i++) {
+        const r = wp.sizePresets[i];
+        const ry = r.y + offY;
+        const sz = WALLPAPER_SIZE_PRESETS[i];
+        const active = exp.width === sz.width && exp.height === sz.height;
+        const hov = this.getHoverSpring(`wp-size-${i}`).value;
+        this.pushInteractivePill(
+          `wp-size-${i}`,
+          r.x,
+          ry,
+          r.w,
+          r.h,
+          12,
+          active ? p.primaryContainer : hov > 0.2 ? controlHoverFill : controlFill,
+          active ? withAlpha(p.primary, isLight ? 0.75 : 0.68) : strokeIdle,
+          active ? 1.5 : 1,
+          active ? 0.38 : 0.72,
+        );
+        this.text.drawText(
+          sz.label,
+          r.x + 12,
+          ry + 9,
+          { family: 'sans', weight: active ? 700 : 600, size: 12.5 },
+          active ? p.onPrimaryContainer : p.onSurface,
+          'left',
+          r.w - 24,
+        );
+        this.text.drawText(
+          `${sz.width} × ${sz.height}`,
+          r.x + 12,
+          ry + 28,
+          { family: 'mono', weight: 500, size: 11 },
+          active ? withAlpha(p.onPrimaryContainer, 0.82) : p.onSurfaceVariant,
+          'left',
+          r.w - 24,
+        );
+      }
+
+      // Custom Width × Height + Swap
+      const wi = wp.widthInput;
+      const hi = wp.heightInput;
+      const sw = wp.swapBtn;
+      const dimY = wi.y + offY;
+      const wFocused = this.wallpaperFocusedField === 'width';
+      const hFocused = this.wallpaperFocusedField === 'height';
+      const wHov = this.getHoverSpring('wp-width-input').value;
+      const hHov = this.getHoverSpring('wp-height-input').value;
+      const swHov = this.getHoverSpring('wp-swap-orient').value;
+
+      this.pushInteractivePill(
+        'wp-width-input',
+        wi.x,
+        dimY,
+        wi.w,
+        wi.h,
+        11,
+        controlFill,
+        wFocused ? p.primary : wHov > 0.2 ? p.outline : strokeIdle,
+        wFocused ? 2 : 1,
+        0.72,
+      );
+      this.text.drawText('W', wi.x + 12, dimY + (wi.h - 11.5) * 0.5, secLabelStyle, p.onSurfaceVariant);
+      this.text.drawText(
+        wFocused ? `${this.wallpaperEditBuffer}${blinkOn ? '|' : ''}` : `${exp.width}`,
+        wi.x + wi.w - 12,
+        dimY + (wi.h - 13) * 0.5,
+        FONT_MONO_MD,
+        p.onSurface,
+        'right',
+      );
+
+      this.text.drawText(
+        '×',
+        wi.x + wi.w + (hi.x - (wi.x + wi.w)) * 0.5,
+        dimY + (wi.h - 14) * 0.5,
+        { family: 'sans', weight: 600, size: 14 },
+        p.onSurfaceVariant,
+        'center',
+      );
+
+      this.pushInteractivePill(
+        'wp-height-input',
+        hi.x,
+        dimY,
+        hi.w,
+        hi.h,
+        11,
+        controlFill,
+        hFocused ? p.primary : hHov > 0.2 ? p.outline : strokeIdle,
+        hFocused ? 2 : 1,
+        0.72,
+      );
+      this.text.drawText('H', hi.x + 12, dimY + (hi.h - 11.5) * 0.5, secLabelStyle, p.onSurfaceVariant);
+      this.text.drawText(
+        hFocused ? `${this.wallpaperEditBuffer}${blinkOn ? '|' : ''}` : `${exp.height}`,
+        hi.x + hi.w - 12,
+        dimY + (hi.h - 13) * 0.5,
+        FONT_MONO_MD,
+        p.onSurface,
+        'right',
+      );
+
+      this.pushInteractivePill(
+        'wp-swap-orient',
+        sw.x,
+        dimY,
+        sw.w,
+        sw.h,
+        11,
+        swHov > 0.2 ? controlHoverFill : controlFill,
+        strokeIdle,
+        1,
+        0.78,
+      );
+      this.text.drawText(
+        '⇄',
+        sw.x + sw.w * 0.5,
+        dimY + (sw.h - 16) * 0.5,
+        { family: 'sans', weight: 600, size: 16 },
+        p.onSurface,
+        'center',
+      );
+
+      // Preview Overlay Mode switcher inside Export tab
+      const eoHdrY = wp.exportOverlayHeaderY + offY;
+      this.text.drawText('PREVIEW OVERLAY', wi.x + 2, eoHdrY + 2, secLabelStyle, p.onSurfaceVariant);
+      this.text.drawText(
+        'PNG exports clean',
+        sw.x + sw.w,
+        eoHdrY + 2,
+        { family: 'mono', weight: 500, size: 10.5 },
+        withAlpha(p.onSurfaceVariant, 0.78),
+        'right',
+      );
+      for (let i = 0; i < wp.exportOverlayTabs.length; i++) {
+        const r = wp.exportOverlayTabs[i];
+        const ry = r.y + offY;
+        const ov = WALLPAPER_OVERLAY_MODES[i];
+        const active = exp.overlayMode === ov.id;
+        const hov = this.getHoverSpring(`wp-export-overlay-${i}`).value;
+        const isFirst = i === 0;
+        const isLast = i === wp.exportOverlayTabs.length - 1;
+        this.pushInteractiveCorners(
+          `wp-export-overlay-${i}`,
+          r.x,
+          ry,
+          r.w,
+          r.h,
+          isFirst ? 12 : 4,
+          isLast ? 12 : 4,
+          isLast ? 12 : 4,
+          isFirst ? 12 : 4,
+          active ? p.secondaryContainer : hov > 0.2 ? controlHoverFill : controlFill,
+          active ? withAlpha(p.primary, 0.45) : strokeIdle,
+          1,
+          0.78,
+        );
+        this.text.drawText(
+          ov.label,
+          r.x + r.w * 0.5,
+          ry + (r.h - 12) * 0.5,
+          { family: 'sans', weight: active ? 700 : 500, size: 12 },
+          active ? p.onSecondaryContainer : p.onSurface,
+          'center',
+        );
+      }
+    }
+
+    // 5. Persistent Bottom Action Row: Download PNG (Thick Crystal) + Apply to Site + Reset
+    const dl = wp.downloadBtn;
+    const ap = wp.applyBtn;
+    const rs = wp.resetBtn;
+    const dlY = dl.y + offY;
+    const apY = ap.y + offY;
+    const rsY = rs.y + offY;
+    const isAppliedCurrent =
+      this.appliedWallpaper !== null &&
+      serializeWallpaperConfig(this.appliedWallpaper) === serializeWallpaperConfig(cfg);
+    const hasAppliedAny = this.appliedWallpaper !== null;
+    const apHov = this.getHoverSpring('wp-apply-site').value;
+    const rsHov = this.getHoverSpring('wp-reset-site').value;
+
+    if (bp === 'mobile') {
+      this.pushInteractivePill(
+        'wp-download-png',
+        dl.x,
+        dlY,
+        dl.w,
+        dl.h,
+        dl.h * 0.5,
+        p.primary,
+        undefined,
+        0,
+        0.96,
+        0.95,
+      );
+      this.pushInteractiveCorners(
+        'wp-apply-site',
+        ap.x,
+        apY,
+        ap.w,
+        ap.h,
+        22,
+        6,
+        6,
+        22,
+        isAppliedCurrent ? p.primaryContainer : apHov > 0.2 ? controlHoverFill : controlFill,
+        isAppliedCurrent ? withAlpha(p.primary, 0.52) : strokeIdle,
+        1,
+        0.86,
+      );
+      this.pushInteractiveCorners(
+        'wp-reset-site',
+        rs.x,
+        rsY,
+        rs.w,
+        rs.h,
+        6,
+        22,
+        22,
+        6,
+        rsHov > 0.2 ? controlHoverFill : controlFill,
+        strokeIdle,
+        1,
+        0.82,
+      );
+    } else {
+      this.pushInteractiveCorners(
+        'wp-download-png',
+        dl.x,
+        dlY,
+        dl.w,
+        dl.h,
+        24,
+        6,
+        6,
+        24,
+        p.primary,
+        undefined,
+        0,
+        0.96,
+        0.95,
+      );
+      this.pushInteractiveCorners(
+        'wp-apply-site',
+        ap.x,
+        apY,
+        ap.w,
+        ap.h,
+        6,
+        6,
+        6,
+        6,
+        isAppliedCurrent ? p.primaryContainer : apHov > 0.2 ? controlHoverFill : controlFill,
+        isAppliedCurrent ? withAlpha(p.primary, 0.52) : strokeIdle,
+        1,
+        0.86,
+      );
+      this.pushInteractiveCorners(
+        'wp-reset-site',
+        rs.x,
+        rsY,
+        rs.w,
+        rs.h,
+        6,
+        24,
+        24,
+        6,
+        rsHov > 0.2 ? controlHoverFill : controlFill,
+        strokeIdle,
+        1,
+        0.82,
+      );
+    }
+
+    const dlLbl = 'Download PNG';
+    const dlTw = this.text.measureWidth(dlLbl, FONT_BTN);
+    const dlStart = dl.x + (dl.w - (15 + 7 + dlTw)) * 0.5;
+    this.sdf.pushIcon(SdfIconId.Download, dlStart + 7.5, dlY + dl.h * 0.5, 14, p.onPrimary);
+    this.text.drawText(dlLbl, dlStart + 22, dlY + (dl.h - 14) * 0.5, FONT_BTN, p.onPrimary);
+
+    const apLbl = isAppliedCurrent ? 'Applied' : 'Apply to Site';
+    const apStyle: TextStyle = { family: 'sans', weight: 600, size: 13.5 };
+    const apInk = isAppliedCurrent ? p.onPrimaryContainer : p.onSurface;
+    if (isAppliedCurrent) {
+      const apTw = this.text.measureWidth(apLbl, apStyle);
+      const apStart = ap.x + (ap.w - (14 + 6 + apTw)) * 0.5;
+      this.sdf.pushIcon(SdfIconId.Check, apStart + 7, apY + ap.h * 0.5, 13, apInk);
+      this.text.drawText(apLbl, apStart + 20, apY + (ap.h - 13.5) * 0.5, apStyle, apInk);
+    } else {
+      this.text.drawText(apLbl, ap.x + ap.w * 0.5, apY + (ap.h - 13.5) * 0.5, apStyle, apInk, 'center', ap.w - 10);
+    }
+
+    this.text.drawText(
+      'Reset',
+      rs.x + rs.w * 0.5,
+      rsY + (rs.h - 13) * 0.5,
+      { family: 'sans', weight: 600, size: 13 },
+      hasAppliedAny ? p.onSurface : withAlpha(p.onSurfaceVariant, 0.65),
+      'center',
+    );
+
+    return previewFrame;
+  }
+
+  private renderWallpaperFrameOverlay(
+    frame: Rect,
+    frameRadius: number,
+    viewportW: number,
+    viewportH: number,
+    p: M3Palette,
+  ): number {
+    let calls = 0;
+    const isDark = p.mode === 'dark';
+    const mode = this.wallpaperExportSpec.overlayMode;
+
+    // Crisp architectural hairline bezel around the rendered artwork
+    this.sdf.begin();
+    this.sdf.push({
+      x: frame.x,
+      y: frame.y,
+      w: frame.w,
+      h: frame.h,
+      radius: frameRadius,
+      borderWidth: 1.25,
+      fill: [0, 0, 0, 0],
+      stroke: isDark ? [1, 1, 1, 0.22] : [0.06, 0.08, 0.07, 0.16],
+      glass: 0,
+    });
+
+    if (mode !== 'clean') {
+      const isPortrait = frame.h >= frame.w;
+      const fg: RGBA = [0.98, 0.99, 0.98, 0.96];
+      const shadow: RGBA = [0.03, 0.05, 0.04, 0.55];
+      const fgMuted: RGBA = [0.95, 0.97, 0.96, 0.84];
+
+      // Subtle camera cutout for portrait phone preview
+      if (isPortrait && frame.w >= 140) {
+        const camR = Math.max(4, Math.min(6, frame.w * 0.022));
+        this.sdf.push({
+          x: frame.x + frame.w * 0.5 - camR,
+          y: frame.y + 10,
+          w: camR * 2,
+          h: camR * 2,
+          radius: camR,
+          fill: [0.03, 0.04, 0.04, 0.86],
+          glass: 0,
+        });
+      }
+
+      // Status bar across Lockscreen & Homescreen
+      const statusSize = Math.max(9.5, Math.min(11.5, frame.w * 0.038));
+      const statusStyle: TextStyle = { family: 'mono', weight: 600, size: statusSize };
+      const padX = Math.max(14, Math.min(22, frame.w * 0.07));
+      this.text.drawText('13:42', frame.x + padX, frame.y + 11, statusStyle, shadow);
+      this.text.drawText('13:42', frame.x + padX, frame.y + 10, statusStyle, fgMuted);
+      this.text.drawText('5G · 94%', frame.x + frame.w - padX, frame.y + 11, statusStyle, shadow, 'right');
+      this.text.drawText('5G · 94%', frame.x + frame.w - padX, frame.y + 10, statusStyle, fgMuted, 'right');
+
+      if (mode === 'lockscreen') {
+        if (frame.h >= 220) {
+          const fpSize = isPortrait ? Math.min(34, frame.w * 0.14) : 26;
+          const fpY = frame.y + frame.h - (isPortrait ? 52 : 34);
+          if (isPortrait) {
+            this.sdf.push({
+              x: frame.x + (frame.w - fpSize) * 0.5,
+              y: fpY - fpSize * 0.5,
+              w: fpSize,
+              h: fpSize,
+              radius: fpSize * 0.5,
+              borderWidth: 1.5,
+              fill: [0.05, 0.07, 0.06, 0.34],
+              stroke: fgMuted,
+              glass: 0,
+            });
+          }
+        }
+
+        const clockSize = isPortrait
+          ? Math.max(36, Math.min(62, Math.round(frame.w * 0.23)))
+          : Math.max(34, Math.min(54, Math.round(frame.h * 0.16)));
+        const clockStyle: TextStyle = {
+          family: 'sans',
+          weight: 700,
+          size: clockSize,
+          letterSpacing: -2.0,
+        };
+        const clockY = frame.y + (isPortrait ? Math.round(frame.h * 0.16) : Math.round(frame.h * 0.20));
+        const cx = frame.x + frame.w * 0.5;
+        this.text.drawText('13:42', cx, clockY + 1.5, clockStyle, shadow, 'center');
+        this.text.drawText('13:42', cx, clockY, clockStyle, fg, 'center');
+
+        const dateStyle: TextStyle = {
+          family: 'sans',
+          weight: 500,
+          size: Math.max(11, Math.min(14, Math.round(clockSize * 0.25))),
+        };
+        const dateY = clockY + clockSize + 6;
+        this.text.drawText('Thu, Dec 12 · Yasvara 17', cx, dateY + 1, dateStyle, shadow, 'center');
+        this.text.drawText('Thu, Dec 12 · Yasvara 17', cx, dateY, dateStyle, fgMuted, 'center');
+      } else {
+        // ---- ANDROID 17 MATERIAL 3 EXPRESSIVE HOMESCREEN PREVIEW ----
+        const innerX = frame.x + padX;
+        const innerW = frame.w - padX * 2;
+        const glanceY = frame.y + Math.max(34, Math.round(frame.h * 0.085));
+        const glanceStyle: TextStyle = {
+          family: 'sans',
+          weight: 600,
+          size: Math.max(10.5, Math.min(13.5, Math.round(frame.w * 0.044))),
+        };
+        this.text.drawText('Thu, Dec 12 · 26°C', innerX, glanceY + 1, glanceStyle, shadow);
+        this.text.drawText('Thu, Dec 12 · 26°C', innerX, glanceY, glanceStyle, fg);
+
+        // Two Expressive M3 Home Widgets (Clock Widget + Battery Status Widget)
+        const wGap = Math.max(8, Math.round(innerW * 0.045));
+        const wW = Math.min(126, Math.floor((innerW - wGap) * 0.5));
+        const wH = Math.min(92, Math.max(60, Math.round(wW * 0.78)));
+        const wY = glanceY + Math.max(20, Math.round(frame.h * 0.045));
+        const darkWidgetFill: RGBA = [0.11, 0.14, 0.12, 0.86];
+        const lightWidgetFill: RGBA = [0.86, 0.93, 0.88, 0.86];
+
+        // Left Widget: Bold M3 Expressive Clock Tile
+        this.sdf.push({
+          x: innerX,
+          y: wY,
+          w: wW,
+          h: wH,
+          radius: Math.min(20, wH * 0.24),
+          fill: darkWidgetFill,
+          glass: 0,
+        });
+        const wClkSize = Math.max(20, Math.min(34, Math.round(wH * 0.42)));
+        this.text.drawText(
+          '13:42',
+          innerX + wW * 0.5,
+          wY + Math.round((wH - wClkSize) * 0.5),
+          { family: 'sans', weight: 700, size: wClkSize, letterSpacing: -1.2 },
+          [0.95, 0.98, 0.95, 0.96],
+          'center',
+        );
+
+        // Right Widget: M3 Expressive Battery Gauge Tile
+        const rx = innerX + wW + wGap;
+        this.sdf.push({
+          x: rx,
+          y: wY,
+          w: wW,
+          h: wH,
+          radius: Math.min(20, wH * 0.24),
+          fill: darkWidgetFill,
+          glass: 0,
+        });
+        const barPad = Math.max(8, Math.round(wW * 0.11));
+        const barH = Math.max(10, Math.round(wH * 0.20));
+        this.sdf.push({
+          x: rx + barPad,
+          y: wY + barPad,
+          w: wW - barPad * 2,
+          h: barH,
+          radius: barH * 0.35,
+          fill: [0.34, 0.38, 0.36, 0.75],
+          glass: 0,
+        });
+        this.sdf.push({
+          x: rx + barPad,
+          y: wY + barPad,
+          w: (wW - barPad * 2) * 0.82,
+          h: barH,
+          radius: barH * 0.35,
+          fill: withAlpha(p.primaryContainer, 0.95),
+          glass: 0,
+        });
+        const batSize = Math.max(14, Math.min(22, Math.round(wH * 0.28)));
+        this.text.drawText(
+          '94%',
+          rx + wW * 0.5,
+          wY + wH - batSize - Math.max(9, Math.round(wH * 0.14)),
+          { family: 'sans', weight: 700, size: batSize },
+          [0.94, 0.98, 0.95, 0.95],
+          'center',
+        );
+
+        // Bottom Search Pill + 5-Icon Themed App Dock
+        const searchH = Math.max(20, Math.min(28, Math.round(frame.h * 0.058)));
+        const searchY = frame.y + frame.h - 20 - searchH;
+        const dockW = Math.min(innerW, isPortrait ? innerW : Math.min(300, frame.w * 0.62));
+        const dockX = frame.x + (frame.w - dockW) * 0.5;
+        this.sdf.push({
+          x: dockX,
+          y: searchY,
+          w: dockW,
+          h: searchH,
+          radius: searchH * 0.5,
+          fill: lightWidgetFill,
+          glass: 0,
+        });
+        // Tiny G dot inside search pill
+        const gDot = Math.max(7, Math.round(searchH * 0.38));
+        this.sdf.push({
+          x: dockX + 10,
+          y: searchY + (searchH - gDot) * 0.5,
+          w: gDot,
+          h: gDot,
+          radius: gDot * 0.5,
+          fill: p.primary,
+          glass: 0,
+        });
+
+        // 5 Tonal M3 App Icons Row right above Search Pill
+        const iconCount = 5;
+        const iconSize = Math.max(18, Math.min(30, Math.floor((dockW - 32) / iconCount)));
+        const iconGap = iconCount > 1 ? (dockW - iconCount * iconSize) / (iconCount - 1) : 0;
+        const iconY = searchY - iconSize - Math.max(10, Math.round(frame.h * 0.022));
+        const icons: readonly SdfIconId[] = [
+          SdfIconId.PhoneOutline,
+          SdfIconId.Search,
+          SdfIconId.Play,
+          SdfIconId.Glass,
+          SdfIconId.Android,
+        ];
+        for (let k = 0; k < iconCount; k++) {
+          const ix = dockX + k * (iconSize + iconGap);
+          this.sdf.push({
+            x: ix,
+            y: iconY,
+            w: iconSize,
+            h: iconSize,
+            radius: iconSize * 0.5,
+            fill: lightWidgetFill,
+            glass: 0,
+          });
+          this.sdf.pushIcon(
+            icons[k],
+            ix + iconSize * 0.5,
+            iconY + iconSize * 0.5,
+            iconSize * 0.46,
+            [0.12, 0.18, 0.14, 0.92],
+          );
+        }
+      }
+
+      // Bottom Android gesture nav bar
+      if (frame.h >= 200) {
+        const barW = Math.min(92, frame.w * 0.34);
+        this.sdf.push({
+          x: frame.x + (frame.w - barW) * 0.5,
+          y: frame.y + frame.h - 10,
+          w: barW,
+          h: 3.5,
+          radius: 1.75,
+          fill: fgMuted,
+          glass: 0,
+        });
+      }
+    }
+
+    calls += this.sdf.flush(viewportW, viewportH, this.elapsedSec);
+    return calls;
   }
 
   private renderDeviceDownloadModal(
@@ -5745,6 +7416,7 @@ export class YasvaraApp {
     this.sdf.dispose();
     this.text.dispose();
     this.backdrop.dispose();
+    this.genWallpaper.dispose();
     this.heroDoodle.dispose();
     this.boot.dispose();
     this.wave.dispose();

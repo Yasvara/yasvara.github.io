@@ -18,6 +18,7 @@ export interface InputCallbacks {
   readonly onClick: (target: HitTarget, clientX: number, clientY: number) => void;
   readonly onPhoneDrag: (dx: number, dy: number) => void;
   readonly onSamarDrag: (normX: number, normY: number) => void;
+  readonly onWallpaperSliderDrag?: (sliderIndex: number, norm01: number) => void;
   readonly onKeyDown: (key: string, shiftKey: boolean) => boolean;
   readonly onCursorChange: (cursor: string) => void;
   readonly onAnyActivity: () => void;
@@ -53,9 +54,11 @@ export class InputController {
     | 'none'
     | 'phone'
     | 'samar'
+    | 'wp-slider'
     | 'touch-scroll'
     | 'touch-pending-phone'
-    | 'touch-pending-samar' = 'none';
+    | 'touch-pending-samar'
+    | 'touch-pending-wp-slider' = 'none';
   private movedDistance = 0;
   private lastCursor = 'default';
 
@@ -107,6 +110,15 @@ export class InputController {
         const ny = (y - hit.rect.y) / Math.max(1, hit.rect.h);
         this.cb.onSamarDrag(nx, ny);
       }
+    } else if (hit && hit.kind === 'wp-slider') {
+      if (pointerType === 'touch') {
+        this.dragMode = 'touch-pending-wp-slider';
+      } else {
+        this.dragMode = 'wp-slider';
+        const nx = Math.max(0, Math.min(1, (x - hit.rect.x) / Math.max(1, hit.rect.w)));
+        this.cb.onWallpaperSliderDrag?.(hit.index ?? 0, nx);
+        this.setCursor('grabbing');
+      }
     } else if (pointerType === 'touch') {
       this.dragMode = 'touch-scroll';
       this.cb.onTouchScrollStart();
@@ -114,7 +126,7 @@ export class InputController {
       this.dragMode = 'none';
     }
 
-    if (hit && hit.kind !== 'phone-drag' && hit.kind !== 'modal-backdrop') {
+    if (hit && hit.kind !== 'phone-drag' && hit.kind !== 'modal-backdrop' && hit.kind !== 'wp-slider') {
       this.ripple.targetId = hit.id;
       this.ripple.originX = x;
       this.ripple.originY = y;
@@ -135,22 +147,33 @@ export class InputController {
     if (this.activePointerId === pointerId) {
       this.movedDistance += Math.hypot(dx, dy);
 
-      if (this.dragMode === 'touch-pending-phone' || this.dragMode === 'touch-pending-samar') {
+      if (
+        this.dragMode === 'touch-pending-phone' ||
+        this.dragMode === 'touch-pending-samar' ||
+        this.dragMode === 'touch-pending-wp-slider'
+      ) {
         const totalDx = x - this.startX;
         const totalDy = y - this.startY;
         if (Math.hypot(totalDx, totalDy) >= 7) {
-          // Only lock to 3D spin / Samar horizontal drag when swipe is decisively horizontal.
-          if (Math.abs(totalDx) > Math.abs(totalDy) * 1.45) {
+          // Only lock to 3D spin / Samar / slider drag when swipe is decisively horizontal.
+          if (Math.abs(totalDx) > Math.abs(totalDy) * 1.35) {
             if (this.dragMode === 'touch-pending-phone') {
               this.dragMode = 'phone';
               this.cb.onPhoneDrag(totalDx, 0);
-            } else {
+            } else if (this.dragMode === 'touch-pending-samar') {
               this.dragMode = 'samar';
               if (this.pressedTarget) {
                 const r = this.pressedTarget.rect;
                 const nx = (x - r.x) / Math.max(1, r.w);
                 const ny = (y - r.y) / Math.max(1, r.h);
                 this.cb.onSamarDrag(nx, ny);
+              }
+            } else {
+              this.dragMode = 'wp-slider';
+              if (this.pressedTarget) {
+                const r = this.pressedTarget.rect;
+                const nx = Math.max(0, Math.min(1, (x - r.x) / Math.max(1, r.w)));
+                this.cb.onWallpaperSliderDrag?.(this.pressedTarget.index ?? 0, nx);
               }
             }
           } else {
@@ -174,6 +197,11 @@ export class InputController {
         const nx = (x - r.x) / Math.max(1, r.w);
         const ny = (y - r.y) / Math.max(1, r.h);
         this.cb.onSamarDrag(nx, ny);
+        this.cb.onAnyActivity();
+      } else if (this.dragMode === 'wp-slider' && this.pressedTarget) {
+        const r = this.pressedTarget.rect;
+        const nx = Math.max(0, Math.min(1, (x - r.x) / Math.max(1, r.w)));
+        this.cb.onWallpaperSliderDrag?.(this.pressedTarget.index ?? 0, nx);
         this.cb.onAnyActivity();
       } else if (this.dragMode === 'touch-scroll') {
         this.cb.onTouchScrollMove(-dy);
@@ -201,10 +229,14 @@ export class InputController {
       this.cb.onTouchScrollEnd();
     }
 
-    const wasClick = this.movedDistance < 12;
+    const wasClick = this.movedDistance < 12 && this.dragMode !== 'wp-slider';
     const hit = this.cb.hitTest(x, y);
     if (wasClick && hit) {
       this.cb.onClick(hit, x, y);
+    } else if (this.dragMode === 'touch-pending-wp-slider' && this.pressedTarget) {
+      const r = this.pressedTarget.rect;
+      const nx = Math.max(0, Math.min(1, (x - r.x) / Math.max(1, r.w)));
+      this.cb.onWallpaperSliderDrag?.(this.pressedTarget.index ?? 0, nx);
     }
 
     this.activePointerId = null;

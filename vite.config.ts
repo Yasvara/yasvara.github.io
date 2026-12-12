@@ -25,6 +25,13 @@ const STATIC_ROUTES: readonly StaticRouteMeta[] = [
       'POCO F7 (onyx) yasvara-17.0 source manifest and Lepas 120 FPS supported games: All Unreal Engine Games, Delta Force, Roblox, Genshin Impact, Honkai: Star Rail, ZZZ, and Wuthering Waves.',
   },
   {
+    slug: 'wallpapers',
+    path: '/wallpapers/',
+    title: 'Wallpapers Studio — Yasvara AOSP Algorithmic WebGL2 Generator',
+    description:
+      'Pure algorithmic WebGL2 wallpaper studio for Yasvara AOSP: 3D Blown Glass, Material 3 Expressive Nusantara, and Liquid Caustic silk with deterministic seeds and custom device export.',
+  },
+  {
     slug: 'team',
     path: '/team/',
     title: 'Team & Source — Yasvara AOSP (@IRedDragonICY)',
@@ -84,7 +91,7 @@ function yasvaraStaticRoutes(): Plugin {
       server.middlewares.use((req, _res, next) => {
         if (req.url) {
           const clean = req.url.split('?')[0].replace(/\/+$/, '').toLowerCase();
-          if (clean === '/features' || clean === '/devices' || clean === '/team') {
+          if (clean === '/features' || clean === '/devices' || clean === '/wallpapers' || clean === '/team') {
             const qs = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
             req.url = `/index.html${qs}`;
           }
