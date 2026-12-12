@@ -12,6 +12,7 @@ in vec2 vSizePx;
 uniform float uTime;
 uniform float uMode;     // 0=Swara, 1=Raba, 2=Tempel, 3=Ketik, 4=Connectivity
 uniform float uPulse;    // 0..1 interactive trigger boost
+uniform float uAlpha;    // 0..1 opacity for shared-element background fly-away
 uniform vec4 uSurfaceLow;
 uniform vec4 uPrimary;
 uniform vec4 uPrimaryContainer;
@@ -125,7 +126,7 @@ void main() {
     }
   }
 
-  fragColor = vec4(col, mask);
+  fragColor = vec4(col, mask * clamp(uAlpha, 0.0, 1.0));
 }
 `;
 
@@ -148,6 +149,7 @@ export class BentoMicroShaderRenderer {
       uTime: gl.getUniformLocation(this.program, 'uTime'),
       uMode: gl.getUniformLocation(this.program, 'uMode'),
       uPulse: gl.getUniformLocation(this.program, 'uPulse'),
+      uAlpha: gl.getUniformLocation(this.program, 'uAlpha'),
       uSurfaceLow: gl.getUniformLocation(this.program, 'uSurfaceLow'),
       uPrimary: gl.getUniformLocation(this.program, 'uPrimary'),
       uPrimaryContainer: gl.getUniformLocation(this.program, 'uPrimaryContainer'),
@@ -165,7 +167,9 @@ export class BentoMicroShaderRenderer {
     modeIndex: number,
     pulse: number,
     p: M3Palette,
+    alpha = 1,
   ): number {
+    if (alpha <= 0.01) return 0;
     const gl = this.gl;
     gl.useProgram(this.program);
     gl.uniform2f(this.loc.uViewport, viewportW, viewportH);
@@ -173,6 +177,7 @@ export class BentoMicroShaderRenderer {
     gl.uniform1f(this.loc.uTime, timeSec);
     gl.uniform1f(this.loc.uMode, modeIndex);
     gl.uniform1f(this.loc.uPulse, pulse);
+    gl.uniform1f(this.loc.uAlpha, alpha);
     gl.uniform4fv(this.loc.uSurfaceLow, p.surfaceContainerLow);
     gl.uniform4fv(this.loc.uPrimary, p.primary);
     gl.uniform4fv(this.loc.uPrimaryContainer, p.primaryContainer);

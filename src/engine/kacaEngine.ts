@@ -302,55 +302,55 @@ export function solveKacaUniforms(archetype: KacaArchetype, palette: M3Palette):
   switch (archetype) {
     case KacaArchetype.LiquidRegular:
       cornerExponent = 4.0;
-      bevelRatio = 0.28;
-      refractionPx = 48.0;
+      bevelRatio = 0.22;
+      refractionPx = 38.0;
       falloffP = 2.0;
-      rimSharpMix = 0.64;
-      dispersion = 0.16;
-      saturation = 1.24;
+      rimSharpMix = 0.68;
+      dispersion = 0.17;
+      saturation = 1.26;
       rimIntensity = 0.92;
       lumaCeiling = isDark ? 0.36 : 0.98;
-      tintAlpha = isDark ? 0.18 : 0.14;
-      blurRadiusPx = 12;
+      tintAlpha = isDark ? 0.14 : 0.09;
+      blurRadiusPx = 11;
       break;
     case KacaArchetype.LiquidClear:
       cornerExponent = 4.0;
-      bevelRatio = 0.32;
-      refractionPx = 56.0;
+      bevelRatio = 0.25;
+      refractionPx = 44.0;
       falloffP = 2.2;
-      rimSharpMix = 0.94;
-      dispersion = 0.20;
-      saturation = 1.18;
+      rimSharpMix = 0.96;
+      dispersion = 0.21;
+      saturation = 1.20;
       rimIntensity = 0.98;
       lumaCeiling = isDark ? 0.44 : 0.99;
-      tintAlpha = isDark ? 0.08 : 0.05;
-      blurRadiusPx = 4;
+      tintAlpha = isDark ? 0.05 : 0.03;
+      blurRadiusPx = 3;
       break;
     case KacaArchetype.FluentAcrylic:
       cornerExponent = 2.8;
-      bevelRatio = 0.18;
-      refractionPx = 22.0;
+      bevelRatio = 0.16;
+      refractionPx = 20.0;
       falloffP = 1.8;
-      rimSharpMix = 0.24;
+      rimSharpMix = 0.22;
       dispersion = 0.08;
-      saturation = 1.42;
+      saturation = 1.40;
       rimIntensity = 0.62;
       lumaCeiling = isDark ? 0.26 : 0.96;
-      tintAlpha = isDark ? 0.30 : 0.36;
+      tintAlpha = isDark ? 0.28 : 0.32;
       blurRadiusPx = 28;
       break;
     case KacaArchetype.PrismaticCrown:
       cornerExponent = 4.0;
-      bevelRatio = 0.34;
-      refractionPx = 62.0;
+      bevelRatio = 0.27;
+      refractionPx = 48.0;
       falloffP = 2.0;
-      rimSharpMix = 0.86;
-      dispersion = 0.42;
+      rimSharpMix = 0.90;
+      dispersion = 0.44;
       saturation = 1.38;
       rimIntensity = 0.98;
       lumaCeiling = isDark ? 0.38 : 0.98;
-      tintAlpha = isDark ? 0.11 : 0.08;
-      blurRadiusPx = 8;
+      tintAlpha = isDark ? 0.08 : 0.05;
+      blurRadiusPx = 6;
       break;
   }
 

@@ -339,3 +339,134 @@ test('mobile layout includes 4-tab floating bottom toolbar + squircle FAB within
   assert.equal(desktop.mobileToolbar, null);
 });
 
+test('Home desktop and tablet compute non-overlapping AOSP widget cluster with interactive hit targets', () => {
+  const desktop = computePageLayout(1440, 900, FALLBACK_REPOS.length, 'home');
+  const aw = desktop.hero.aospWidgets;
+  assert.ok(aw !== null, 'desktop home should render AOSP widget cluster');
+  assert.ok(aw!.rustTile.y > desktop.hero.primaryCta.y + desktop.hero.primaryCta.h, 'widgets sit below CTAs');
+  assert.ok(aw!.framefxTile.x > aw!.rustTile.x + aw!.rustTile.w, 'QS tiles do not overlap horizontally');
+  assert.ok(aw!.qssiWidget.y > aw!.rustTile.y + aw!.rustTile.h, 'QSSI widget sits cleanly below QS row');
+  assert.ok(
+    aw!.qssiWidget.y + aw!.qssiWidget.h < desktop.footer.y,
+    'AOSP widget cluster stays well above footer',
+  );
+  assert.ok(
+    aw!.container.x + aw!.container.w < desktop.hero.phoneStage.x,
+    'AOSP widget cluster does not collide with 3D phone stage',
+  );
+
+  const targets = buildHitTargets(desktop, FALLBACK_REPOS, false);
+  const rustHit = hitTestLayout(
+    aw!.rustTile.x + 24,
+    aw!.rustTile.y + 24,
+    0,
+    desktop,
+    targets,
+    false,
+    0,
+    false,
+    0,
+    false,
+    0,
+  );
+  assert.equal(rustHit?.kind, 'aosp-widget-rust');
+
+  const framefxHit = hitTestLayout(
+    aw!.framefxTile.x + 24,
+    aw!.framefxTile.y + 24,
+    0,
+    desktop,
+    targets,
+    false,
+    0,
+    false,
+    0,
+    false,
+    0,
+  );
+  assert.equal(framefxHit?.kind, 'aosp-widget-framefx');
+
+  const qssiHit = hitTestLayout(
+    aw!.qssiWidget.x + 24,
+    aw!.qssiWidget.y + 24,
+    0,
+    desktop,
+    targets,
+    false,
+    0,
+    false,
+    0,
+    false,
+    0,
+  );
+  assert.equal(qssiHit?.kind, 'aosp-widget-qssi');
+
+  const mobile = computePageLayout(390, 844, FALLBACK_REPOS.length, 'home');
+  assert.equal(mobile.hero.aospWidgets, null);
+});
+
+test('Devices tab and DeviceDownloadModal compute non-overlapping ZIP and 8-image picker layouts and hit targets', () => {
+  for (const [w, h] of [
+    [1440, 900],
+    [390, 844],
+  ] as const) {
+    const devLayout = computePageLayout(w, h, FALLBACK_REPOS.length, 'devices');
+    const dm = devLayout.deviceDownloadModal;
+    assert.ok(dm.sheet.x >= 0 && dm.sheet.x + dm.sheet.w <= w, `${w}x${h} sheet fits horizontally`);
+    assert.ok(dm.sheet.y >= 0 && dm.sheet.y + dm.sheet.h <= h, `${w}x${h} sheet fits vertically`);
+    assert.equal(dm.presetChips.length, 4, `${w}x${h} 4 preset chips`);
+    assert.equal(dm.imageCards.length, 8, `${w}x${h} 8 partition image cards`);
+    assert.ok(
+      dm.imageCards[7].y + dm.imageCards[7].h < dm.imagesDownloadBtn.y,
+      `${w}x${h} image grid stays cleanly above bottom download dock`,
+    );
+    assert.ok(
+      dm.imagesDownloadBtn.y + dm.imagesDownloadBtn.h <= dm.sheet.y + dm.sheet.h - 10,
+      `${w}x${h} bottom download dock stays inside modal sheet`,
+    );
+
+    // Clicking Get Build opens the device download modal
+    const pageTargets = buildHitTargets(devLayout, FALLBACK_REPOS, false, false, false, 'zip');
+    const getBuildBtn = devLayout.releases.deviceDownloadBtn;
+    const openHit = hitTestLayout(
+      getBuildBtn.x + 24,
+      getBuildBtn.y + 20,
+      0,
+      devLayout,
+      pageTargets,
+      false,
+      0,
+      false,
+      0,
+      false,
+      0,
+    );
+    assert.equal(openHit?.kind, 'device-modal-open');
+
+    // Inside Images tab, clicking card 1 (init_boot.img) resolves device-img-toggle with index 1
+    const imgTargets = buildHitTargets(devLayout, FALLBACK_REPOS, false, false, true, 'images');
+    const card1 = dm.imageCards[1];
+    const imgHit = hitTestLayout(
+      card1.x + 16,
+      card1.y + 16,
+      0,
+      devLayout,
+      imgTargets,
+      true,
+      0,
+      false,
+      0,
+      false,
+      0,
+    );
+    assert.equal(imgHit?.kind, 'device-img-toggle');
+    assert.equal(imgHit?.index, 1);
+
+    // Clicking outside the sheet resolves device-modal-backdrop
+    const outsideHit = hitTestLayout(2, 2, 0, devLayout, imgTargets, true, 0, false, 0, false, 0);
+    assert.equal(outsideHit?.kind, 'device-modal-backdrop');
+  }
+});
+
+
+

@@ -8,6 +8,7 @@ import {
   TEAM_CREDITS,
 } from '../data/content';
 import { FEATURE_FILTER_CHIPS, FeatureCategoryFilter } from '../data/featureSearch';
+import { DeviceDownloadTab, IMAGE_PRESET_SPECS, ImagePresetId } from './deviceDownloads';
 import { KACA_ARCHETYPE_SPECS, KacaArchetype } from './kacaEngine';
 import { SeedId, YASVARA_SEEDS } from './m3Color';
 import { getYasvaraWasmKernel } from './wasmKernel';
@@ -28,12 +29,14 @@ export type HitTargetKind =
   | 'glass-toggle'
   | 'glass-option'
   | 'mode-toggle'
+  | 'hero-title'
   | 'hero-download'
   | 'hero-github'
   | 'sandbox-launch'
   | 'sandbox-pentas'
-  | 'phone-flip-front'
-  | 'phone-flip-back'
+  | 'aosp-widget-rust'
+  | 'aosp-widget-framefx'
+  | 'aosp-widget-qssi'
   | 'phone-drag'
   | 'arch-tab'
   | 'arch-stage'
@@ -50,6 +53,17 @@ export type HitTargetKind =
   | 'modal-shader'
   | 'release-download'
   | 'release-copy-sha'
+  | 'device-modal-open'
+  | 'device-modal-backdrop'
+  | 'device-modal-close'
+  | 'device-modal-tab'
+  | 'device-zip-download'
+  | 'device-zip-copy-sha'
+  | 'device-zip-copy-sideload'
+  | 'device-img-preset'
+  | 'device-img-toggle'
+  | 'device-img-copy-cmd'
+  | 'device-img-download'
   | 'device-tree'
   | 'device-submit'
   | 'repo-row'
@@ -99,6 +113,13 @@ export interface MobileToolbarLayout {
   readonly fab: Rect;
 }
 
+export interface AospWidgetClusterLayout {
+  readonly container: Rect;
+  readonly rustTile: Rect;
+  readonly framefxTile: Rect;
+  readonly qssiWidget: Rect;
+}
+
 export interface HeroLayout {
   readonly leftCol: Rect;
   readonly phoneStage: Rect;
@@ -106,9 +127,7 @@ export interface HeroLayout {
   readonly secondaryCta: Rect;
   readonly sandboxBtn: Rect;
   readonly sandboxPentasBtn: Rect;
-  readonly phoneFlipFrontBtn: Rect;
-  readonly phoneFlipBackBtn: Rect;
-  readonly proofStrip: Rect | null;
+  readonly aospWidgets: AospWidgetClusterLayout | null;
 }
 
 export interface SplitStageLayout {
@@ -197,6 +216,30 @@ export interface ModalLayout {
   readonly closeBtn: Rect;
 }
 
+export interface DeviceDownloadPresetChipLayout {
+  readonly id: ImagePresetId;
+  readonly label: string;
+  readonly rect: Rect;
+}
+
+export interface DeviceDownloadModalLayout {
+  readonly sheet: Rect;
+  readonly closeBtn: Rect;
+  readonly zipTab: Rect;
+  readonly imagesTab: Rect;
+  readonly zipCard: Rect;
+  readonly zipDownloadBtn: Rect;
+  readonly zipCopyShaBtn: Rect;
+  readonly sideloadCard: Rect;
+  readonly zipCopySideloadBtn: Rect;
+  readonly switchToImagesBtn: Rect;
+  readonly presetChips: readonly DeviceDownloadPresetChipLayout[];
+  readonly imageCards: readonly Rect[];
+  readonly imagesDividerY: number;
+  readonly imagesCopyCmdBtn: Rect;
+  readonly imagesDownloadBtn: Rect;
+}
+
 export interface PageHeaderLayout {
   readonly titleY: number;
   readonly subtitleY: number;
@@ -224,6 +267,7 @@ export interface PageLayout {
   readonly team: TeamLayout;
   readonly footer: FooterLayout;
   readonly modal: ModalLayout;
+  readonly deviceDownloadModal: DeviceDownloadModalLayout;
   readonly mobileToolbar: MobileToolbarLayout | null;
   readonly navScrollTargets: readonly number[];
 }
@@ -379,18 +423,30 @@ export function computePageLayout(
   let secondaryCta: Rect;
   let sandboxBtn: Rect;
   let sandboxPentasBtn: Rect;
-  let proofStrip: Rect | null = null;
+  let aospWidgets: AospWidgetClusterLayout | null = null;
 
   if (bp === 'desktop') {
     const leftW = Math.round(contentW * 0.47);
     const rightW = contentW - leftW - 36;
     const stageH = Math.max(460, h - topSafe - homeInlineFooterH - 12);
-    heroLeft = { x: contentX, y: topSafe + Math.round(stageH * 0.13), w: leftW, h: 370 };
+    heroLeft = { x: contentX, y: topSafe + Math.round(stageH * 0.08), w: leftW, h: 430 };
     phoneStage = { x: contentX + leftW + 36, y: topSafe, w: rightW, h: stageH };
     // M3 Expressive Connected Button Group (3px seam)
     primaryCta = { x: heroLeft.x, y: heroLeft.y + 216, w: 208, h: 52 };
     secondaryCta = { x: primaryCta.x + primaryCta.w + 3, y: heroLeft.y + 216, w: 136, h: 52 };
-    proofStrip = { x: heroLeft.x, y: primaryCta.y + primaryCta.h + 30, w: Math.min(480, leftW), h: 56 };
+    // Authentic AOSP Android 17 Quick Settings + System Status Widget Cluster
+    const widgetW = Math.min(464, leftW);
+    const widgetY = primaryCta.y + primaryCta.h + 26;
+    const widgetGap = 10;
+    const tileH = 66;
+    const tileW = Math.floor((widgetW - widgetGap) / 2);
+    const qssiH = 68;
+    aospWidgets = {
+      container: { x: heroLeft.x, y: widgetY, w: widgetW, h: tileH + widgetGap + qssiH },
+      rustTile: { x: heroLeft.x, y: widgetY, w: tileW, h: tileH },
+      framefxTile: { x: heroLeft.x + tileW + widgetGap, y: widgetY, w: widgetW - tileW - widgetGap, h: tileH },
+      qssiWidget: { x: heroLeft.x, y: widgetY + tileH + widgetGap, w: widgetW, h: qssiH },
+    };
     // Connected Dual-Demo Dock beneath floating 3D phone
     const dockX = phoneStage.x + 14;
     const dockW = phoneStage.w - 28;
@@ -402,11 +458,22 @@ export function computePageLayout(
     const leftW = Math.round(contentW * 0.50);
     const rightW = contentW - leftW - 24;
     const stageH = Math.max(440, h - topSafe - homeInlineFooterH - 12);
-    heroLeft = { x: contentX, y: topSafe + 48, w: leftW, h: 336 };
+    heroLeft = { x: contentX, y: topSafe + 34, w: leftW, h: 410 };
     phoneStage = { x: contentX + leftW + 24, y: topSafe, w: rightW, h: stageH };
-    primaryCta = { x: heroLeft.x, y: heroLeft.y + 210, w: 194, h: 50 };
-    secondaryCta = { x: primaryCta.x + primaryCta.w + 3, y: heroLeft.y + 210, w: 122, h: 50 };
-    proofStrip = { x: heroLeft.x, y: primaryCta.y + primaryCta.h + 24, w: leftW, h: 54 };
+    primaryCta = { x: heroLeft.x, y: heroLeft.y + 206, w: 194, h: 50 };
+    secondaryCta = { x: primaryCta.x + primaryCta.w + 3, y: heroLeft.y + 206, w: 122, h: 50 };
+    const widgetW = Math.min(420, leftW);
+    const widgetY = primaryCta.y + primaryCta.h + 22;
+    const widgetGap = 8;
+    const tileH = 62;
+    const tileW = Math.floor((widgetW - widgetGap) / 2);
+    const qssiH = 64;
+    aospWidgets = {
+      container: { x: heroLeft.x, y: widgetY, w: widgetW, h: tileH + widgetGap + qssiH },
+      rustTile: { x: heroLeft.x, y: widgetY, w: tileW, h: tileH },
+      framefxTile: { x: heroLeft.x + tileW + widgetGap, y: widgetY, w: widgetW - tileW - widgetGap, h: tileH },
+      qssiWidget: { x: heroLeft.x, y: widgetY + tileH + widgetGap, w: widgetW, h: qssiH },
+    };
     const dockX = phoneStage.x + 12;
     const dockW = phoneStage.w - 24;
     const dockY = phoneStage.y + phoneStage.h - 10 - 56;
@@ -439,16 +506,6 @@ export function computePageLayout(
     sandboxBtn = { x: dockX, y: dockY, w: halfW, h: 54 };
     sandboxPentasBtn = { x: dockX + halfW + 3, y: dockY, w: dockW - halfW - 3, h: 54 };
   }
-
-  // Compact M3 segmented Front / Back 3D inspection toggle centered above POCO F7
-  const flipY = phoneStage.y + (bp === 'mobile' ? 8 : 10);
-  const flipH = bp === 'mobile' ? 28 : 30;
-  const flipSegW = bp === 'mobile' ? 54 : 60;
-  const flipSeam = 2;
-  const flipTotalW = flipSegW * 2 + flipSeam;
-  const flipStartX = phoneStage.x + Math.round((phoneStage.w - flipTotalW) * 0.5);
-  const phoneFlipFrontBtn: Rect = { x: flipStartX, y: flipY, w: flipSegW, h: flipH };
-  const phoneFlipBackBtn: Rect = { x: flipStartX + flipSegW + flipSeam, y: flipY, w: flipSegW, h: flipH };
 
   const makeSplitStage = (chapterCount: number): SplitStageLayout => {
     const stageTop = topSafe + (bp === 'mobile' ? 4 : 12);
@@ -865,6 +922,121 @@ export function computePageLayout(
     closeBtn: { x: modalX + modalW - 54, y: modalY + 18, w: 36, h: 36 },
   };
 
+  // ---- Device Build Download Modal (Flashable ZIP + Partition Images Picker) ----
+  const dlPad = bp === 'mobile' ? 16 : 24;
+  const dlW = bp === 'mobile' ? w - 24 : Math.min(720, w - 56);
+  const dlH = bp === 'mobile' ? Math.min(620, h - 44) : Math.min(552, h - 56);
+  const dlX = Math.round((w - dlW) * 0.5);
+  const dlY = Math.round((h - dlH) * 0.5);
+  const dlInnerW = dlW - dlPad * 2;
+  const dlTabY = dlY + (bp === 'mobile' ? 72 : 76);
+  const dlTabH = bp === 'mobile' ? 40 : 42;
+  const dlTabSeam = 3;
+  const dlTabHalfW = Math.floor((dlInnerW - dlTabSeam) / 2);
+
+  const zipCardY = dlTabY + dlTabH + 16;
+  const zipCardH = bp === 'mobile' ? 216 : 192;
+  const zipBtnY = zipCardY + zipCardH - 18 - 44;
+  const zipBtnGap = 3;
+  const zipPrimaryW = bp === 'mobile' ? Math.round((dlInnerW - 32 - zipBtnGap) * 0.58) : Math.round((dlInnerW - 40 - zipBtnGap) * 0.60);
+  const zipDownloadBtn: Rect = {
+    x: dlX + dlPad + (bp === 'mobile' ? 16 : 20),
+    y: zipBtnY,
+    w: zipPrimaryW,
+    h: 44,
+  };
+  const zipCopyShaBtn: Rect = {
+    x: zipDownloadBtn.x + zipDownloadBtn.w + zipBtnGap,
+    y: zipBtnY,
+    w: dlInnerW - (bp === 'mobile' ? 32 : 40) - zipPrimaryW - zipBtnGap,
+    h: 44,
+  };
+
+  const sideloadCard: Rect = {
+    x: dlX + dlPad,
+    y: zipCardY + zipCardH + 14,
+    w: dlInnerW,
+    h: 68,
+  };
+  const zipCopySideloadBtn: Rect = {
+    x: sideloadCard.x + sideloadCard.w - (bp === 'mobile' ? 78 : 90) - 14,
+    y: sideloadCard.y + Math.round((sideloadCard.h - 34) * 0.5),
+    w: bp === 'mobile' ? 78 : 90,
+    h: 34,
+  };
+  const switchToImagesBtn: Rect = {
+    x: dlX + dlPad,
+    y: dlY + dlH - (bp === 'mobile' ? 18 : 22) - 44,
+    w: dlInnerW,
+    h: 44,
+  };
+
+  // Partition Images tab layout: 4 preset chips + 2x4 grid of 8 partition images + bottom action dock
+  const presetY = dlTabY + dlTabH + 14;
+  const presetH = bp === 'mobile' ? 30 : 32;
+  const presetGap = 8;
+  const presetW = Math.floor((dlInnerW - presetGap * (IMAGE_PRESET_SPECS.length - 1)) / IMAGE_PRESET_SPECS.length);
+  const presetChips: DeviceDownloadPresetChipLayout[] = IMAGE_PRESET_SPECS.map((spec, idx) => ({
+    id: spec.id,
+    label: spec.label,
+    rect: {
+      x: dlX + dlPad + idx * (presetW + presetGap),
+      y: presetY,
+      w: idx === IMAGE_PRESET_SPECS.length - 1 ? dlInnerW - (presetW + presetGap) * idx : presetW,
+      h: presetH,
+    },
+  }));
+
+  const gridY = presetY + presetH + 12;
+  const gridColGap = bp === 'mobile' ? 8 : 10;
+  const gridRowGap = bp === 'mobile' ? 8 : 10;
+  const gridCellW = Math.floor((dlInnerW - gridColGap) / 2);
+  const gridCellH = bp === 'mobile' ? 66 : 62;
+  const imageCards: Rect[] = [];
+  for (let i = 0; i < 8; i++) {
+    const col = i % 2;
+    const row = Math.floor(i / 2);
+    imageCards.push({
+      x: dlX + dlPad + col * (gridCellW + gridColGap),
+      y: gridY + row * (gridCellH + gridRowGap),
+      w: col === 1 ? dlInnerW - gridCellW - gridColGap : gridCellW,
+      h: gridCellH,
+    });
+  }
+
+  const imagesDividerY = gridY + 4 * gridCellH + 3 * gridRowGap + (bp === 'mobile' ? 12 : 14);
+  const imagesBtnH = 44;
+  const imagesBtnY = dlY + dlH - (bp === 'mobile' ? 18 : 20) - imagesBtnH;
+  const imagesCopyCmdBtn: Rect = bp === 'mobile'
+    ? { x: dlX + dlPad, y: imagesBtnY, w: Math.floor((dlInnerW - 3) * 0.44), h: imagesBtnH }
+    : { x: dlX + dlPad + dlInnerW - 150 - 188 - 3, y: imagesBtnY, w: 150, h: imagesBtnH };
+  const imagesDownloadBtn: Rect = bp === 'mobile'
+    ? {
+        x: imagesCopyCmdBtn.x + imagesCopyCmdBtn.w + 3,
+        y: imagesBtnY,
+        w: dlInnerW - imagesCopyCmdBtn.w - 3,
+        h: imagesBtnH,
+      }
+    : { x: dlX + dlPad + dlInnerW - 188, y: imagesBtnY, w: 188, h: imagesBtnH };
+
+  const deviceDownloadModal: DeviceDownloadModalLayout = {
+    sheet: { x: dlX, y: dlY, w: dlW, h: dlH },
+    closeBtn: { x: dlX + dlW - 52, y: dlY + 18, w: 36, h: 36 },
+    zipTab: { x: dlX + dlPad, y: dlTabY, w: dlTabHalfW, h: dlTabH },
+    imagesTab: { x: dlX + dlPad + dlTabHalfW + dlTabSeam, y: dlTabY, w: dlInnerW - dlTabHalfW - dlTabSeam, h: dlTabH },
+    zipCard: { x: dlX + dlPad, y: zipCardY, w: dlInnerW, h: zipCardH },
+    zipDownloadBtn,
+    zipCopyShaBtn,
+    sideloadCard,
+    zipCopySideloadBtn,
+    switchToImagesBtn,
+    presetChips,
+    imageCards,
+    imagesDividerY,
+    imagesCopyCmdBtn,
+    imagesDownloadBtn,
+  };
+
   const navScrollTargets = [0, 0, 0, 0];
 
   return {
@@ -909,9 +1081,7 @@ export function computePageLayout(
       secondaryCta,
       sandboxBtn,
       sandboxPentasBtn,
-      phoneFlipFrontBtn,
-      phoneFlipBackBtn,
-      proofStrip,
+      aospWidgets,
     },
     featureSearch,
     archStage,
@@ -966,6 +1136,7 @@ export function computePageLayout(
       telemetryPill,
     },
     modal,
+    deviceDownloadModal,
     mobileToolbar,
     navScrollTargets,
   };
@@ -976,8 +1147,111 @@ export function buildHitTargets(
   repos: readonly { readonly url: string }[],
   modalOpen: boolean,
   glassMenuOpen = false,
+  deviceDownloadOpen = false,
+  deviceDownloadTab: DeviceDownloadTab = 'zip',
 ): HitTarget[] {
   const targets: HitTarget[] = [];
+
+  if (deviceDownloadOpen) {
+    const dm = layout.deviceDownloadModal;
+    targets.push({
+      id: 'device-modal-close',
+      kind: 'device-modal-close',
+      rect: dm.closeBtn,
+      fixed: true,
+      cursor: 'pointer',
+    });
+    targets.push({
+      id: 'device-modal-tab-zip',
+      kind: 'device-modal-tab',
+      rect: dm.zipTab,
+      fixed: true,
+      index: 0,
+      cursor: 'pointer',
+    });
+    targets.push({
+      id: 'device-modal-tab-images',
+      kind: 'device-modal-tab',
+      rect: dm.imagesTab,
+      fixed: true,
+      index: 1,
+      cursor: 'pointer',
+    });
+    if (deviceDownloadTab === 'zip') {
+      targets.push({
+        id: 'device-zip-download',
+        kind: 'device-zip-download',
+        rect: dm.zipDownloadBtn,
+        fixed: true,
+        cursor: 'pointer',
+      });
+      targets.push({
+        id: 'device-zip-copy-sha',
+        kind: 'device-zip-copy-sha',
+        rect: dm.zipCopyShaBtn,
+        fixed: true,
+        cursor: 'pointer',
+      });
+      targets.push({
+        id: 'device-zip-copy-sideload',
+        kind: 'device-zip-copy-sideload',
+        rect: dm.zipCopySideloadBtn,
+        fixed: true,
+        cursor: 'pointer',
+      });
+      targets.push({
+        id: 'device-switch-images',
+        kind: 'device-modal-tab',
+        rect: dm.switchToImagesBtn,
+        fixed: true,
+        index: 1,
+        cursor: 'pointer',
+      });
+    } else {
+      for (let i = 0; i < dm.presetChips.length; i++) {
+        targets.push({
+          id: `device-img-preset-${dm.presetChips[i].id}`,
+          kind: 'device-img-preset',
+          rect: dm.presetChips[i].rect,
+          fixed: true,
+          index: i,
+          cursor: 'pointer',
+        });
+      }
+      for (let i = 0; i < dm.imageCards.length; i++) {
+        targets.push({
+          id: `device-img-card-${i}`,
+          kind: 'device-img-toggle',
+          rect: dm.imageCards[i],
+          fixed: true,
+          index: i,
+          cursor: 'pointer',
+        });
+      }
+      targets.push({
+        id: 'device-img-copy-cmd',
+        kind: 'device-img-copy-cmd',
+        rect: dm.imagesCopyCmdBtn,
+        fixed: true,
+        cursor: 'pointer',
+      });
+      targets.push({
+        id: 'device-img-download',
+        kind: 'device-img-download',
+        rect: dm.imagesDownloadBtn,
+        fixed: true,
+        cursor: 'pointer',
+      });
+    }
+    targets.push({
+      id: 'device-modal-backdrop',
+      kind: 'device-modal-backdrop',
+      rect: { x: 0, y: 0, w: layout.width, h: layout.height },
+      fixed: true,
+      cursor: 'pointer',
+    });
+    return targets;
+  }
 
   if (modalOpen) {
     targets.push({
@@ -1101,9 +1375,10 @@ export function buildHitTargets(
     });
     targets.push({
       id: 'device-download',
-      kind: 'release-download',
+      kind: 'device-modal-open',
       rect: layout.releases.deviceDownloadBtn,
       fixed: false,
+      index: 0,
       cursor: 'pointer',
     });
     targets.push({
@@ -1112,6 +1387,14 @@ export function buildHitTargets(
       rect: layout.releases.deviceTreeBtn,
       fixed: false,
       url: 'https://github.com/Yasvara',
+      cursor: 'pointer',
+    });
+    targets.push({
+      id: 'device-card-open',
+      kind: 'device-modal-open',
+      rect: layout.releases.deviceCard,
+      fixed: false,
+      index: 0,
       cursor: 'pointer',
     });
     targets.push({
@@ -1249,12 +1532,15 @@ export function hitTestLayout(
   privacyPinOffsetY: number,
 ): HitTarget | null {
   if (modalOpen) {
+    const isDeviceModal = targets.some((t) => t.id === 'device-modal-backdrop');
+    const backdropId = isDeviceModal ? 'device-modal-backdrop' : 'modal-backdrop';
+    const sheetRect = isDeviceModal ? layout.deviceDownloadModal.sheet : layout.modal.sheet;
     for (const t of targets) {
-      if (t.id === 'modal-backdrop') continue;
+      if (t.id === backdropId) continue;
       if (pointInRect(clientX, clientY, t.rect)) return t;
     }
-    if (!pointInRect(clientX, clientY, layout.modal.sheet)) {
-      return targets.find((t) => t.id === 'modal-backdrop') ?? null;
+    if (!pointInRect(clientX, clientY, sheetRect)) {
+      return targets.find((t) => t.id === backdropId) ?? null;
     }
     return null;
   }
@@ -1266,6 +1552,18 @@ export function hitTestLayout(
   }
 
   if (layout.activeTab === 'home') {
+    const heroTitle: Rect = {
+      x: layout.hero.leftCol.x - 24,
+      y: layout.hero.leftCol.y + pinnedHeroOffsetY - 12,
+      w: Math.min(
+        layout.hero.leftCol.w + 48,
+        layout.breakpoint === 'desktop' ? 520 : layout.breakpoint === 'tablet' ? 400 : 320,
+      ),
+      h: layout.breakpoint === 'desktop' ? 112 : layout.breakpoint === 'tablet' ? 92 : 64,
+    };
+    if (pointInRect(clientX, clientY, heroTitle)) {
+      return { id: 'hero-title', kind: 'hero-title', rect: heroTitle, fixed: true, cursor: 'pointer' };
+    }
     const heroPrimary: Rect = {
       x: layout.hero.primaryCta.x,
       y: layout.hero.primaryCta.y + pinnedHeroOffsetY,
@@ -1309,23 +1607,41 @@ export function hitTestLayout(
     if (pointInRect(clientX, clientY, heroPentas)) {
       return { id: 'sandbox-pentas', kind: 'sandbox-pentas', rect: heroPentas, fixed: true, cursor: 'pointer' };
     }
-    const flipFront: Rect = {
-      x: layout.hero.phoneFlipFrontBtn.x,
-      y: layout.hero.phoneFlipFrontBtn.y + pinnedHeroOffsetY,
-      w: layout.hero.phoneFlipFrontBtn.w,
-      h: layout.hero.phoneFlipFrontBtn.h,
-    };
-    if (pointInRect(clientX, clientY, flipFront)) {
-      return { id: 'phone-flip-front', kind: 'phone-flip-front', rect: flipFront, fixed: true, cursor: 'pointer' };
-    }
-    const flipBack: Rect = {
-      x: layout.hero.phoneFlipBackBtn.x,
-      y: layout.hero.phoneFlipBackBtn.y + pinnedHeroOffsetY,
-      w: layout.hero.phoneFlipBackBtn.w,
-      h: layout.hero.phoneFlipBackBtn.h,
-    };
-    if (pointInRect(clientX, clientY, flipBack)) {
-      return { id: 'phone-flip-back', kind: 'phone-flip-back', rect: flipBack, fixed: true, cursor: 'pointer' };
+    const aw = layout.hero.aospWidgets;
+    if (aw) {
+      const rustRect: Rect = {
+        x: aw.rustTile.x,
+        y: aw.rustTile.y + pinnedHeroOffsetY,
+        w: aw.rustTile.w,
+        h: aw.rustTile.h,
+      };
+      if (pointInRect(clientX, clientY, rustRect)) {
+        return { id: 'aosp-widget-rust', kind: 'aosp-widget-rust', rect: rustRect, fixed: true, cursor: 'pointer' };
+      }
+      const framefxRect: Rect = {
+        x: aw.framefxTile.x,
+        y: aw.framefxTile.y + pinnedHeroOffsetY,
+        w: aw.framefxTile.w,
+        h: aw.framefxTile.h,
+      };
+      if (pointInRect(clientX, clientY, framefxRect)) {
+        return {
+          id: 'aosp-widget-framefx',
+          kind: 'aosp-widget-framefx',
+          rect: framefxRect,
+          fixed: true,
+          cursor: 'pointer',
+        };
+      }
+      const qssiRect: Rect = {
+        x: aw.qssiWidget.x,
+        y: aw.qssiWidget.y + pinnedHeroOffsetY,
+        w: aw.qssiWidget.w,
+        h: aw.qssiWidget.h,
+      };
+      if (pointInRect(clientX, clientY, qssiRect)) {
+        return { id: 'aosp-widget-qssi', kind: 'aosp-widget-qssi', rect: qssiRect, fixed: true, cursor: 'pointer' };
+      }
     }
     const heroPhone: Rect = {
       x: layout.hero.phoneStage.x,

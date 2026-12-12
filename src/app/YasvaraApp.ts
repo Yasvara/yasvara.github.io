@@ -26,15 +26,48 @@ import {
   SearchableFeature,
 } from '../data/featureSearch';
 import {
+  AospWidgetState,
+  computeQsTileCornerRadius,
+  createAospWidgetState,
+  getAospWidgetCopy,
+  toggleFramefxWidget,
+  toggleRustWidget,
+} from '../engine/aospWidgets';
+import {
   BrandEasterEggState,
   createBrandEasterEggState,
   resetBrandEasterEggTaps,
   stepBrandEasterEgg,
 } from '../engine/brandEasterEgg';
+import {
+  applyImagePreset,
+  closeDeviceDownload,
+  computeSelectedImagesSummary,
+  createDeviceDownloadState,
+  DeviceDownloadState,
+  IMAGE_PRESET_SPECS,
+  openDeviceDownload,
+  setDeviceDownloadTab,
+  togglePartitionImage,
+} from '../engine/deviceDownloads';
 import { FramefxMediaId, FramefxMediaRenderer } from '../engine/framefxMedia';
 import { detectSoftwareWebGL } from '../engine/glUtils';
+import {
+  computeHeroDoodleBounds,
+  createHeroDoodleState,
+  HeroDoodleBounds,
+  HeroDoodleState,
+  stepHeroDoodleState,
+  triggerHeroDoodleMorph,
+} from '../engine/heroDoodle';
 import { InputController } from '../engine/input';
 import { KacaBackdropPipeline } from '../engine/kacaBlur';
+import {
+  computeBackgroundFlyAway,
+  computeMorphedSubRect,
+  computeSharedElementFrame,
+  transformChildWithFlyAway,
+} from '../engine/modalMotion';
 import {
   computeLayerParallaxPx,
   createParallaxState,
@@ -77,6 +110,7 @@ import { ArchSchematicRenderer } from '../scenes/archSchematicShader';
 import { BentoMicroShaderRenderer } from '../scenes/bentoMicroShaders';
 import { BootRevealRenderer } from '../scenes/bootShader';
 import { ExpressiveBackdropRenderer } from '../scenes/expressiveBackdrop';
+import { HeroTitleDoodleRenderer } from '../scenes/heroDoodleShader';
 import { PhoneHardwareRenderer } from '../scenes/phoneRenderer';
 import { PrivacySchematicRenderer } from '../scenes/privacySchematicShader';
 import { RadialWaveTransition } from '../scenes/waveTransition';
@@ -130,6 +164,7 @@ export class YasvaraApp {
   private readonly sdf: SdfBatchRenderer;
   private readonly text: TextEngine;
   private readonly backdrop: ExpressiveBackdropRenderer;
+  private readonly heroDoodle: HeroTitleDoodleRenderer;
   private readonly kacaPipeline: KacaBackdropPipeline;
   private readonly boot: BootRevealRenderer;
   private readonly wave: RadialWaveTransition;
@@ -191,7 +226,14 @@ export class YasvaraApp {
 
   private readonly modeIconSpring = new Spring(0, SPRING_PRESETS.expressiveSpatial);
   private readonly brandBounceSpring = new Spring(0, SPRING_PRESETS.expressiveSpatial);
+  private readonly heroTitleBounceSpring = new Spring(0, SPRING_PRESETS.expressiveSpatial);
+  private readonly heroDoodleMorphSpring = new Spring(0, SPRING_PRESETS.expressiveSpatial);
+  private heroDoodleState: HeroDoodleState = createHeroDoodleState();
+  private lastHeroDoodleBounds: HeroDoodleBounds | null = null;
   private brandEasterEgg: BrandEasterEggState = createBrandEasterEggState();
+  private aospWidgetState: AospWidgetState = createAospWidgetState();
+  private readonly rustWidgetSpring = new Spring(1, SPRING_PRESETS.expressiveSpatial);
+  private readonly framefxWidgetSpring = new Spring(1, SPRING_PRESETS.expressiveSpatial);
   private readonly navLeadX = new Spring(0, SPRING_PRESETS.snappy);
   private readonly navTrailX = new Spring(0, SPRING_PRESETS.liquidNav);
   private readonly navPillW = new Spring(92, SPRING_PRESETS.liquidNav);
@@ -211,8 +253,13 @@ export class YasvaraApp {
 
   private modalCardIndex: number | null = null;
   private modalSourceRect: Rect | null = null;
+  private modalSourceShaderRect: Rect | null = null;
   private readonly modalSpring = new Spring(0, SPRING_PRESETS.sharedElement);
   private modalShaderPulse = 0;
+
+  private deviceDownloadState: DeviceDownloadState = createDeviceDownloadState();
+  private deviceDownloadSourceRect: Rect | null = null;
+  private readonly deviceDownloadSpring = new Spring(0, SPRING_PRESETS.sharedElement);
 
   private toastText = '';
   private toastTimer = 0;
@@ -270,6 +317,7 @@ export class YasvaraApp {
     this.sdf = new SdfBatchRenderer(gl);
     this.text = new TextEngine(gl, atlasDpr);
     this.backdrop = new ExpressiveBackdropRenderer(gl);
+    this.heroDoodle = new HeroTitleDoodleRenderer(gl);
     this.kacaPipeline = new KacaBackdropPipeline(gl);
     this.boot = new BootRevealRenderer(gl);
     this.wave = new RadialWaveTransition(gl);
@@ -289,17 +337,17 @@ export class YasvaraApp {
     this.input = new InputController({
       hitTest: (x, y) => this.hitTest(x, y),
       onWheel: (dy) => {
-        if (this.modalCardIndex !== null) return;
+        if (this.isAnyModalOpen()) return;
         this.skipBootIfRunning();
         this.scroll.addWheelDelta(dy);
       },
       onTouchScrollStart: () => {
-        if (this.modalCardIndex !== null) return;
+        if (this.isAnyModalOpen()) return;
         this.skipBootIfRunning();
         this.scroll.beginTouchDrag();
       },
       onTouchScrollMove: (dy) => {
-        if (this.modalCardIndex !== null) return;
+        if (this.isAnyModalOpen()) return;
         this.scroll.moveTouchDrag(dy);
       },
       onTouchScrollEnd: () => {
@@ -524,7 +572,11 @@ export class YasvaraApp {
     this.skipBootIfRunning();
     this.modalCardIndex = null;
     this.modalSourceRect = null;
+    this.modalSourceShaderRect = null;
     this.modalSpring.snap(0);
+    this.deviceDownloadState = closeDeviceDownload(this.deviceDownloadState);
+    this.deviceDownloadSourceRect = null;
+    this.deviceDownloadSpring.snap(0);
     if (this.glassMenuOpen) {
       this.glassMenuOpen = false;
       this.glassMenuSpring.setTarget(0);
@@ -616,12 +668,18 @@ export class YasvaraApp {
 
   public closeModal(): void {
     this.closeBentoModal();
+    this.closeDeviceDownloadModal();
   }
 
   public openSandbox(app?: SandboxAppId): void {
     this.skipBootIfRunning();
     this.modalCardIndex = null;
     this.modalSourceRect = null;
+    this.modalSourceShaderRect = null;
+    this.modalSpring.snap(0);
+    this.deviceDownloadState = closeDeviceDownload(this.deviceDownloadState);
+    this.deviceDownloadSourceRect = null;
+    this.deviceDownloadSpring.snap(0);
     this.sandbox.open = true;
     if (app) {
       selectSandboxApp(this.sandbox, app);
@@ -642,12 +700,18 @@ export class YasvaraApp {
     this.wake(0.8);
   }
 
+  private isAnyModalOpen(): boolean {
+    return this.modalCardIndex !== null || this.deviceDownloadState.open;
+  }
+
   private rebuildHitTargets(): void {
     this.hitTargets = buildHitTargets(
       this.layout,
       this.repos,
       this.modalCardIndex !== null,
       this.glassMenuOpen,
+      this.deviceDownloadState.open,
+      this.deviceDownloadState.activeTab,
     );
   }
 
@@ -664,7 +728,16 @@ export class YasvaraApp {
       if (devRes.ok) {
         const json = (await devRes.json()) as { devices?: DeviceRelease[] };
         if (Array.isArray(json.devices) && json.devices.length > 0) {
-          this.devices = json.devices;
+          const fallback = FALLBACK_DEVICES[0];
+          this.devices = json.devices.map((d) => ({
+            ...fallback,
+            ...d,
+            zipArtifact: d.zipArtifact ?? fallback.zipArtifact,
+            partitionImages:
+              Array.isArray(d.partitionImages) && d.partitionImages.length > 0
+                ? d.partitionImages
+                : fallback.partitionImages,
+          }));
         }
       }
       if (repoRes.ok) {
@@ -770,19 +843,57 @@ export class YasvaraApp {
   private openBentoModal(index: number): void {
     const card = this.layout.bento.cards[index];
     if (!card) return;
-    const screenY = card.rect.y - this.scroll.renderY;
+    if (this.glassMenuOpen) {
+      this.glassMenuOpen = false;
+      this.glassMenuSpring.setTarget(0);
+    }
+    const hover = this.getHoverSpring(`bento-${BENTO_SUBSYSTEMS[index]?.id ?? ''}`).value;
+    const screenY = card.rect.y - this.scroll.renderY - hover * 3;
+    const shaderScreenY = card.shaderRect.y - this.scroll.renderY - hover * 3;
     this.modalCardIndex = index;
     this.modalSourceRect = { x: card.rect.x, y: screenY, w: card.rect.w, h: card.rect.h };
+    this.modalSourceShaderRect = {
+      x: card.shaderRect.x,
+      y: shaderScreenY,
+      w: card.shaderRect.w,
+      h: card.shaderRect.h,
+    };
     this.modalSpring.snap(0);
     this.modalSpring.setTarget(1);
     this.modalShaderPulse = 1;
     this.rebuildHitTargets();
-    this.wake(1.4);
+    this.syncDataAttributes();
+    this.wake(1.5);
   }
 
   private closeBentoModal(): void {
     if (this.modalCardIndex === null) return;
     this.modalSpring.setTarget(0);
+    this.wake(1.3);
+  }
+
+  private openDeviceDownloadModal(deviceIndex = 0, _sourceRect?: Rect): void {
+    const dev = this.devices[deviceIndex] ?? this.devices[0];
+    if (!dev) return;
+    if (this.glassMenuOpen) {
+      this.glassMenuOpen = false;
+      this.glassMenuSpring.setTarget(0);
+    }
+    // Always morph from the full POCO F7 device card so the entire card flies smoothly to center
+    const card = this.layout.releases.deviceCard;
+    const screenY = card.y - this.scroll.renderY;
+    this.deviceDownloadState = openDeviceDownload(this.deviceDownloadState, deviceIndex, dev.partitionImages);
+    this.deviceDownloadSourceRect = { x: card.x, y: screenY, w: card.w, h: card.h };
+    this.deviceDownloadSpring.snap(0);
+    this.deviceDownloadSpring.setTarget(1);
+    this.rebuildHitTargets();
+    this.syncDataAttributes();
+    this.wake(1.5);
+  }
+
+  private closeDeviceDownloadModal(): void {
+    if (!this.deviceDownloadState.open) return;
+    this.deviceDownloadSpring.setTarget(0);
     this.wake(1.2);
   }
 
@@ -793,7 +904,7 @@ export class YasvaraApp {
       this.scroll.renderY,
       this.layout,
       this.hitTargets,
-      this.modalCardIndex !== null,
+      this.isAnyModalOpen(),
       this.lastPinnedHeroY,
       this.lastArchVisible,
       this.lastArchPinY,
@@ -863,6 +974,17 @@ export class YasvaraApp {
         this.switchTheme(this.palette.seed, nextMode, cx, cy);
         break;
       }
+      case 'hero-title': {
+        const b = this.lastHeroDoodleBounds;
+        const normX = b ? (cx - b.x) / Math.max(1, b.w) : 0.5;
+        const normY = b ? (cy - b.y) / Math.max(1, b.h) : 0.5;
+        this.heroDoodleState = triggerHeroDoodleMorph(this.heroDoodleState, normX, normY);
+        this.heroDoodleMorphSpring.setTarget(this.heroDoodleMorphSpring.target + 1);
+        this.heroTitleBounceSpring.velocity = 9.2;
+        this.syncDataAttributes();
+        this.wake(1.8);
+        break;
+      }
       case 'hero-download':
         this.setTab('devices', true);
         break;
@@ -872,20 +994,23 @@ export class YasvaraApp {
       case 'sandbox-pentas':
         this.openSandbox('pentas');
         break;
-      case 'phone-flip-front': {
-        const turns = Math.round(this.phoneYawOffset.target / (Math.PI * 2));
-        this.phoneYawOffset.setTarget(turns * Math.PI * 2);
-        this.phonePitchOffset.setTarget(0.05);
-        this.wake(1.4);
+      case 'aosp-widget-rust': {
+        this.aospWidgetState = toggleRustWidget(this.aospWidgetState);
+        this.rustWidgetSpring.setTarget(this.aospWidgetState.rustActive ? 1 : 0);
+        this.syncDataAttributes();
+        this.wake(0.9);
         break;
       }
-      case 'phone-flip-back': {
-        const turns = Math.round((this.phoneYawOffset.target - Math.PI) / (Math.PI * 2));
-        this.phoneYawOffset.setTarget(turns * Math.PI * 2 + Math.PI - 0.22);
-        this.phonePitchOffset.setTarget(0.04);
-        this.wake(1.4);
+      case 'aosp-widget-framefx': {
+        this.aospWidgetState = toggleFramefxWidget(this.aospWidgetState);
+        this.framefxWidgetSpring.setTarget(this.aospWidgetState.framefxActive ? 1 : 0);
+        this.syncDataAttributes();
+        this.wake(0.9);
         break;
       }
+      case 'aosp-widget-qssi':
+        this.setTab('features', true);
+        break;
       case 'phone-drag':
         if (this.layout.breakpoint === 'mobile') {
           this.openSandbox('laras');
@@ -962,13 +1087,105 @@ export class YasvaraApp {
       case 'release-download': {
         const dev = this.devices[0];
         this.showToast(`Opening ${dev.name} (${dev.branch})`);
-        this.host.onOpenUrl(dev.downloadUrl);
+        this.host.onOpenUrl('https://github.com/Yasvara/android/tree/yasvara-17.0');
         break;
       }
       case 'release-copy-sha': {
         const dev = this.devices[0];
         this.host.onCopyText(dev.sha256);
         this.showToast('Copied repo init command');
+        break;
+      }
+      case 'device-modal-open': {
+        this.openDeviceDownloadModal(target.index ?? 0, target.rect);
+        break;
+      }
+      case 'device-modal-close':
+      case 'device-modal-backdrop':
+        this.closeDeviceDownloadModal();
+        break;
+      case 'device-modal-tab': {
+        const nextTab = target.index === 1 ? 'images' : 'zip';
+        if (this.deviceDownloadState.activeTab !== nextTab) {
+          this.deviceDownloadState = setDeviceDownloadTab(this.deviceDownloadState, nextTab);
+          this.rebuildHitTargets();
+          this.syncDataAttributes();
+          this.wake(0.8);
+        }
+        break;
+      }
+      case 'device-zip-download': {
+        const dev = this.devices[this.deviceDownloadState.deviceIndex] ?? this.devices[0];
+        this.showToast(`Downloading ${dev.zipArtifact.filename} (${dev.zipArtifact.sizeLabel})`);
+        this.host.onOpenUrl(dev.zipArtifact.downloadUrl);
+        break;
+      }
+      case 'device-zip-copy-sha': {
+        const dev = this.devices[this.deviceDownloadState.deviceIndex] ?? this.devices[0];
+        this.host.onCopyText(dev.zipArtifact.sha256);
+        this.showToast('Copied ZIP SHA-256 checksum');
+        break;
+      }
+      case 'device-zip-copy-sideload': {
+        const dev = this.devices[this.deviceDownloadState.deviceIndex] ?? this.devices[0];
+        this.host.onCopyText(dev.zipArtifact.sideloadCmd);
+        this.showToast('Copied adb sideload command');
+        break;
+      }
+      case 'device-img-preset': {
+        const dev = this.devices[this.deviceDownloadState.deviceIndex] ?? this.devices[0];
+        const preset = IMAGE_PRESET_SPECS[target.index ?? 0];
+        if (preset) {
+          this.deviceDownloadState = applyImagePreset(
+            this.deviceDownloadState,
+            preset.id,
+            dev.partitionImages,
+          );
+          this.syncDataAttributes();
+          this.wake(0.6);
+        }
+        break;
+      }
+      case 'device-img-toggle': {
+        const dev = this.devices[this.deviceDownloadState.deviceIndex] ?? this.devices[0];
+        const img = dev.partitionImages[target.index ?? -1];
+        if (img) {
+          this.deviceDownloadState = togglePartitionImage(this.deviceDownloadState, img.id);
+          this.syncDataAttributes();
+          this.wake(0.6);
+        }
+        break;
+      }
+      case 'device-img-copy-cmd': {
+        const dev = this.devices[this.deviceDownloadState.deviceIndex] ?? this.devices[0];
+        const summary = computeSelectedImagesSummary(
+          this.deviceDownloadState.selectedImageIds,
+          dev.partitionImages,
+        );
+        if (summary.count === 0) {
+          this.showToast('Select at least 1 partition image first');
+        } else {
+          this.host.onCopyText(summary.fastbootScript);
+          this.showToast(`Copied fastboot command for ${summary.count} image${summary.count > 1 ? 's' : ''}`);
+        }
+        break;
+      }
+      case 'device-img-download': {
+        const dev = this.devices[this.deviceDownloadState.deviceIndex] ?? this.devices[0];
+        const summary = computeSelectedImagesSummary(
+          this.deviceDownloadState.selectedImageIds,
+          dev.partitionImages,
+        );
+        if (summary.count === 0) {
+          this.showToast('Select at least 1 partition image to download');
+        } else {
+          const preview =
+            summary.filenames.length <= 3
+              ? summary.filenames.join(', ')
+              : `${summary.filenames.slice(0, 2).join(', ')} +${summary.filenames.length - 2} more`;
+          this.showToast(`Downloading ${summary.count} image${summary.count > 1 ? 's' : ''}: ${preview}`);
+          this.host.onOpenUrl(summary.count === 1 && summary.primaryUrl ? summary.primaryUrl : dev.downloadUrl);
+        }
         break;
       }
       case 'feature-search':
@@ -1047,11 +1264,15 @@ export class YasvaraApp {
 
   private handleKeyDown(key: string, shiftKey: boolean): boolean {
     this.skipBootIfRunning();
+    if (key === 'Escape' && this.deviceDownloadState.open) {
+      this.closeDeviceDownloadModal();
+      return true;
+    }
     if (key === 'Escape' && this.modalCardIndex !== null) {
       this.closeBentoModal();
       return true;
     }
-    if (this.modalCardIndex !== null) return false;
+    if (this.isAnyModalOpen()) return false;
 
     if (this.activeTab === 'features' && this.featureSearchFocused) {
       if (key === 'Escape') {
@@ -1152,7 +1373,31 @@ export class YasvaraApp {
     if (this.wave.step(dt)) active = true;
     if (this.modeIconSpring.step(dt, this.reducedMotion)) active = true;
     if (this.brandBounceSpring.step(dt, this.reducedMotion)) active = true;
+    if (this.heroTitleBounceSpring.step(dt, this.reducedMotion)) active = true;
+    if (this.heroDoodleMorphSpring.step(dt, this.reducedMotion)) active = true;
     if (this.glassMenuSpring.step(dt, this.reducedMotion)) active = true;
+    if (this.activeTab === 'home' && !this.sandbox.open) {
+      const hHover = this.getHoverSpring('hero-title').value;
+      const b = this.lastHeroDoodleBounds;
+      const cursorPxX = this.pointerNormX * this.viewportW;
+      const cursorPxY = this.pointerNormY * this.viewportH;
+      const targetCx = b ? clamp((cursorPxX - (b.x + b.w * 0.5)) / Math.max(120, b.w * 0.7), -1, 1) : 0;
+      const targetCy = b ? clamp((cursorPxY - (b.y + b.h * 0.5)) / Math.max(90, b.h * 1.1), -1, 1) : 0;
+      const doodleActive = stepHeroDoodleState(
+        this.heroDoodleState,
+        dt,
+        hHover,
+        this.parallax.pointerAlpha > 0.05 ? targetCx : 0,
+        this.parallax.pointerAlpha > 0.05 ? targetCy : 0,
+        this.reducedMotion,
+      );
+      if (
+        doodleActive &&
+        (!this.isSoftwareGl || hHover > 0.02 || this.heroDoodleState.pulseAge < 1.45)
+      ) {
+        active = true;
+      }
+    }
     if (stepParallaxState(this.parallax, dt, this.reducedMotion)) active = true;
     if (this.tabRevealProgress < 1) {
       this.tabRevealProgress = this.reducedMotion ? 1 : Math.min(1, this.tabRevealProgress + dt * 2.4);
@@ -1161,6 +1406,8 @@ export class YasvaraApp {
     if (this.phoneYawOffset.step(dt, this.reducedMotion)) active = true;
     if (this.phonePitchOffset.step(dt, this.reducedMotion)) active = true;
     if (this.backdropTabSpring.step(dt, this.reducedMotion)) active = true;
+    if (this.rustWidgetSpring.step(dt, this.reducedMotion)) active = true;
+    if (this.framefxWidgetSpring.step(dt, this.reducedMotion)) active = true;
 
     const choreo = computeScrollChoreography(this.scroll.y, this.viewportH, this.layout.bounds);
     this.lastChoreo = choreo;
@@ -1207,13 +1454,26 @@ export class YasvaraApp {
       active = true;
     }
 
+    if (this.deviceDownloadState.open) {
+      if (this.deviceDownloadSpring.step(dt, this.reducedMotion)) {
+        active = true;
+      } else if (this.deviceDownloadSpring.target === 0 && this.deviceDownloadSpring.value < 0.01) {
+        this.deviceDownloadState = closeDeviceDownload(this.deviceDownloadState);
+        this.deviceDownloadSourceRect = null;
+        this.rebuildHitTargets();
+        this.syncDataAttributes();
+      }
+    }
+
     if (this.modalCardIndex !== null) {
       if (this.modalSpring.step(dt, this.reducedMotion)) {
         active = true;
       } else if (this.modalSpring.target === 0 && this.modalSpring.value < 0.01) {
         this.modalCardIndex = null;
         this.modalSourceRect = null;
+        this.modalSourceShaderRect = null;
         this.rebuildHitTargets();
+        this.syncDataAttributes();
       }
       if (this.modalShaderPulse > 0.01) {
         this.modalShaderPulse = Math.max(0, this.modalShaderPulse - dt * 1.4);
@@ -1676,7 +1936,7 @@ export class YasvaraApp {
       const hx = hl.x;
       const hy = hl.y + heroOffsetY;
 
-      // Clean PixelOS-inspired Editorial Headline (zero unnecessary eyebrow kicker!)
+      // Material 3 Expressive Kinetic Title Doodle (6 pure-SDF sculpted layers framed cleanly behind Yasvara AOSP!)
       const headStyle: TextStyle = {
         family: 'sans',
         weight: 700,
@@ -1684,9 +1944,45 @@ export class YasvaraApp {
         letterSpacing: bp === 'desktop' ? -2.2 : -1.4,
       };
       const headY = bp === 'mobile' ? hy : hy + 18;
-      this.drawYasvaraWordmark(hx, headY, headStyle, 'asvara AOSP', p.primary, p.onSurface);
-
       const subY = bp === 'desktop' ? hy + 106 : bp === 'tablet' ? hy + 88 : hy + 56;
+      const wordmarkWidth =
+        headStyle.size * 0.78 * 0.85 - headStyle.size * 0.088 + this.text.measureWidth('asvara AOSP', headStyle);
+      const doodleBounds = computeHeroDoodleBounds(hx, headY, headStyle.size, wordmarkWidth, subY);
+      this.lastHeroDoodleBounds = doodleBounds;
+
+      const heroTitleHover = this.getHoverSpring('hero-title').value;
+      const heroTitleBounce = clamp(this.heroTitleBounceSpring.value, -0.3, 1.35);
+      drawCalls += this.heroDoodle.render(
+        doodleBounds,
+        headStyle.size,
+        w,
+        h,
+        this.heroDoodleState.spinAngle,
+        this.heroDoodleState.wavePhase,
+        this.heroDoodleMorphSpring.value,
+        heroTitleHover,
+        this.heroDoodleState.pulseAge,
+        this.heroDoodleState.pulseOriginX,
+        this.heroDoodleState.pulseOriginY,
+        this.heroDoodleState.cursorNormX,
+        this.heroDoodleState.cursorNormY,
+        p,
+      );
+      activeShaders++;
+
+      this.drawYasvaraWordmark(
+        hx,
+        headY,
+        headStyle,
+        'asvara AOSP',
+        p.primary,
+        p.onSurface,
+        undefined,
+        1 + heroTitleHover * 0.08 + heroTitleBounce * 0.18,
+        -heroTitleHover * 1.4 - heroTitleBounce * 4.2,
+        heroTitleHover * 2.0 + Math.max(0, heroTitleBounce) * 2.4,
+      );
+
       this.text.drawWrappedText(
         HERO_SPEC.subline,
         hx,
@@ -1769,120 +2065,206 @@ export class YasvaraApp {
         );
       }
 
-      // Desktop/Tablet Animated WebGL2 Rust Build + Vulkan + QSSI Stack Strip (public & device-agnostic)
-      const psLedger = this.layout.hero.proofStrip;
-      if (psLedger) {
-        const ly = psLedger.y + heroOffsetY;
-        const rustAngle = this.reducedMotion ? 0.35 : this.elapsedSec * 0.85;
-        const stackItems: readonly { icon: SdfIconId; param: number; title: string; sub: string; accent: boolean }[] = [
-          { icon: SdfIconId.RustGear, param: rustAngle, title: 'Rust Native', sub: 'Full core build', accent: true },
-          { icon: SdfIconId.Vulkan, param: 0, title: 'Vulkan framefx', sub: 'In-process hook', accent: false },
-          { icon: SdfIconId.Android, param: 0, title: 'QSSI 17.0', sub: 'Android 17 base', accent: false },
-        ];
-        const colW = Math.floor(psLedger.w / stackItems.length);
-        for (let i = 0; i < stackItems.length; i++) {
-          const item = stackItems[i];
-          const mx = psLedger.x + i * colW;
-          const iconBox = 36;
+      // Cohesive AOSP Android 17 Quick Settings + System Status Widget Cluster (matches Kaca Glass M3 system)
+      const aw = this.layout.hero.aospWidgets;
+      if (aw) {
+        const copy = getAospWidgetCopy(this.aospWidgetState);
+        const isTablet = bp === 'tablet';
+        const wellSize = isTablet ? 32 : 36;
+        const rustActiveVal = clamp(this.rustWidgetSpring.value, 0, 1);
+        const framefxActiveVal = clamp(this.framefxWidgetSpring.value, 0, 1);
+        const rustHover = this.getHoverSpring('aosp-widget-rust').value;
+        const framefxHover = this.getHoverSpring('aosp-widget-framefx').value;
+        const qssiHover = this.getHoverSpring('aosp-widget-qssi').value;
+        const rustAngle =
+          this.reducedMotion || !this.aospWidgetState.rustActive ? 0.35 : this.elapsedSec * 0.72;
+
+        // Row 1: Two Interactive Android 17 Morphing Quick Settings Tiles (Pill ON <-> Squircle OFF)
+        const qsTiles = [
+          {
+            id: 'aosp-widget-rust',
+            rect: aw.rustTile,
+            activeVal: rustActiveVal,
+            hover: rustHover,
+            icon: SdfIconId.RustGear,
+            iconSize: isTablet ? 18 : 20,
+            iconParam: rustAngle,
+            title: copy.rustTitle,
+            sub: copy.rustSub,
+          },
+          {
+            id: 'aosp-widget-framefx',
+            rect: aw.framefxTile,
+            activeVal: framefxActiveVal,
+            hover: framefxHover,
+            icon: SdfIconId.Vulkan,
+            iconSize: isTablet ? 16 : 18,
+            iconParam: 0,
+            title: copy.framefxTitle,
+            sub: copy.framefxSub,
+          },
+        ] as const;
+
+        for (let i = 0; i < qsTiles.length; i++) {
+          const tile = qsTiles[i];
+          const tr = tile.rect;
+          const ty = tr.y + heroOffsetY;
+          const isOn = tile.activeVal > 0.5;
+          const tileRadius = computeQsTileCornerRadius(tr.h, tile.activeVal, tile.hover);
+          const tileFill = isOn
+            ? tile.hover > 0.2
+              ? p.secondaryContainer
+              : p.primaryContainer
+            : tile.hover > 0.2
+              ? p.surfaceContainerHighest
+              : p.surfaceContainerHigh;
+          const tileStroke = isOn
+            ? withAlpha(p.primary, 0.26)
+            : withAlpha(p.outlineVariant, 0.45);
+
+          this.pushInteractivePill(
+            tile.id,
+            tr.x,
+            ty,
+            tr.w,
+            tr.h,
+            tileRadius,
+            tileFill,
+            tileStroke,
+            1,
+            isOn ? 0.76 : 0.94,
+          );
+
+          const wx = tr.x + (isTablet ? 11 : 13);
+          const wy = ty + Math.round((tr.h - wellSize) * 0.5);
           this.sdf.push({
-            x: mx,
-            y: ly + 4,
-            w: iconBox,
-            h: iconBox,
-            radius: 12,
-            fill: item.accent ? p.primaryContainer : p.surfaceContainerHigh,
-            glass: item.accent ? 0.65 : 0.96,
+            x: wx,
+            y: wy,
+            w: wellSize,
+            h: wellSize,
+            radius: lerp(11, wellSize * 0.5, tile.activeVal),
+            fill: isOn ? p.primary : p.surfaceContainerHighest,
+            glass: isOn ? 0.12 : 0.55,
           });
           this.sdf.pushIcon(
-            item.icon,
-            mx + iconBox * 0.5,
-            ly + 4 + iconBox * 0.5,
-            item.accent ? 22 : 18,
-            item.accent ? p.primary : p.onSurfaceVariant,
-            item.param,
+            tile.icon,
+            wx + wellSize * 0.5,
+            wy + wellSize * 0.5,
+            tile.iconSize,
+            isOn ? p.onPrimary : p.onSurfaceVariant,
+            tile.iconParam,
           );
-          const tx = mx + iconBox + 10;
-          const tw = Math.max(60, colW - iconBox - 16);
+
+          const tx = wx + wellSize + 10;
+          const tw = Math.max(60, tr.x + tr.w - tx - 14);
           this.text.drawText(
-            item.title,
+            tile.title,
             tx,
-            ly + 5,
-            { family: 'sans', weight: 700, size: 13.5 },
-            p.onSurface,
+            ty + (isTablet ? 13 : 15),
+            { family: 'sans', weight: 700, size: isTablet ? 12.5 : 13.5 },
+            isOn ? p.onPrimaryContainer : p.onSurface,
             'left',
             tw,
           );
           this.text.drawText(
-            item.sub,
+            tile.sub,
             tx,
-            ly + 23,
-            { family: 'sans', weight: 400, size: 11.5 },
-            p.onSurfaceVariant,
+            ty + (isTablet ? 33 : 36),
+            { family: 'sans', weight: 500, size: isTablet ? 10.5 : 11.5 },
+            isOn ? withAlpha(p.onPrimaryContainer, 0.80) : p.onSurfaceVariant,
             'left',
             tw,
           );
         }
+
+        // Row 2: Full-width Android 17 AOSP "At a Glance" System Info Widget (QSSI 17.0)
+        const qw = aw.qssiWidget;
+        const qy = qw.y + heroOffsetY;
+        const qRadius = lerp(24, 28, qssiHover);
+        this.pushInteractivePill(
+          'aosp-widget-qssi',
+          qw.x,
+          qy,
+          qw.w,
+          qw.h,
+          qRadius,
+          qssiHover > 0.2 ? p.primaryContainer : p.surfaceContainerHigh,
+          qssiHover > 0.2 ? withAlpha(p.primary, 0.30) : withAlpha(p.outlineVariant, 0.45),
+          1,
+          qssiHover > 0.2 ? 0.78 : 0.94,
+        );
+
+        const badgeSize = isTablet ? 34 : 38;
+        const bx = qw.x + 14;
+        const by = qy + Math.round((qw.h - badgeSize) * 0.5);
+        this.sdf.push({
+          x: bx,
+          y: by,
+          w: badgeSize,
+          h: badgeSize,
+          shapeType: SdfShapeType.ExpressiveMorph,
+          morphFactor: 0.42,
+          extra0: this.reducedMotion ? 0 : this.elapsedSec * 0.14,
+          fill: qssiHover > 0.2 ? p.primary : p.secondaryContainer,
+        });
+        this.sdf.pushIcon(
+          SdfIconId.Android,
+          bx + badgeSize * 0.5,
+          by + badgeSize * 0.5,
+          isTablet ? 16 : 18,
+          qssiHover > 0.2 ? p.onPrimary : p.onSecondaryContainer,
+        );
+
+        const chipW = isTablet ? 78 : 88;
+        const chipH = 30;
+        const chipX = qw.x + qw.w - chipW - 14;
+        const chipY = qy + Math.round((qw.h - chipH) * 0.5);
+        this.sdf.push({
+          x: chipX,
+          y: chipY,
+          w: chipW,
+          h: chipH,
+          radius: chipH * 0.5,
+          fill: qssiHover > 0.2 ? p.primary : p.surfaceContainerHighest,
+          glass: qssiHover > 0.2 ? 0.18 : 0.65,
+        });
+        this.text.drawText(
+          copy.qssiChip,
+          chipX + 12,
+          chipY + 8,
+          { family: 'mono', weight: 700, size: isTablet ? 10.5 : 11 },
+          qssiHover > 0.2 ? p.onPrimary : p.onSurfaceVariant,
+          'left',
+        );
+        this.sdf.pushIcon(
+          SdfIconId.ChevronRight,
+          chipX + chipW - 13,
+          chipY + chipH * 0.5,
+          10,
+          qssiHover > 0.2 ? p.onPrimary : p.onSurfaceVariant,
+        );
+
+        const qtx = bx + badgeSize + 12;
+        const qtw = Math.max(80, chipX - qtx - 10);
+        this.text.drawText(
+          copy.qssiTitle,
+          qtx,
+          qy + (isTablet ? 14 : 16),
+          { family: 'sans', weight: 700, size: isTablet ? 13 : 14 },
+          qssiHover > 0.2 ? p.onPrimaryContainer : p.onSurface,
+          'left',
+          qtw,
+        );
+        this.text.drawText(
+          copy.qssiSub,
+          qtx,
+          qy + (isTablet ? 35 : 38),
+          { family: 'sans', weight: 400, size: isTablet ? 11 : 12 },
+          qssiHover > 0.2 ? withAlpha(p.onPrimaryContainer, 0.82) : p.onSurfaceVariant,
+          'left',
+          qtw,
+        );
       }
-
-      // Open PixelOS-style floating 3D POCO F7 Cyber Silver (no heavy card box trapping the phone!)
-      // Compact floating M3 segmented [ Front | Back ] 3D flip toggle neatly aligned top-right
-      const currentTotalYaw = lerp(-0.26, 0.34, choreo.heroProgress) + this.phoneYawOffset.value;
-      const showingBack = Math.cos(currentTotalYaw) < 0;
-      const fBtn = this.layout.hero.phoneFlipFrontBtn;
-      const bBtn = this.layout.hero.phoneFlipBackBtn;
-      const fY = fBtn.y + heroOffsetY;
-      const fHover = this.getHoverSpring('phone-flip-front').value;
-      const bHover = this.getHoverSpring('phone-flip-back').value;
-      const segOuterR = fBtn.h * 0.5;
-      const segInnerR = 5;
-
-      this.pushInteractiveCorners(
-        'phone-flip-front',
-        fBtn.x,
-        fY,
-        fBtn.w,
-        fBtn.h,
-        segOuterR,
-        showingBack ? segInnerR : lerp(segInnerR, 9, fHover),
-        showingBack ? segInnerR : lerp(segInnerR, 9, fHover),
-        segOuterR,
-        !showingBack ? p.primary : fHover > 0.2 ? p.surfaceContainerHighest : p.surfaceContainerHigh,
-        undefined,
-        0,
-        !showingBack ? 0.28 : 0.95,
-      );
-      this.text.drawText(
-        'Front',
-        fBtn.x + fBtn.w * 0.5,
-        fY + Math.round((fBtn.h - 13) * 0.5),
-        { family: 'sans', weight: 600, size: 11.5 },
-        !showingBack ? p.onPrimary : p.onSurfaceVariant,
-        'center',
-      );
-
-      this.pushInteractiveCorners(
-        'phone-flip-back',
-        bBtn.x,
-        fY,
-        bBtn.w,
-        bBtn.h,
-        showingBack ? lerp(segInnerR, 9, bHover) : segInnerR,
-        segOuterR,
-        segOuterR,
-        showingBack ? lerp(segInnerR, 9, bHover) : segInnerR,
-        showingBack ? p.primary : bHover > 0.2 ? p.surfaceContainerHighest : p.surfaceContainerHigh,
-        undefined,
-        0,
-        showingBack ? 0.28 : 0.95,
-      );
-      this.text.drawText(
-        'Back',
-        bBtn.x + bBtn.w * 0.5,
-        fY + Math.round((bBtn.h - 13) * 0.5),
-        { family: 'sans', weight: 600, size: 11.5 },
-        showingBack ? p.onPrimary : p.onSurfaceVariant,
-        'center',
-      );
 
       // Connected Dual-Demo Dock inside bottom of Showcase Card: [ Laras Studio | Pentas HUD ]
       const sb = this.layout.hero.sandboxBtn;
@@ -1996,11 +2378,18 @@ export class YasvaraApp {
       }
     }
 
+    // Active modal transition progress (0 = idle, 1 = modal centered):
+    // Non-selected background cards & sections radially fly away and fade cleanly out!
+    const bentoModalT = this.modalCardIndex !== null ? clamp(this.modalSpring.value, 0, 1) : 0;
+    const deviceModalT = this.deviceDownloadState.open ? clamp(this.deviceDownloadSpring.value, 0, 1) : 0;
+    const modalFocusT = Math.max(bentoModalT, deviceModalT);
+
     // ---- FEATURES TAB: framefx VULKAN PIPELINE (Lapis · Luwes · Kelir · Lepas) ----
     const archPinMax = Math.max(0, this.layout.bounds.archEnd - this.layout.bounds.archStart - h);
     const archPinScroll = clamp(sy - this.layout.bounds.archStart, 0, archPinMax);
-    const archOffsetY = this.layout.bounds.archStart + archPinScroll - sy;
-    const archVisible = tab === 'features' && !filteringFeatures && archOffsetY > -h * 0.9 && archOffsetY < h * 0.98;
+    const archOffsetY = this.layout.bounds.archStart + archPinScroll - sy - bentoModalT * 140;
+    const archVisible =
+      tab === 'features' && !filteringFeatures && bentoModalT < 0.65 && archOffsetY > -h * 0.9 && archOffsetY < h * 0.98;
     this.lastArchVisible = archVisible;
     this.lastArchPinY = archOffsetY;
 
@@ -2017,8 +2406,9 @@ export class YasvaraApp {
     // ---- FEATURES TAB: RUST NATIVE CORE & PRIVACY ----
     const privPinMax = Math.max(0, this.layout.bounds.privacyEnd - this.layout.bounds.privacyStart - h);
     const privPinScroll = clamp(sy - this.layout.bounds.privacyStart, 0, privPinMax);
-    const privOffsetY = this.layout.bounds.privacyStart + privPinScroll - sy;
-    const privVisible = tab === 'features' && !filteringFeatures && privOffsetY > -h * 0.9 && privOffsetY < h * 0.98;
+    const privOffsetY = this.layout.bounds.privacyStart + privPinScroll - sy - bentoModalT * 140;
+    const privVisible =
+      tab === 'features' && !filteringFeatures && bentoModalT < 0.65 && privOffsetY > -h * 0.9 && privOffsetY < h * 0.98;
     this.lastPrivacyVisible = privVisible;
     this.lastPrivacyPinY = privOffsetY;
 
@@ -2036,69 +2426,105 @@ export class YasvaraApp {
     const bentoTopScreen = this.layout.bento.headerY - sy;
     const bentoBottomScreen = this.layout.bounds.bentoEnd - sy;
     const bentoVisible = tab === 'features' && !filteringFeatures && bentoBottomScreen > -40 && bentoTopScreen < h + 40;
-    const visibleBentoShaders: { index: number; rect: Rect }[] = [];
+    const visibleBentoShaders: { index: number; rect: Rect; alpha: number }[] = [];
 
     if (bentoVisible) {
       const titleStyle = bp === 'mobile' ? FONT_SECTION_TITLE_SM : FONT_SECTION_TITLE;
-      this.text.drawText('Subsystems', this.layout.contentX, bentoTopScreen, titleStyle, p.onSurface);
+      const hdrFly = computeBackgroundFlyAway(
+        { x: this.layout.contentX, y: bentoTopScreen, w: 320, h: 42 },
+        w,
+        h,
+        bentoModalT,
+        0.95,
+      );
+      if (hdrFly.visible) {
+        this.text.drawText(
+          'Subsystems',
+          this.layout.contentX + hdrFly.dx,
+          bentoTopScreen + hdrFly.dy,
+          titleStyle,
+          withAlpha(p.onSurface, hdrFly.alpha),
+        );
+      }
 
       for (let i = 0; i < BENTO_SUBSYSTEMS.length; i++) {
+        // Hide the clicked source card in its grid slot while it flies to center!
+        if (this.modalCardIndex === i && bentoModalT > 0.005) continue;
+
         const sub = BENTO_SUBSYSTEMS[i];
         const card = this.layout.bento.cards[i];
         const cy = card.rect.y - sy;
         if (cy + card.rect.h < -20 || cy > h + 20) continue;
 
         const hover = this.getHoverSpring(`bento-${sub.id}`).value;
+        const origRect: Rect = {
+          x: card.rect.x,
+          y: cy - hover * 3,
+          w: card.rect.w,
+          h: card.rect.h,
+        };
+        const fly = computeBackgroundFlyAway(origRect, w, h, bentoModalT, 1.08);
+        if (!fly.visible) continue;
+
+        const fr = fly.rect;
+        const fa = fly.alpha;
+        const baseFill = hover > 0.2 ? p.surfaceContainerHigh : p.surfaceContainer;
         this.pushInteractivePill(
           `bento-${sub.id}`,
-          card.rect.x,
-          cy - hover * 3,
-          card.rect.w,
-          card.rect.h,
-          30,
-          hover > 0.2 ? p.surfaceContainerHigh : p.surfaceContainer,
-          p.outlineVariant,
+          fr.x,
+          fr.y,
+          fr.w,
+          fr.h,
+          30 * fly.scale,
+          withAlpha(baseFill, baseFill[3] * fa),
+          withAlpha(p.outlineVariant, 0.5 * fa),
           0,
+          0.94 * fa,
         );
 
+        const origShaderRect: Rect = {
+          x: card.shaderRect.x,
+          y: card.shaderRect.y - sy - hover * 3,
+          w: card.shaderRect.w,
+          h: card.shaderRect.h,
+        };
+        const movedShaderRect = transformChildWithFlyAway(origShaderRect, origRect, fly);
         visibleBentoShaders.push({
           index: sub.shaderIndex,
-          rect: {
-            x: card.shaderRect.x,
-            y: card.shaderRect.y - sy - hover * 3,
-            w: card.shaderRect.w,
-            h: card.shaderRect.h,
-          },
+          rect: movedShaderRect,
+          alpha: fa,
         });
 
-        const textTop = cy + card.shaderRect.h + 26 - hover * 3;
-        this.text.drawText(sub.title, card.rect.x + 20, textTop, FONT_CARD_TITLE, p.onSurface);
+        const padX = 20 * fly.scale;
+        const textTop = movedShaderRect.y + movedShaderRect.h + 14 * fly.scale;
+        this.text.drawText(sub.title, fr.x + padX, textTop, FONT_CARD_TITLE, withAlpha(p.onSurface, fa));
         // M3 Expressive Squircle Disclosure Action Button
-        const discSize = 32;
-        const discX = card.rect.x + card.rect.w - 18 - discSize;
-        const discY = textTop - 4;
+        const discSize = 32 * fly.scale;
+        const discX = fr.x + fr.w - 18 * fly.scale - discSize;
+        const discY = textTop - 4 * fly.scale;
+        const discFill = hover > 0.2 ? p.primary : p.surfaceContainerHighest;
         this.sdf.push({
           x: discX,
           y: discY,
           w: discSize,
           h: discSize,
-          radius: lerp(11, 16, hover),
-          fill: hover > 0.2 ? p.primary : p.surfaceContainerHighest,
+          radius: lerp(11, 16, hover) * fly.scale,
+          fill: withAlpha(discFill, discFill[3] * fa),
         });
         this.sdf.pushIcon(
           SdfIconId.ChevronRight,
           discX + discSize * 0.5,
           discY + discSize * 0.5,
-          12,
-          hover > 0.2 ? p.onPrimary : p.onSurfaceVariant,
+          12 * fly.scale,
+          withAlpha(hover > 0.2 ? p.onPrimary : p.onSurfaceVariant, fa),
         );
         this.text.drawWrappedText(
           sub.shortSpec,
-          card.rect.x + 20,
-          textTop + 28,
-          card.rect.w - 40,
+          fr.x + padX,
+          textTop + 28 * fly.scale,
+          Math.max(80, fr.w - padX * 2),
           FONT_BODY_SM,
-          p.onSurfaceVariant,
+          withAlpha(p.onSurfaceVariant, fa),
           1.42,
           2,
         );
@@ -2109,166 +2535,177 @@ export class YasvaraApp {
     const lepasTopScreen = this.layout.lepasGames.headerY - sy;
     const lepasBotScreen = this.layout.lepasGames.endY - sy;
     if (tab === 'devices' && lepasBotScreen > -40 && lepasTopScreen < h + 40) {
-      const titleStyle = bp === 'mobile' ? FONT_SECTION_TITLE_SM : FONT_SECTION_TITLE;
-      this.text.drawText('Lepas 120 FPS Support', this.layout.contentX, lepasTopScreen, titleStyle, p.onSurface);
-      if (bp === 'mobile') {
-        this.text.drawText(
-          'Structural heap fingerprinting · No per-game offsets',
-          this.layout.contentX,
-          lepasTopScreen + 32,
-          FONT_MONO_SM,
-          p.onSurfaceVariant,
-          'left',
-          this.layout.contentW,
-        );
-      } else {
-        this.text.drawText(
-          'Structural heap fingerprinting  ·  No per-game offsets',
-          this.layout.contentX + this.layout.contentW,
-          lepasTopScreen + 12,
-          FONT_MONO_SM,
-          p.onSurfaceVariant,
-          'right',
-        );
-      }
-
       const tr = this.layout.lepasGames.tableRect;
       const hr = this.layout.lepasGames.headerRow;
       const ty = tr.y - sy;
       const hyRow = hr.y - sy;
+      const lepasOrigRect: Rect = { x: tr.x, y: ty, w: tr.w, h: tr.h };
+      const lepasFly = computeBackgroundFlyAway(lepasOrigRect, w, h, deviceModalT, 1.02);
 
-      // Unified Material 3 Table Surface with Kaca Glass Optics
-      this.sdf.push({
-        x: tr.x,
-        y: ty,
-        w: tr.w,
-        h: tr.h,
-        radius: 24,
-        borderWidth: 1,
-        fill: p.surfaceContainerLow,
-        stroke: withAlpha(p.outlineVariant, 0.55),
-        glass: 1.0,
-      });
-
-      // Tonal Table Header Row
-      this.sdf.push({
-        x: hr.x,
-        y: hyRow,
-        w: hr.w,
-        h: hr.h,
-        shapeType: SdfShapeType.PerCornerRect,
-        extra0: 24,
-        extra1: 24,
-        extra2: 0,
-        extra3: 0,
-        fill: p.surfaceContainer,
-        glass: 0.55,
-      });
-
-      const padX = bp === 'mobile' ? 16 : 24;
-      const hdrFont: TextStyle = { family: 'sans', weight: 700, size: 12 };
-      const hdrTextY = hyRow + Math.round((hr.h - 12) * 0.5);
-      this.text.drawText('GAME', hr.x + padX, hdrTextY, hdrFont, p.onSurfaceVariant);
-      if (bp !== 'mobile') {
-        this.text.drawText('ENGINE', hr.x + Math.round(hr.w * 0.42), hdrTextY, hdrFont, p.onSurfaceVariant);
-        this.text.drawText('METHOD', hr.x + Math.round(hr.w * 0.64), hdrTextY, hdrFont, p.onSurfaceVariant);
-      }
-      this.text.drawText('CAP', hr.x + hr.w - padX, hdrTextY, hdrFont, p.onSurfaceVariant, 'right');
-
-      for (let i = 0; i < LEPAS_SUPPORTED_GAMES.length; i++) {
-        const game = LEPAS_SUPPORTED_GAMES[i];
-        const row = this.layout.lepasGames.rows[i];
-        if (!row) continue;
-        const ry = row.y - sy;
-        if (ry + row.h < -30 || ry > h + 30) continue;
-
-        const isUniversal = Boolean(game.universal);
-        const isLast = i === LEPAS_SUPPORTED_GAMES.length - 1;
-        if (isUniversal) {
-          this.sdf.push({
-            x: row.x + 1,
-            y: ry,
-            w: row.w - 2,
-            h: row.h,
-            fill: withAlpha(p.primaryContainer, 0.48),
-          });
-        }
-        // Crisp inset 1px table row divider (respects curved Liquid Glass bevel rim)
-        this.sdf.push({
-          x: row.x + 18,
-          y: ry,
-          w: row.w - 36,
-          h: 1,
-          fill: withAlpha(p.outlineVariant, 0.34),
-        });
-        if (isLast) {
-          // keep clean bottom edge inside table border
-        }
-
+      if (lepasFly.visible) {
+        const la = lepasFly.alpha;
+        const titleStyle = bp === 'mobile' ? FONT_SECTION_TITLE_SM : FONT_SECTION_TITLE;
+        this.text.drawText(
+          'Lepas 120 FPS Support',
+          this.layout.contentX + lepasFly.dx,
+          lepasTopScreen + lepasFly.dy,
+          titleStyle,
+          withAlpha(p.onSurface, la),
+        );
         if (bp === 'mobile') {
           this.text.drawText(
-            game.title,
-            row.x + padX,
-            ry + 11,
-            { family: 'sans', weight: 600, size: 14.5 },
-            p.onSurface,
-            'left',
-            row.w - padX * 2 - 68,
-          );
-          this.text.drawText(
-            `${game.engine} · ${game.method}`,
-            row.x + padX,
-            ry + 31,
+            'Structural heap fingerprinting · No per-game offsets',
+            this.layout.contentX + lepasFly.dx,
+            lepasTopScreen + 32 + lepasFly.dy,
             FONT_MONO_SM,
-            p.onSurfaceVariant,
+            withAlpha(p.onSurfaceVariant, la),
             'left',
-            row.w - padX * 2 - 68,
-          );
-          this.text.drawText(
-            game.fps,
-            row.x + row.w - padX,
-            ry + Math.round((row.h - 13) * 0.5),
-            { family: 'mono', weight: 700, size: 13 },
-            p.primary,
-            'right',
+            this.layout.contentW,
           );
         } else {
-          const midY = ry + Math.round((row.h - 14) * 0.5);
           this.text.drawText(
-            game.title,
-            row.x + padX,
-            midY,
-            { family: 'sans', weight: isUniversal ? 700 : 600, size: 15 },
-            p.onSurface,
-            'left',
-            Math.round(row.w * 0.38),
-          );
-          this.text.drawText(
-            game.engine,
-            row.x + Math.round(row.w * 0.42),
-            midY + 1,
+            'Structural heap fingerprinting  ·  No per-game offsets',
+            this.layout.contentX + this.layout.contentW + lepasFly.dx,
+            lepasTopScreen + 12 + lepasFly.dy,
             FONT_MONO_SM,
-            p.onSurfaceVariant,
-            'left',
-            Math.round(row.w * 0.2),
-          );
-          this.text.drawText(
-            game.method,
-            row.x + Math.round(row.w * 0.64),
-            midY + 1,
-            FONT_BODY_SM,
-            p.onSurfaceVariant,
-            'left',
-            Math.round(row.w * 0.22),
-          );
-          this.text.drawText(
-            game.fps,
-            row.x + row.w - padX,
-            midY + 1,
-            { family: 'mono', weight: 700, size: 13.5 },
-            p.primary,
+            withAlpha(p.onSurfaceVariant, la),
             'right',
           );
+        }
+
+        const fTr = lepasFly.rect;
+        const fHr = transformChildWithFlyAway({ x: hr.x, y: hyRow, w: hr.w, h: hr.h }, lepasOrigRect, lepasFly);
+
+        // Unified Material 3 Table Surface with Kaca Glass Optics
+        this.sdf.push({
+          x: fTr.x,
+          y: fTr.y,
+          w: fTr.w,
+          h: fTr.h,
+          radius: 24 * lepasFly.scale,
+          borderWidth: 1,
+          fill: withAlpha(p.surfaceContainerLow, p.surfaceContainerLow[3] * la),
+          stroke: withAlpha(p.outlineVariant, 0.55 * la),
+          glass: 1.0 * la,
+        });
+
+        // Tonal Table Header Row
+        this.sdf.push({
+          x: fHr.x,
+          y: fHr.y,
+          w: fHr.w,
+          h: fHr.h,
+          shapeType: SdfShapeType.PerCornerRect,
+          extra0: 24 * lepasFly.scale,
+          extra1: 24 * lepasFly.scale,
+          extra2: 0,
+          extra3: 0,
+          fill: withAlpha(p.surfaceContainer, p.surfaceContainer[3] * la),
+          glass: 0.55 * la,
+        });
+
+        const padX = (bp === 'mobile' ? 16 : 24) * lepasFly.scale;
+        const hdrFont: TextStyle = { family: 'sans', weight: 700, size: 12 };
+        const hdrTextY = fHr.y + Math.round((fHr.h - 12) * 0.5);
+        this.text.drawText('GAME', fHr.x + padX, hdrTextY, hdrFont, withAlpha(p.onSurfaceVariant, la));
+        if (bp !== 'mobile') {
+          this.text.drawText('ENGINE', fHr.x + Math.round(fHr.w * 0.42), hdrTextY, hdrFont, withAlpha(p.onSurfaceVariant, la));
+          this.text.drawText('METHOD', fHr.x + Math.round(fHr.w * 0.64), hdrTextY, hdrFont, withAlpha(p.onSurfaceVariant, la));
+        }
+        this.text.drawText('CAP', fHr.x + fHr.w - padX, hdrTextY, hdrFont, withAlpha(p.onSurfaceVariant, la), 'right');
+
+        for (let i = 0; i < LEPAS_SUPPORTED_GAMES.length; i++) {
+          const game = LEPAS_SUPPORTED_GAMES[i];
+          const row = this.layout.lepasGames.rows[i];
+          if (!row) continue;
+          const ry = row.y - sy;
+          if (ry + row.h < -30 || ry > h + 30) continue;
+
+          const fRow = transformChildWithFlyAway({ x: row.x, y: ry, w: row.w, h: row.h }, lepasOrigRect, lepasFly);
+          const isUniversal = Boolean(game.universal);
+          if (isUniversal) {
+            this.sdf.push({
+              x: fRow.x + 1,
+              y: fRow.y,
+              w: fRow.w - 2,
+              h: fRow.h,
+              fill: withAlpha(p.primaryContainer, 0.48 * la),
+            });
+          }
+          // Crisp inset 1px table row divider (respects curved Liquid Glass bevel rim)
+          this.sdf.push({
+            x: fRow.x + 18,
+            y: fRow.y,
+            w: Math.max(0, fRow.w - 36),
+            h: 1,
+            fill: withAlpha(p.outlineVariant, 0.34 * la),
+          });
+
+          if (bp === 'mobile') {
+            this.text.drawText(
+              game.title,
+              fRow.x + padX,
+              fRow.y + 11 * lepasFly.scale,
+              { family: 'sans', weight: 600, size: 14.5 },
+              withAlpha(p.onSurface, la),
+              'left',
+              Math.max(60, fRow.w - padX * 2 - 68),
+            );
+            this.text.drawText(
+              `${game.engine} · ${game.method}`,
+              fRow.x + padX,
+              fRow.y + 31 * lepasFly.scale,
+              FONT_MONO_SM,
+              withAlpha(p.onSurfaceVariant, la),
+              'left',
+              Math.max(60, fRow.w - padX * 2 - 68),
+            );
+            this.text.drawText(
+              game.fps,
+              fRow.x + fRow.w - padX,
+              fRow.y + Math.round((fRow.h - 13) * 0.5),
+              { family: 'mono', weight: 700, size: 13 },
+              withAlpha(p.primary, la),
+              'right',
+            );
+          } else {
+            const midY = fRow.y + Math.round((fRow.h - 14) * 0.5);
+            this.text.drawText(
+              game.title,
+              fRow.x + padX,
+              midY,
+              { family: 'sans', weight: isUniversal ? 700 : 600, size: 15 },
+              withAlpha(p.onSurface, la),
+              'left',
+              Math.round(fRow.w * 0.38),
+            );
+            this.text.drawText(
+              game.engine,
+              fRow.x + Math.round(fRow.w * 0.42),
+              midY + 1,
+              FONT_MONO_SM,
+              withAlpha(p.onSurfaceVariant, la),
+              'left',
+              Math.round(fRow.w * 0.2),
+            );
+            this.text.drawText(
+              game.method,
+              fRow.x + Math.round(fRow.w * 0.64),
+              midY + 1,
+              FONT_BODY_SM,
+              withAlpha(p.onSurfaceVariant, la),
+              'left',
+              Math.round(fRow.w * 0.22),
+            );
+            this.text.drawText(
+              game.fps,
+              fRow.x + fRow.w - padX,
+              midY + 1,
+              { family: 'mono', weight: 700, size: 13.5 },
+              withAlpha(p.primary, la),
+              'right',
+            );
+          }
         }
       }
     }
@@ -2277,8 +2714,23 @@ export class YasvaraApp {
     const secTopScreen = this.layout.security.headerY - sy;
     const secBotScreen = this.layout.bounds.securityEnd - sy;
     if (tab === 'features' && !filteringFeatures && secBotScreen > -40 && secTopScreen < h + 40) {
-      const titleStyle = bp === 'mobile' ? FONT_SECTION_TITLE_SM : FONT_SECTION_TITLE;
-      this.text.drawText('Rule 0 & Security', this.layout.contentX, secTopScreen, titleStyle, p.onSurface);
+      const secHdrFly = computeBackgroundFlyAway(
+        { x: this.layout.contentX, y: secTopScreen, w: 360, h: 42 },
+        w,
+        h,
+        bentoModalT,
+        1.0,
+      );
+      if (secHdrFly.visible) {
+        const titleStyle = bp === 'mobile' ? FONT_SECTION_TITLE_SM : FONT_SECTION_TITLE;
+        this.text.drawText(
+          'Rule 0 & Security',
+          this.layout.contentX + secHdrFly.dx,
+          secTopScreen + secHdrFly.dy,
+          titleStyle,
+          withAlpha(p.onSurface, secHdrFly.alpha),
+        );
+      }
 
       const totalRows = SECURITY_ROWS.length;
       for (let i = 0; i < totalRows; i++) {
@@ -2287,40 +2739,45 @@ export class YasvaraApp {
         const ry = rr.rect.y - sy;
         if (ry + rr.rect.h < -40 || ry > h + 40) continue;
 
+        const rowFly = computeBackgroundFlyAway({ x: rr.rect.x, y: ry, w: rr.rect.w, h: rr.rect.h }, w, h, bentoModalT, 1.05);
+        if (!rowFly.visible) continue;
+        const fr = rowFly.rect;
+        const fa = rowFly.alpha;
+
         const isFirst = i === 0;
         const isLast = i === totalRows - 1;
-        const topR = isFirst ? 26 : 6;
-        const botR = isLast ? 26 : 6;
+        const topR = (isFirst ? 26 : 6) * rowFly.scale;
+        const botR = (isLast ? 26 : 6) * rowFly.scale;
         this.sdf.push({
-          x: rr.rect.x,
-          y: ry,
-          w: rr.rect.w,
-          h: rr.rect.h,
+          x: fr.x,
+          y: fr.y,
+          w: fr.w,
+          h: fr.h,
           shapeType: SdfShapeType.PerCornerRect,
           extra0: topR,
           extra1: topR,
           extra2: botR,
           extra3: botR,
-          fill: p.surfaceContainerLow,
-          glass: 0.96,
+          fill: withAlpha(p.surfaceContainerLow, p.surfaceContainerLow[3] * fa),
+          glass: 0.96 * fa,
         });
 
-        const pad = bp === 'mobile' ? 18 : 24;
-        this.text.drawText(row.domain, rr.rect.x + pad, ry + 18, { family: 'sans', weight: 600, size: 15.5 }, p.onSurface);
+        const pad = (bp === 'mobile' ? 18 : 24) * rowFly.scale;
+        this.text.drawText(row.domain, fr.x + pad, fr.y + 18 * rowFly.scale, { family: 'sans', weight: 600, size: 15.5 }, withAlpha(p.onSurface, fa));
         this.text.drawText(
           row.enforcement,
-          rr.rect.x + pad,
-          ry + 40,
+          fr.x + pad,
+          fr.y + 40 * rowFly.scale,
           FONT_MONO_SM,
-          p.primary,
+          withAlpha(p.primary, fa),
           'left',
-          bp === 'mobile' ? rr.rect.w - pad * 2 : rr.leftW - pad * 1.4,
+          bp === 'mobile' ? Math.max(80, fr.w - pad * 2) : Math.max(80, rr.leftW * rowFly.scale - pad * 1.4),
         );
 
-        const detailX = bp === 'mobile' ? rr.rect.x + pad : rr.rect.x + rr.leftW + 10;
-        const detailY = bp === 'mobile' ? ry + 64 : ry + 20;
-        const detailW = bp === 'mobile' ? rr.rect.w - pad * 2 : rr.rect.w - rr.leftW - pad - 10;
-        this.text.drawWrappedText(row.detail, detailX, detailY, detailW, FONT_BODY_SM, p.onSurfaceVariant, 1.45, 3);
+        const detailX = bp === 'mobile' ? fr.x + pad : fr.x + rr.leftW * rowFly.scale + 10;
+        const detailY = bp === 'mobile' ? fr.y + 64 * rowFly.scale : fr.y + 20 * rowFly.scale;
+        const detailW = bp === 'mobile' ? Math.max(80, fr.w - pad * 2) : Math.max(80, fr.w - rr.leftW * rowFly.scale - pad - 10);
+        this.text.drawWrappedText(row.detail, detailX, detailY, detailW, FONT_BODY_SM, withAlpha(p.onSurfaceVariant, fa), 1.45, 3);
       }
     }
 
@@ -2335,150 +2792,198 @@ export class YasvaraApp {
 
     if (tab === 'devices' && devicesGridBotScreen > -60 && relTopScreen < h + 60) {
       const dev = this.devices[0];
-      // 1. TOP: Source Manifest Card
-      this.text.drawText('Source Manifest', this.layout.contentX, relTopScreen, FONT_CARD_TITLE, p.onSurface);
-      this.text.drawText(
-        `${dev.branch} · ${dev.androidVersion}`,
-        this.layout.contentX + this.layout.contentW,
-        relTopScreen + 4,
-        FONT_MONO_SM,
-        p.primary,
-        'right',
-      );
-
+      // 1. TOP: Source Manifest Card (flies upward-outward when Device Downloads modal opens)
       const manRev = evaluateStaggerReveal(this.tabRevealProgress, 1);
       const rc = this.layout.releases.releaseCard;
       const rcy = rc.y - sy + manRev.translateY;
-      if (rcy + rc.h > -40 && rcy < h + 40) {
-        this.sdf.push({
-          x: rc.x,
-          y: rcy,
-          w: rc.w,
-          h: rc.h,
-          radius: 24,
-          borderWidth: 1.0,
-          fill: p.mode === 'light' ? withAlpha(p.surfaceContainerLowest, 0.94) : p.surfaceContainer,
-          stroke: withAlpha(p.outlineVariant, 0.55),
-          glass: 1.0,
-        });
+      const manOrigRect: Rect = { x: rc.x, y: rcy, w: rc.w, h: rc.h };
+      const manFly = computeBackgroundFlyAway(manOrigRect, w, h, deviceModalT, 1.0);
 
-        const pad = bp === 'mobile' ? 18 : 26;
-        const codeWellY = rcy + 20;
-        const codeWellH = bp === 'mobile' ? 68 : 44;
-        this.sdf.push({
-          x: rc.x + pad,
-          y: codeWellY,
-          w: rc.w - pad * 2,
-          h: codeWellH,
-          radius: 14,
-          fill: p.mode === 'light' ? p.surfaceContainerLow : p.surfaceContainerHigh,
-          glass: 0.7,
-        });
-        if (bp === 'mobile') {
-          this.text.drawWrappedText(
-            dev.sha256,
-            rc.x + pad + 14,
-            codeWellY + 12,
-            rc.w - pad * 2 - 28,
-            FONT_MONO_SM,
-            p.onSurface,
-            1.45,
-            3,
-          );
-        } else {
-          this.text.drawText(
-            dev.sha256,
-            rc.x + pad + 16,
-            codeWellY + 15,
-            FONT_MONO_SM,
-            p.onSurface,
-            'left',
-            rc.w - pad * 2 - 32,
-          );
-        }
-
-        const dl = this.layout.releases.downloadBtn;
-        const dlHover = this.getHoverSpring('release-download').value;
-        const dlOuter = lerp(22, 15, dlHover);
-        const dlInner = lerp(7, 13, dlHover);
-        this.pushInteractiveCorners(
-          'release-download',
-          dl.x,
-          dl.y - sy + manRev.translateY,
-          dl.w,
-          dl.h,
-          dlOuter,
-          bp === 'mobile' ? dlOuter : dlInner,
-          dlInner,
-          bp === 'mobile' ? dlInner : dlOuter,
-          p.primary,
-          undefined,
-          0,
-          0.28,
+      if (manFly.visible) {
+        const ma = manFly.alpha;
+        this.text.drawText(
+          'Source Manifest',
+          this.layout.contentX + manFly.dx,
+          relTopScreen + manFly.dy,
+          FONT_CARD_TITLE,
+          withAlpha(p.onSurface, ma),
         );
-        {
-          const dlLabelW = this.text.measureWidth('View Manifest', FONT_BTN);
-          const dlStartX = dl.x + (dl.w - (16 + 8 + dlLabelW)) * 0.5;
-          const dlY = dl.y - sy + manRev.translateY;
-          this.sdf.pushIcon(SdfIconId.GitHub, dlStartX + 8, dlY + dl.h * 0.5, 16, p.onPrimary);
-          this.text.drawText('View Manifest', dlStartX + 24, dlY + (dl.h - 14) * 0.5, FONT_BTN, p.onPrimary);
-        }
-
-        const cp = this.layout.releases.copyShaBtn;
-        const cpHover = this.getHoverSpring('release-copy-sha').value;
-        const cpOuter = lerp(22, 15, cpHover);
-        const cpInner = lerp(7, 13, cpHover);
-        const cpY = cp.y - sy + manRev.translateY;
-        this.pushInteractiveCorners(
-          'release-copy-sha',
-          cp.x,
-          cpY,
-          cp.w,
-          cp.h,
-          cpInner,
-          bp === 'mobile' ? cpInner : cpOuter,
-          cpOuter,
-          bp === 'mobile' ? cpOuter : cpInner,
-          cpHover > 0.2 ? p.primaryContainer : p.secondaryContainer,
+        this.text.drawText(
+          `${dev.branch} · ${dev.androidVersion}`,
+          this.layout.contentX + this.layout.contentW + manFly.dx,
+          relTopScreen + 4 + manFly.dy,
+          FONT_MONO_SM,
+          withAlpha(p.primary, ma),
+          'right',
         );
-        {
-          const cpLabelW = this.text.measureWidth('Copy repo init', FONT_BTN);
-          const cpStartX = cp.x + (cp.w - (15 + 8 + cpLabelW)) * 0.5;
-          const cpCol = cpHover > 0.2 ? p.onPrimaryContainer : p.onSecondaryContainer;
-          this.sdf.pushIcon(SdfIconId.Copy, cpStartX + 7.5, cpY + cp.h * 0.5, 15, cpCol);
-          this.text.drawText('Copy repo init', cpStartX + 23, cpY + (cp.h - 14) * 0.5, FONT_BTN, cpCol);
-        }
 
-        if (bp !== 'mobile') {
-          this.text.drawText(
-            dev.installPath,
-            cp.x + cp.w + 20,
-            dl.y - sy + manRev.translateY + 14,
-            FONT_BODY_SM,
-            p.onSurfaceVariant,
-            'left',
-            Math.max(120, rc.x + rc.w - (cp.x + cp.w + 40)),
+        if (rcy + rc.h > -40 && rcy < h + 40) {
+          const fRc = manFly.rect;
+          const rcFill = p.mode === 'light' ? withAlpha(p.surfaceContainerLowest, 0.94) : p.surfaceContainer;
+          this.sdf.push({
+            x: fRc.x,
+            y: fRc.y,
+            w: fRc.w,
+            h: fRc.h,
+            radius: 24 * manFly.scale,
+            borderWidth: 1.0,
+            fill: withAlpha(rcFill, rcFill[3] * ma),
+            stroke: withAlpha(p.outlineVariant, 0.55 * ma),
+            glass: 1.0 * ma,
+          });
+
+          const pad = bp === 'mobile' ? 18 : 26;
+          const codeWellY = rcy + 20;
+          const codeWellH = bp === 'mobile' ? 68 : 44;
+          const fWell = transformChildWithFlyAway(
+            { x: rc.x + pad, y: codeWellY, w: rc.w - pad * 2, h: codeWellH },
+            manOrigRect,
+            manFly,
           );
+          const wellFill = p.mode === 'light' ? p.surfaceContainerLow : p.surfaceContainerHigh;
+          this.sdf.push({
+            x: fWell.x,
+            y: fWell.y,
+            w: fWell.w,
+            h: fWell.h,
+            radius: 14 * manFly.scale,
+            fill: withAlpha(wellFill, wellFill[3] * ma),
+            glass: 0.7 * ma,
+          });
+          if (bp === 'mobile') {
+            this.text.drawWrappedText(
+              dev.sha256,
+              fWell.x + 14 * manFly.scale,
+              fWell.y + 12 * manFly.scale,
+              Math.max(80, fWell.w - 28 * manFly.scale),
+              FONT_MONO_SM,
+              withAlpha(p.onSurface, ma),
+              1.45,
+              3,
+            );
+          } else {
+            this.text.drawText(
+              dev.sha256,
+              fWell.x + 16 * manFly.scale,
+              fWell.y + 15 * manFly.scale,
+              FONT_MONO_SM,
+              withAlpha(p.onSurface, ma),
+              'left',
+              Math.max(80, fWell.w - 32 * manFly.scale),
+            );
+          }
+
+          const dl = this.layout.releases.downloadBtn;
+          const dlHover = this.getHoverSpring('release-download').value;
+          const dlOuter = lerp(22, 15, dlHover) * manFly.scale;
+          const dlInner = lerp(7, 13, dlHover) * manFly.scale;
+          const fDl = transformChildWithFlyAway(
+            { x: dl.x, y: dl.y - sy + manRev.translateY, w: dl.w, h: dl.h },
+            manOrigRect,
+            manFly,
+          );
+          this.pushInteractiveCorners(
+            'release-download',
+            fDl.x,
+            fDl.y,
+            fDl.w,
+            fDl.h,
+            dlOuter,
+            bp === 'mobile' ? dlOuter : dlInner,
+            dlInner,
+            bp === 'mobile' ? dlInner : dlOuter,
+            withAlpha(p.primary, p.primary[3] * ma),
+            undefined,
+            0,
+            0.28 * ma,
+          );
+          {
+            const dlLabelW = this.text.measureWidth('View Manifest', FONT_BTN);
+            const dlStartX = fDl.x + (fDl.w - (16 + 8 + dlLabelW)) * 0.5;
+            this.sdf.pushIcon(SdfIconId.GitHub, dlStartX + 8, fDl.y + fDl.h * 0.5, 16 * manFly.scale, withAlpha(p.onPrimary, ma));
+            this.text.drawText('View Manifest', dlStartX + 24, fDl.y + (fDl.h - 14) * 0.5, FONT_BTN, withAlpha(p.onPrimary, ma));
+          }
+
+          const cp = this.layout.releases.copyShaBtn;
+          const cpHover = this.getHoverSpring('release-copy-sha').value;
+          const cpOuter = lerp(22, 15, cpHover) * manFly.scale;
+          const cpInner = lerp(7, 13, cpHover) * manFly.scale;
+          const fCp = transformChildWithFlyAway(
+            { x: cp.x, y: cp.y - sy + manRev.translateY, w: cp.w, h: cp.h },
+            manOrigRect,
+            manFly,
+          );
+          const cpBg = cpHover > 0.2 ? p.primaryContainer : p.secondaryContainer;
+          this.pushInteractiveCorners(
+            'release-copy-sha',
+            fCp.x,
+            fCp.y,
+            fCp.w,
+            fCp.h,
+            cpInner,
+            bp === 'mobile' ? cpInner : cpOuter,
+            cpOuter,
+            bp === 'mobile' ? cpOuter : cpInner,
+            withAlpha(cpBg, cpBg[3] * ma),
+            undefined,
+            0,
+            0.94 * ma,
+          );
+          {
+            const cpLabelW = this.text.measureWidth('Copy repo init', FONT_BTN);
+            const cpStartX = fCp.x + (fCp.w - (15 + 8 + cpLabelW)) * 0.5;
+            const cpCol = withAlpha(cpHover > 0.2 ? p.onPrimaryContainer : p.onSecondaryContainer, ma);
+            this.sdf.pushIcon(SdfIconId.Copy, cpStartX + 7.5, fCp.y + fCp.h * 0.5, 15 * manFly.scale, cpCol);
+            this.text.drawText('Copy repo init', cpStartX + 23, fCp.y + (fCp.h - 14) * 0.5, FONT_BTN, cpCol);
+          }
+
+          if (bp !== 'mobile') {
+            this.text.drawText(
+              dev.installPath,
+              fCp.x + fCp.w + 20 * manFly.scale,
+              fDl.y + 14 * manFly.scale,
+              FONT_BODY_SM,
+              withAlpha(p.onSurfaceVariant, ma),
+              'left',
+              Math.max(100, fRc.x + fRc.w - (fCp.x + fCp.w + 36)),
+            );
+          }
         }
       }
 
       // 2. SUPPORTED DEVICES ROSTER (Hardware Mockup + Build Status + Open Maintainership)
       const devHdrY = this.layout.releases.devicesHeaderY - sy;
-      this.text.drawText('Supported Devices', this.layout.contentX, devHdrY, FONT_CARD_TITLE, p.onSurface);
-      this.text.drawText(
-        'Official roster · Open for maintainers',
-        this.layout.contentX + this.layout.contentW,
-        devHdrY + 4,
-        FONT_BODY_SM,
-        p.onSurfaceVariant,
-        'right',
+      const devHdrFly = computeBackgroundFlyAway(
+        { x: this.layout.contentX, y: devHdrY, w: this.layout.contentW, h: 36 },
+        w,
+        h,
+        deviceModalT,
+        0.95,
       );
+      if (devHdrFly.visible) {
+        this.text.drawText(
+          'Supported Devices',
+          this.layout.contentX + devHdrFly.dx,
+          devHdrY + devHdrFly.dy,
+          FONT_CARD_TITLE,
+          withAlpha(p.onSurface, devHdrFly.alpha),
+        );
+        this.text.drawText(
+          'Official roster · Open for maintainers',
+          this.layout.contentX + this.layout.contentW + devHdrFly.dx,
+          devHdrY + 4 + devHdrFly.dy,
+          FONT_BODY_SM,
+          withAlpha(p.onSurfaceVariant, devHdrFly.alpha),
+          'right',
+        );
+      }
 
-      // Card 1: POCO F7 (onyx) with Live 3D Hardware Mockup & Kaca Glass
+      // Card 1: POCO F7 (onyx) — hides from grid slot while flying to center as the Downloads modal!
       const devRev1 = evaluateStaggerReveal(this.tabRevealProgress, 2);
       const dc = this.layout.releases.deviceCard;
       const dcy = dc.y - sy + devRev1.translateY;
-      if (dcy + dc.h > -40 && dcy < h + 40) {
+      const hideDeviceSourceCard = this.deviceDownloadState.open && deviceModalT > 0.005;
+      if (!hideDeviceSourceCard && dcy + dc.h > -40 && dcy < h + 40) {
         this.sdf.push({
           x: dc.x,
           y: dcy,
@@ -2623,67 +3128,73 @@ export class YasvaraApp {
         }
       }
 
-      // Card 2: Open Maintainership (Public Multi-Device Expansion)
+      // Card 2: Open Maintainership (flies radially outward when POCO F7 Downloads modal opens)
       const devRev2 = evaluateStaggerReveal(this.tabRevealProgress, 3);
       const cc = this.layout.releases.communityCard;
       const ccy = cc.y - sy + devRev2.translateY;
-      if (ccy + cc.h > -40 && ccy < h + 40) {
+      const ccOrigRect: Rect = { x: cc.x, y: ccy, w: cc.w, h: cc.h };
+      const ccFly = computeBackgroundFlyAway(ccOrigRect, w, h, deviceModalT, 1.08);
+      if (ccFly.visible && ccy + cc.h > -40 && ccy < h + 40) {
+        const fCc = ccFly.rect;
+        const ca = ccFly.alpha;
+        const ccFill = p.mode === 'light' ? withAlpha(p.surfaceContainerLow, 0.92) : p.surfaceContainerLow;
         this.sdf.push({
-          x: cc.x,
-          y: ccy,
-          w: cc.w,
-          h: cc.h,
-          radius: 26,
+          x: fCc.x,
+          y: fCc.y,
+          w: fCc.w,
+          h: fCc.h,
+          radius: 26 * ccFly.scale,
           borderWidth: 1.0,
-          fill: p.mode === 'light' ? withAlpha(p.surfaceContainerLow, 0.92) : p.surfaceContainerLow,
-          stroke: withAlpha(p.outlineVariant, 0.52),
-          glass: 1.0,
+          fill: withAlpha(ccFill, ccFill[3] * ca),
+          stroke: withAlpha(p.outlineVariant, 0.52 * ca),
+          glass: 1.0 * ca,
         });
 
         const cm = this.layout.releases.communityMockupRect;
         const cmy = cm.y - sy + devRev2.translateY;
+        const fCm = transformChildWithFlyAway({ x: cm.x, y: cmy, w: cm.w, h: cm.h }, ccOrigRect, ccFly);
         this.sdf.push({
-          x: cm.x,
-          y: cmy,
-          w: cm.w,
-          h: cm.h,
-          radius: 18,
-          fill: p.surfaceContainer,
-          glass: 0.55,
+          x: fCm.x,
+          y: fCm.y,
+          w: fCm.w,
+          h: fCm.h,
+          radius: 18 * ccFly.scale,
+          fill: withAlpha(p.surfaceContainer, p.surfaceContainer[3] * ca),
+          glass: 0.55 * ca,
         });
         this.sdf.pushIcon(
           SdfIconId.PhoneOutline,
-          cm.x + cm.w * 0.5,
-          cmy + cm.h * 0.5,
-          bp === 'mobile' ? 40 : 62,
-          p.onSurfaceVariant,
+          fCm.x + fCm.w * 0.5,
+          fCm.y + fCm.h * 0.5,
+          (bp === 'mobile' ? 40 : 62) * ccFly.scale,
+          withAlpha(p.onSurfaceVariant, ca),
         );
 
-        const cInfoX = bp === 'mobile' ? cm.x + cm.w + 14 : cm.x + cm.w + 18;
-        const cInfoY = ccy + 22;
-        const cInfoW = cc.x + cc.w - cInfoX - 20;
+        const cInfoX = fCm.x + fCm.w + (bp === 'mobile' ? 14 : 18) * ccFly.scale;
+        const cInfoY = fCc.y + 22 * ccFly.scale;
+        const cInfoW = Math.max(80, fCc.x + fCc.w - cInfoX - 20 * ccFly.scale);
 
-        this.text.drawText('Open · Community', cInfoX, cInfoY, FONT_MONO_SM, p.onSurfaceVariant);
+        this.text.drawText('Open · Community', cInfoX, cInfoY, FONT_MONO_SM, withAlpha(p.onSurfaceVariant, ca));
         this.text.drawText(
           'Bring Yasvara AOSP',
           cInfoX,
-          cInfoY + 22,
+          cInfoY + 22 * ccFly.scale,
           { family: 'sans', weight: 700, size: bp === 'mobile' ? 19 : 21, letterSpacing: -0.4 },
-          p.onSurface,
+          withAlpha(p.onSurface, ca),
           'left',
           cInfoW,
         );
 
-        const cRowsX = bp === 'mobile' ? cc.x + 18 : cInfoX;
-        const cRowsW = bp === 'mobile' ? cc.w - 36 : cInfoW;
-        const cRowsY = bp === 'mobile' ? cmy + cm.h + 18 : cInfoY + 60;
+        const cRowsX = bp === 'mobile' ? fCc.x + 18 * ccFly.scale : cInfoX;
+        const cRowsW = bp === 'mobile' ? Math.max(80, fCc.w - 36 * ccFly.scale) : cInfoW;
+        const cRowsY = bp === 'mobile' ? fCm.y + fCm.h + 18 * ccFly.scale : cInfoY + 60 * ccFly.scale;
         const openSpecs: readonly [string, string][] = [
           ['Base', 'CodeLinaro QSSI 17.0'],
           ['Arch', 'arm64-v8a · A/B'],
           ['Graphics', 'Vulkan 1.3 · framefx'],
           ['Status', 'Accepting maintainers'],
         ];
-        const rowStep = bp === 'mobile' ? 25 : 30;
+        const rowStep = (bp === 'mobile' ? 25 : 30) * ccFly.scale;
         const maxRows = bp === 'tablet' ? 2 : 4;
         for (let i = 0; i < Math.min(openSpecs.length, maxRows); i++) {
           const [k, v] = openSpecs[i];
@@ -2694,32 +3205,37 @@ export class YasvaraApp {
               y: ry - 5,
               w: cRowsW,
               h: 1,
-              fill: withAlpha(p.outlineVariant, 0.38),
+              fill: withAlpha(p.outlineVariant, 0.38 * ca),
             });
           }
-          this.text.drawText(k, cRowsX, ry + 2, FONT_MONO_SM, p.onSurfaceVariant);
-          this.text.drawText(v, cRowsX + cRowsW, ry + 2, FONT_MONO_SM, p.onSurface, 'right', cRowsW - 76);
+          this.text.drawText(k, cRowsX, ry + 2, FONT_MONO_SM, withAlpha(p.onSurfaceVariant, ca));
+          this.text.drawText(v, cRowsX + cRowsW, ry + 2, FONT_MONO_SM, withAlpha(p.onSurface, ca), 'right', Math.max(60, cRowsW - 76));
         }
 
         const subBtn = this.layout.releases.communitySubmitBtn;
         const subHover = this.getHoverSpring('device-submit').value;
-        const subCol = subHover > 0.2 ? p.onPrimary : p.onSecondaryContainer;
+        const subCol = withAlpha(subHover > 0.2 ? p.onPrimary : p.onSecondaryContainer, ca);
         const subY = subBtn.y - sy + devRev2.translateY;
+        const fSub = transformChildWithFlyAway({ x: subBtn.x, y: subY, w: subBtn.w, h: subBtn.h }, ccOrigRect, ccFly);
+        const subBg = subHover > 0.2 ? p.primary : p.secondaryContainer;
         this.pushInteractivePill(
           'device-submit',
-          subBtn.x,
-          subY,
-          subBtn.w,
-          subBtn.h,
-          lerp(22, 14, subHover),
-          subHover > 0.2 ? p.primary : p.secondaryContainer,
+          fSub.x,
+          fSub.y,
+          fSub.w,
+          fSub.h,
+          lerp(22, 14, subHover) * ccFly.scale,
+          withAlpha(subBg, subBg[3] * ca),
+          undefined,
+          0,
+          0.94 * ca,
         );
         {
           const lbl = 'Submit Device Tree';
           const lw = this.text.measureWidth(lbl, FONT_BTN);
-          const sx = subBtn.x + (subBtn.w - (16 + 8 + lw)) * 0.5;
-          this.sdf.pushIcon(SdfIconId.GitHub, sx + 8, subY + subBtn.h * 0.5, 16, subCol);
-          this.text.drawText(lbl, sx + 24, subY + (subBtn.h - 14) * 0.5, FONT_BTN, subCol);
+          const sx = fSub.x + (fSub.w - (16 + 8 + lw)) * 0.5;
+          this.sdf.pushIcon(SdfIconId.GitHub, sx + 8, fSub.y + fSub.h * 0.5, 16 * ccFly.scale, subCol);
+          this.text.drawText(lbl, sx + 24, fSub.y + (fSub.h - 14) * 0.5, FONT_BTN, subCol);
         }
       }
     }
@@ -3085,7 +3601,7 @@ export class YasvaraApp {
 
     // ---- CLEAN FOOTER (PIXELOS-STYLE SINGLE ROW ON HOME; UNIVERSAL PUBLIC COPY ZERO DEVICE LOCK) ----
     const footY = this.layout.footer.y - sy;
-    const renderFooter = !(tab === 'home' && bp === 'mobile');
+    const renderFooter = !(tab === 'home' && bp === 'mobile') && modalFocusT < 0.55;
     if (renderFooter && footY < h + 60) {
       if (tab === 'home') {
         this.sdf.push({
@@ -3184,7 +3700,7 @@ export class YasvaraApp {
 
     if (heroVisible) {
       const ps = this.layout.hero.phoneStage;
-      const topInset = bp === 'mobile' ? 40 : 46;
+      const topInset = bp === 'mobile' ? 12 : 16;
       const bottomInset = this.layout.hero.sandboxBtn.h + (bp === 'mobile' ? 22 : 26);
       const phoneShift = computeLayerParallaxPx(this.parallax.x, this.parallax.y, 0.34, 12);
       const stageRect: Rect = {
@@ -3291,7 +3807,7 @@ export class YasvaraApp {
     }
 
     for (const bs of visibleBentoShaders) {
-      drawCalls += this.bentoShader.render(bs.rect, w, h, this.elapsedSec, bs.index, 0, p);
+      drawCalls += this.bentoShader.render(bs.rect, w, h, this.elapsedSec, bs.index, 0, p, bs.alpha);
       activeShaders++;
     }
 
@@ -3329,6 +3845,199 @@ export class YasvaraApp {
     drawCalls += this.sdf.flush(w, h, this.elapsedSec);
     drawCalls += this.text.flush(w, h);
 
+    // =========================================================================
+    // LAYER 2B: NESTED GLASS CONTROLS STACKED ON TOP OF SCROLLED FLOATING NAVBAR
+    // (`Liquid` preset pill + `Sun/Moon` theme circle optically stack over navbar glass!)
+    // Uses zero-blur sharp hardware blit (0 extra Kawase passes) so bevels refract live navbar glass!
+    // =========================================================================
+    if (scrolledNav && kacaUniforms.blurRadiusPx > 0.5) {
+      this.recaptureStackedGlassLayer(currentFbo, kacaUniforms, true);
+    }
+    this.setStackedAdaptiveInk(kacaUniforms.blurRadiusPx > 0.5, kacaUniforms);
+    this.sdf.begin();
+    this.text.begin();
+    this.pushFloatingNavbarControls();
+    drawCalls += this.sdf.flush(w, h, this.elapsedSec);
+    drawCalls += this.text.flush(w, h);
+
+    // =========================================================================
+    // LAYER 3: STACKED KACA GLASS POPOVER MENU OR EXPANDED MODALS
+    // Refracts both the live page cards/text AND the floating navbar beneath it!
+    // =========================================================================
+    if (!this.isAnyModalOpen() && this.glassMenuSpring.value > 0.02) {
+      // If Layer 2A already captured & blurred the entire page, skip redundant blur pyramid and just fast-blit sharp!
+      this.recaptureStackedGlassLayer(currentFbo, kacaUniforms, hasStackedNavGlass);
+      this.setStackedAdaptiveInk(kacaUniforms.blurRadiusPx > 0.5, kacaUniforms);
+      this.sdf.begin();
+      this.text.begin();
+      this.pushGlassPopoverMenu();
+      drawCalls += this.sdf.flush(w, h, this.elapsedSec);
+      drawCalls += this.text.flush(w, h);
+    }
+
+    let modalShaderDrawRect: Rect | null = null;
+    if (this.modalCardIndex !== null && this.modalSourceRect) {
+      const sub = BENTO_SUBSYSTEMS[this.modalCardIndex];
+      const src = this.modalSourceRect;
+      const dst = this.layout.modal.sheet;
+      const frame = computeSharedElementFrame(src, dst, this.modalSpring.value, 30, 34, 18);
+      const { x: mx, y: my, w: mw, h: mh } = frame.rect;
+
+      // Subtle atmospheric scrim over the serene Material You ambient blobs (background cards have flown away!)
+      const scrimOpacity = (p.mode === 'light' ? 0.18 : 0.44) * frame.scrimAlpha;
+      this.setStackedAdaptiveInk(false, kacaUniforms);
+      this.sdf.begin();
+      this.sdf.push({ x: 0, y: 0, w, h, fill: withAlpha(p.scrim, scrimOpacity) });
+      drawCalls += this.sdf.flush(w, h, this.elapsedSec);
+
+      this.recaptureStackedGlassLayer(currentFbo, kacaUniforms, hasStackedNavGlass);
+      // Disable backdrop adaptive-ink inversion inside modal so typography stays crisp and glitch-free
+      this.setStackedAdaptiveInk(false, kacaUniforms);
+
+      this.sdf.begin();
+      this.text.begin();
+
+      // Outer Layer 3 Kaca Glass container morphing directly from clicked card into screen center
+      this.sdf.push({
+        x: mx,
+        y: my,
+        w: mw,
+        h: mh,
+        radius: frame.radius,
+        borderWidth: 1,
+        fill: p.mode === 'light' ? withAlpha(p.surfaceContainerLowest, 0.88) : withAlpha(p.surfaceContainerHigh, 0.92),
+        stroke: withAlpha(p.outlineVariant, 0.56),
+        glass: 0.94,
+      });
+
+      // Continuously morph the live WebGL subsystem preview from its source card bounds into the modal stage
+      modalShaderDrawRect = computeMorphedSubRect(
+        this.modalSourceShaderRect ?? { x: src.x + 16, y: src.y + 16, w: src.w - 32, h: Math.max(80, src.h * 0.5) },
+        this.layout.modal.shaderRect,
+        this.modalSpring.value,
+        frame.arcLiftPx,
+      );
+
+      // Header title & Close button glide in lockstep with the morphing modal sheet
+      const titleAlpha = clamp(frame.contentAlpha * 1.15, 0.25, 1);
+      this.text.drawText(
+        sub.title,
+        mx + 24,
+        my + 22,
+        { family: 'sans', weight: 700, size: bp === 'mobile' ? 19 : 21, letterSpacing: -0.3 },
+        withAlpha(p.onSurface, titleAlpha),
+        'left',
+        Math.max(80, mw - 96),
+      );
+
+      const alpha = frame.contentAlpha;
+      if (alpha > 0.02) {
+        const closeW = this.layout.modal.closeBtn.w;
+        const closeH = this.layout.modal.closeBtn.h;
+        const closeX = mx + mw - closeW - 18;
+        const closeY = my + 16;
+        const cHover = this.getHoverSpring('modal-close').value;
+        const closeBg = cHover > 0.2 ? p.surfaceContainerHighest : p.surfaceContainerLow;
+        this.pushInteractivePill(
+          'modal-close',
+          closeX,
+          closeY,
+          closeW,
+          closeH,
+          closeH * 0.5,
+          withAlpha(closeBg, closeBg[3] * alpha),
+          withAlpha(p.outlineVariant, 0.65 * alpha),
+          1.0,
+          0,
+        );
+        this.sdf.pushIcon(
+          SdfIconId.Close,
+          closeX + closeW * 0.5,
+          closeY + closeH * 0.5,
+          14,
+          withAlpha(p.onSurface, alpha),
+        );
+
+        // Clean high-contrast tonal info container below the morphed live shader preview (zero bleed-through!)
+        const infoTop = modalShaderDrawRect.y + modalShaderDrawRect.h + 16;
+        const infoH = Math.max(108, my + mh - infoTop - 20);
+        const infoFill = p.mode === 'light' ? withAlpha(p.surfaceContainerLowest, 0.94 * alpha) : withAlpha(p.surfaceContainerLow, 0.96 * alpha);
+        this.sdf.push({
+          x: mx + 24,
+          y: infoTop,
+          w: mw - 48,
+          h: infoH,
+          radius: 20,
+          borderWidth: 1,
+          fill: infoFill,
+          stroke: withAlpha(p.outlineVariant, 0.45 * alpha),
+          glass: 0,
+        });
+
+        const padIn = bp === 'mobile' ? 16 : 18;
+        const afterSum = this.text.drawWrappedText(
+          sub.detailSummary,
+          mx + 24 + padIn,
+          infoTop + 16,
+          Math.max(120, mw - 48 - padIn * 2),
+          FONT_BODY_SM,
+          withAlpha(p.onSurface, alpha),
+          1.52,
+          3,
+        );
+
+        const divY = Math.min(infoTop + infoH - 54, afterSum + 14);
+        this.sdf.push({
+          x: mx + 24 + padIn,
+          y: divY,
+          w: Math.max(80, mw - 48 - padIn * 2),
+          h: 1,
+          fill: withAlpha(p.outlineVariant, 0.55 * alpha),
+        });
+        this.text.drawText(
+          sub.service,
+          mx + 24 + padIn,
+          divY + 12,
+          FONT_MONO_MD,
+          withAlpha(p.primary, alpha),
+          'left',
+          Math.max(80, mw - 48 - padIn * 2),
+        );
+        this.text.drawText(
+          sub.permission,
+          mx + 24 + padIn,
+          divY + 32,
+          FONT_MONO_SM,
+          withAlpha(p.onSurfaceVariant, alpha),
+          'left',
+          Math.max(80, mw - 48 - padIn * 2),
+        );
+      }
+
+      drawCalls += this.sdf.flush(w, h, this.elapsedSec);
+
+      if (modalShaderDrawRect) {
+        drawCalls += this.bentoShader.render(
+          modalShaderDrawRect,
+          w,
+          h,
+          this.elapsedSec,
+          BENTO_SUBSYSTEMS[this.modalCardIndex].shaderIndex,
+          this.modalShaderPulse,
+          p,
+          1,
+        );
+        activeShaders++;
+      }
+
+      drawCalls += this.text.flush(w, h);
+    }
+
+    if (this.deviceDownloadState.open && this.deviceDownloadSourceRect) {
+      drawCalls += this.renderDeviceDownloadModal(w, h, currentFbo, kacaUniforms, hasStackedNavGlass);
+    }
+
+    // Layer 4: Toast notification always floats crisply above modals and page UI
     if (this.toastSpring.value > 0.02 && this.toastText) {
       this.setStackedAdaptiveInk(false, kacaUniforms);
       this.sdf.begin();
@@ -3337,7 +4046,7 @@ export class YasvaraApp {
       const tw = Math.min(w - 32, Math.max(240, this.text.measureWidth(this.toastText, FONT_MONO_SM) + 60));
       const th = 42;
       const tx = Math.round((w - tw) * 0.5);
-      const bottomBase = this.layout.mobileToolbar ? 84 : 26;
+      const bottomBase = this.layout.mobileToolbar && !this.isAnyModalOpen() ? 84 : 24;
       const ty = h - bottomBase - th * tv;
       this.sdf.push({
         x: tx,
@@ -3361,147 +4070,6 @@ export class YasvaraApp {
         tw - 54,
       );
       drawCalls += this.sdf.flush(w, h, this.elapsedSec);
-      drawCalls += this.text.flush(w, h);
-    }
-
-    // =========================================================================
-    // LAYER 2B: NESTED GLASS CONTROLS STACKED ON TOP OF SCROLLED FLOATING NAVBAR
-    // (`Liquid` preset pill + `Sun/Moon` theme circle optically stack over navbar glass!)
-    // Uses zero-blur sharp hardware blit (0 extra Kawase passes) so bevels refract live navbar glass!
-    // =========================================================================
-    if (scrolledNav && kacaUniforms.blurRadiusPx > 0.5) {
-      this.recaptureStackedGlassLayer(currentFbo, kacaUniforms, true);
-    }
-    this.setStackedAdaptiveInk(kacaUniforms.blurRadiusPx > 0.5, kacaUniforms);
-    this.sdf.begin();
-    this.text.begin();
-    this.pushFloatingNavbarControls();
-    drawCalls += this.sdf.flush(w, h, this.elapsedSec);
-    drawCalls += this.text.flush(w, h);
-
-    // =========================================================================
-    // LAYER 3: STACKED KACA GLASS POPOVER MENU OR EXPANDED SUBSYSTEM MODAL
-    // Refracts both the live page cards/text AND the floating navbar beneath it!
-    // =========================================================================
-    if (this.modalCardIndex === null && this.glassMenuSpring.value > 0.02) {
-      // If Layer 2A already captured & blurred the entire page, skip redundant blur pyramid and just fast-blit sharp!
-      this.recaptureStackedGlassLayer(currentFbo, kacaUniforms, hasStackedNavGlass);
-      this.setStackedAdaptiveInk(kacaUniforms.blurRadiusPx > 0.5, kacaUniforms);
-      this.sdf.begin();
-      this.text.begin();
-      this.pushGlassPopoverMenu();
-      drawCalls += this.sdf.flush(w, h, this.elapsedSec);
-      drawCalls += this.text.flush(w, h);
-    }
-
-    let modalShaderDrawRect: Rect | null = null;
-    if (this.modalCardIndex !== null && this.modalSourceRect) {
-      const t = clamp(this.modalSpring.value, 0, 1);
-      const sub = BENTO_SUBSYSTEMS[this.modalCardIndex];
-      const src = this.modalSourceRect;
-      const dst = this.layout.modal.sheet;
-
-      // Render dimming scrim first, then recapture so the modal glass refracts the dimmed page + cards
-      this.setStackedAdaptiveInk(false, kacaUniforms);
-      this.sdf.begin();
-      this.sdf.push({ x: 0, y: 0, w, h, fill: withAlpha(p.scrim, p.scrim[3] * t) });
-      drawCalls += this.sdf.flush(w, h, this.elapsedSec);
-
-      this.recaptureStackedGlassLayer(currentFbo, kacaUniforms);
-      this.setStackedAdaptiveInk(kacaUniforms.blurRadiusPx > 0.5, kacaUniforms);
-
-      this.sdf.begin();
-      this.text.begin();
-
-      const mx = lerp(src.x, dst.x, t);
-      const my = lerp(src.y, dst.y, t);
-      const mw = lerp(src.w, dst.w, t);
-      const mh = lerp(src.h, dst.h, t);
-
-      this.sdf.push({
-        x: mx,
-        y: my,
-        w: mw,
-        h: mh,
-        radius: 28,
-        borderWidth: 0,
-        fill: p.surfaceContainerHigh,
-        glass: 0.96,
-      });
-
-      if (t > 0.35) {
-        const alpha = clamp((t - 0.35) / 0.65, 0, 1);
-        const closeBtn = this.layout.modal.closeBtn;
-        const cHover = this.getHoverSpring('modal-close').value;
-        this.pushInteractivePill(
-          'modal-close',
-          closeBtn.x,
-          closeBtn.y,
-          closeBtn.w,
-          closeBtn.h,
-          closeBtn.h * 0.5,
-          cHover > 0.2 ? p.surfaceContainerHighest : p.surfaceContainerHigh,
-          p.outlineVariant,
-          1.0,
-        );
-        this.sdf.pushIcon(SdfIconId.Close, closeBtn.x + closeBtn.w * 0.5, closeBtn.y + closeBtn.h * 0.5, 14, p.onSurface);
-
-        this.text.drawText(
-          sub.title,
-          mx + 24,
-          my + 24,
-          FONT_CARD_TITLE,
-          withAlpha(p.onSurface, alpha),
-          'left',
-          mw - 92,
-        );
-
-        modalShaderDrawRect = {
-          x: mx + 24,
-          y: my + 68,
-          w: mw - 48,
-          h: this.layout.modal.shaderRect.h * t,
-        };
-
-        const bodyTop = my + 68 + this.layout.modal.shaderRect.h + 22;
-        const afterSum = this.text.drawWrappedText(
-          sub.detailSummary,
-          mx + 24,
-          bodyTop,
-          mw - 48,
-          FONT_BODY_SM,
-          withAlpha(p.onSurface, alpha),
-          1.55,
-          3,
-        );
-
-        // Clean hairline separator + 2 concise mono spec lines (no nested boxed cards!)
-        this.sdf.push({
-          x: mx + 24,
-          y: afterSum + 16,
-          w: mw - 48,
-          h: 1,
-          fill: withAlpha(p.outlineVariant, alpha * 0.7),
-        });
-        this.text.drawText(sub.service, mx + 24, afterSum + 30, FONT_MONO_MD, withAlpha(p.primary, alpha), 'left', mw - 48);
-        this.text.drawText(sub.permission, mx + 24, afterSum + 52, FONT_MONO_SM, withAlpha(p.onSurfaceVariant, alpha), 'left', mw - 48);
-      }
-
-      drawCalls += this.sdf.flush(w, h, this.elapsedSec);
-
-      if (modalShaderDrawRect) {
-        drawCalls += this.bentoShader.render(
-          modalShaderDrawRect,
-          w,
-          h,
-          this.elapsedSec,
-          BENTO_SUBSYSTEMS[this.modalCardIndex].shaderIndex,
-          this.modalShaderPulse,
-          p,
-        );
-        activeShaders++;
-      }
-
       drawCalls += this.text.flush(w, h);
     }
 
@@ -3667,7 +4235,7 @@ export class YasvaraApp {
 
     // Mobile M3 Expressive Floating Bottom Toolbar + Adjacent Squircle FAB (Live Kaca Glass + Elevation)
     const tb = this.layout.mobileToolbar;
-    if (tb && this.modalCardIndex === null) {
+    if (tb && !this.isAnyModalOpen()) {
       const shadowCol = withAlpha(p.scrim, p.mode === 'light' ? 0.14 : 0.36);
       if (this.kacaArchetype <= KacaArchetype.StockAosp) {
         this.sdf.push({
@@ -4342,6 +4910,13 @@ export class YasvaraApp {
       glassMenuRect: this.layout.nav.glassMenu,
       modeToggle: this.layout.nav.modeToggle,
       sandboxBtn: this.layout.hero.sandboxBtn,
+      aospWidgets: this.layout.hero.aospWidgets,
+      aospWidgetState: this.aospWidgetState,
+      deviceDownloadOpen: this.deviceDownloadState.open,
+      deviceDownloadTab: this.deviceDownloadState.activeTab,
+      deviceSelectedImages: this.deviceDownloadState.selectedImageIds,
+      deviceDownloadModal: this.layout.deviceDownloadModal,
+      deviceDownloadBtn: this.layout.releases.deviceDownloadBtn,
       sandboxControls: this.sandbox.open ? this.sandboxOverlay.getControlRects() : {},
       bentoCards: this.layout.bento.cards,
       copyShaBtn: this.layout.releases.copyShaBtn,
@@ -4367,15 +4942,596 @@ export class YasvaraApp {
       act: String(this.lastChoreo.activeAct),
       scroll: String(Math.round(this.scroll.y)),
       drawCalls: String(this.lastDrawCalls),
-      modal: this.modalCardIndex !== null ? BENTO_SUBSYSTEMS[this.modalCardIndex].id : 'none',
+      modal: this.deviceDownloadState.open
+        ? `device-download:${this.deviceDownloadState.activeTab}`
+        : this.modalCardIndex !== null
+          ? BENTO_SUBSYSTEMS[this.modalCardIndex].id
+          : 'none',
+      selectedImages: this.deviceDownloadState.selectedImageIds.join(','),
       sandbox: this.sandbox.open ? this.sandbox.activeAppId : 'closed',
       sandboxRoute: this.sandbox.open ? this.sandbox.activeScreenId : 'none',
       toast: this.toastTimer > 0 ? this.toastText : '',
       brandTaps: String(this.brandEasterEgg.taps),
       easterEgg: String(this.brandEasterEgg.unlockedCount),
+      doodleMorph: String(this.heroDoodleState.morphIndex),
+      rustWidget: this.aospWidgetState.rustActive ? 'on' : 'off',
+      framefxWidget: this.aospWidgetState.framefxActive ? 'on' : 'off',
       renderer: this.rendererName,
     };
     this.host.onStateSync(dataset, this.getState());
+  }
+
+  private renderDeviceDownloadModal(
+    w: number,
+    h: number,
+    currentFbo: WebGLFramebuffer | null,
+    kacaUniforms: KacaUniformParams,
+    skipBlur = false,
+  ): number {
+    let calls = 0;
+    const p = this.palette;
+    const bp = this.layout.breakpoint;
+    const src = this.deviceDownloadSourceRect!;
+    const dm = this.layout.deviceDownloadModal;
+    const dst = dm.sheet;
+    const dev = this.devices[this.deviceDownloadState.deviceIndex] ?? this.devices[0];
+    const isZip = this.deviceDownloadState.activeTab === 'zip';
+    const frame = computeSharedElementFrame(src, dst, this.deviceDownloadSpring.value, 26, 32, 16);
+    const { x: mx, y: my, w: mw, h: mh } = frame.rect;
+
+    // Subtle atmospheric scrim over serene Material You ambient blobs (background cards have flown away!)
+    const scrimOpacity = (p.mode === 'light' ? 0.18 : 0.44) * frame.scrimAlpha;
+    this.setStackedAdaptiveInk(false, kacaUniforms);
+    this.sdf.begin();
+    this.sdf.push({ x: 0, y: 0, w, h, fill: withAlpha(p.scrim, scrimOpacity) });
+    calls += this.sdf.flush(w, h, this.elapsedSec);
+
+    this.recaptureStackedGlassLayer(currentFbo, kacaUniforms, skipBlur);
+    this.setStackedAdaptiveInk(false, kacaUniforms);
+
+    this.sdf.begin();
+    this.text.begin();
+
+    this.sdf.push({
+      x: mx,
+      y: my,
+      w: mw,
+      h: mh,
+      radius: frame.radius,
+      borderWidth: 1,
+      fill: p.mode === 'light' ? withAlpha(p.surfaceContainerLowest, 0.88) : withAlpha(p.surfaceContainerHigh, 0.92),
+      stroke: withAlpha(p.outlineVariant, 0.56),
+      glass: 0.92,
+    });
+
+    if (frame.contentAlpha > 0.02) {
+      const alpha = frame.contentAlpha;
+      const pad = bp === 'mobile' ? 16 : 24;
+
+      // Header: Device Name + Build Meta + Close button
+      this.text.drawText(
+        `${dev.name} · Downloads`,
+        dst.x + pad,
+        dst.y + 20,
+        { family: 'sans', weight: 700, size: bp === 'mobile' ? 17 : 19, letterSpacing: -0.3 },
+        withAlpha(p.onSurface, alpha),
+        'left',
+        dst.w - pad * 2 - 48,
+      );
+      this.text.drawText(
+        `${dev.codename} · ${dev.branch} · ${dev.androidVersion} · ${dev.buildDate}`,
+        dst.x + pad,
+        dst.y + 44,
+        FONT_MONO_SM,
+        withAlpha(p.onSurfaceVariant, alpha),
+        'left',
+        dst.w - pad * 2 - 48,
+      );
+
+      const closeBtn = dm.closeBtn;
+      const cHover = this.getHoverSpring('device-modal-close').value;
+      this.pushInteractivePill(
+        'device-modal-close',
+        closeBtn.x,
+        closeBtn.y,
+        closeBtn.w,
+        closeBtn.h,
+        closeBtn.h * 0.5,
+        cHover > 0.2 ? p.surfaceContainerHighest : p.surfaceContainerLow,
+        withAlpha(p.outlineVariant, alpha * 0.7),
+        1,
+        0,
+      );
+      this.sdf.pushIcon(
+        SdfIconId.Close,
+        closeBtn.x + closeBtn.w * 0.5,
+        closeBtn.y + closeBtn.h * 0.5,
+        14,
+        withAlpha(p.onSurface, alpha),
+      );
+
+      // Connected M3 Expressive Segmented Tabs: [ Flashable ZIP | Partition Images (8) ]
+      const zTab = dm.zipTab;
+      const iTab = dm.imagesTab;
+      const zHover = this.getHoverSpring('device-modal-tab-zip').value;
+      const iHover = this.getHoverSpring('device-modal-tab-images').value;
+      const segOuterR = zTab.h * 0.5;
+      const segInnerR = 7;
+
+      this.pushInteractiveCorners(
+        'device-modal-tab-zip',
+        zTab.x,
+        zTab.y,
+        zTab.w,
+        zTab.h,
+        segOuterR,
+        isZip ? lerp(segInnerR, 12, zHover) : segInnerR,
+        isZip ? lerp(segInnerR, 12, zHover) : segInnerR,
+        segOuterR,
+        isZip ? p.primary : zHover > 0.2 ? p.surfaceContainerHighest : p.surfaceContainerLow,
+        isZip ? undefined : withAlpha(p.outlineVariant, 0.55),
+        isZip ? 0 : 1,
+        0,
+      );
+      this.text.drawText(
+        'Flashable ZIP',
+        zTab.x + zTab.w * 0.5,
+        zTab.y + Math.round((zTab.h - 14) * 0.5),
+        { family: 'sans', weight: 700, size: bp === 'mobile' ? 12.5 : 13.5 },
+        withAlpha(isZip ? p.onPrimary : p.onSurface, alpha),
+        'center',
+      );
+
+      this.pushInteractiveCorners(
+        'device-modal-tab-images',
+        iTab.x,
+        iTab.y,
+        iTab.w,
+        iTab.h,
+        !isZip ? lerp(segInnerR, 12, iHover) : segInnerR,
+        segOuterR,
+        segOuterR,
+        !isZip ? lerp(segInnerR, 12, iHover) : segInnerR,
+        !isZip ? p.primary : iHover > 0.2 ? p.surfaceContainerHighest : p.surfaceContainerLow,
+        !isZip ? undefined : withAlpha(p.outlineVariant, 0.55),
+        !isZip ? 0 : 1,
+        0,
+      );
+      this.text.drawText(
+        `Partition Images (${dev.partitionImages.length})`,
+        iTab.x + iTab.w * 0.5,
+        iTab.y + Math.round((iTab.h - 14) * 0.5),
+        { family: 'sans', weight: 700, size: bp === 'mobile' ? 12.5 : 13.5 },
+        withAlpha(!isZip ? p.onPrimary : p.onSurface, alpha),
+        'center',
+      );
+
+      if (isZip) {
+        // ---- TAB 1: FLASHABLE ROM ZIP ----
+        const zc = dm.zipCard;
+        const zip = dev.zipArtifact;
+        const cPad = bp === 'mobile' ? 16 : 20;
+        this.sdf.push({
+          x: zc.x,
+          y: zc.y,
+          w: zc.w,
+          h: zc.h,
+          radius: 22,
+          borderWidth: 1,
+          fill: p.surfaceContainerLow,
+          stroke: withAlpha(p.outlineVariant, 0.55),
+          glass: 0,
+        });
+
+        this.sdf.push({
+          x: zc.x + cPad,
+          y: zc.y + 22,
+          w: 8,
+          h: 8,
+          radius: 4,
+          fill: p.primary,
+        });
+        this.text.drawText(
+          'OFFICIAL FULL OTA · A/B CoW',
+          zc.x + cPad + 14,
+          zc.y + 18,
+          FONT_MONO_SM,
+          withAlpha(p.primary, alpha),
+        );
+        this.text.drawText(
+          zip.sizeLabel,
+          zc.x + zc.w - cPad,
+          zc.y + 18,
+          { family: 'mono', weight: 700, size: 12 },
+          withAlpha(p.onSurface, alpha),
+          'right',
+        );
+
+        this.text.drawText(
+          zip.filename,
+          zc.x + cPad,
+          zc.y + 44,
+          { family: 'mono', weight: 700, size: bp === 'mobile' ? 12.5 : 14.5 },
+          withAlpha(p.onSurface, alpha),
+          'left',
+          zc.w - cPad * 2,
+        );
+
+        this.text.drawText(
+          `SHA-256 · ${zip.sha256.slice(0, 20)}...${zip.sha256.slice(-12)}`,
+          zc.x + cPad,
+          zc.y + 72,
+          FONT_MONO_SM,
+          withAlpha(p.onSurfaceVariant, alpha),
+          'left',
+          zc.w - cPad * 2,
+        );
+        this.text.drawText(
+          'Includes full system, vendor, product, boot, init_boot, and dtbo payload.',
+          zc.x + cPad,
+          zc.y + 96,
+          { family: 'sans', weight: 400, size: bp === 'mobile' ? 11.5 : 12.5 },
+          withAlpha(p.onSurfaceVariant, alpha),
+          'left',
+          zc.w - cPad * 2,
+        );
+
+        // Connected Download ROM ZIP | Copy SHA-256 buttons
+        const zdBtn = dm.zipDownloadBtn;
+        const zdHover = this.getHoverSpring('device-zip-download').value;
+        this.pushInteractiveCorners(
+          'device-zip-download',
+          zdBtn.x,
+          zdBtn.y,
+          zdBtn.w,
+          zdBtn.h,
+          lerp(22, 14, zdHover),
+          7,
+          7,
+          lerp(22, 14, zdHover),
+          p.primary,
+          undefined,
+          0,
+          0,
+        );
+        {
+          const lbl = bp === 'mobile' ? 'Download ZIP' : 'Download ROM ZIP';
+          const lw = this.text.measureWidth(lbl, FONT_BTN);
+          const sx = zdBtn.x + (zdBtn.w - (15 + 7 + lw)) * 0.5;
+          this.sdf.pushIcon(SdfIconId.Download, sx + 7.5, zdBtn.y + zdBtn.h * 0.5, 14, p.onPrimary);
+          this.text.drawText(lbl, sx + 22, zdBtn.y + (zdBtn.h - 14) * 0.5, FONT_BTN, p.onPrimary);
+        }
+
+        const zsBtn = dm.zipCopyShaBtn;
+        const zsHover = this.getHoverSpring('device-zip-copy-sha').value;
+        const zsCol = zsHover > 0.2 ? p.onPrimaryContainer : p.onSecondaryContainer;
+        this.pushInteractiveCorners(
+          'device-zip-copy-sha',
+          zsBtn.x,
+          zsBtn.y,
+          zsBtn.w,
+          zsBtn.h,
+          7,
+          lerp(22, 14, zsHover),
+          lerp(22, 14, zsHover),
+          7,
+          zsHover > 0.2 ? p.primaryContainer : p.secondaryContainer,
+          undefined,
+          0,
+          0,
+        );
+        {
+          const lbl = bp === 'mobile' ? 'SHA-256' : 'Copy SHA-256';
+          const lw = this.text.measureWidth(lbl, FONT_BTN);
+          const sx = zsBtn.x + (zsBtn.w - (14 + 7 + lw)) * 0.5;
+          this.sdf.pushIcon(SdfIconId.Copy, sx + 7, zsBtn.y + zsBtn.h * 0.5, 14, zsCol);
+          this.text.drawText(lbl, sx + 21, zsBtn.y + (zsBtn.h - 14) * 0.5, FONT_BTN, zsCol);
+        }
+
+        // ADB Sideload command strip
+        const sl = dm.sideloadCard;
+        this.sdf.push({
+          x: sl.x,
+          y: sl.y,
+          w: sl.w,
+          h: sl.h,
+          radius: 18,
+          borderWidth: 1,
+          fill: p.surfaceContainerLow,
+          stroke: withAlpha(p.outlineVariant, 0.52),
+          glass: 0,
+        });
+        const slCopy = dm.zipCopySideloadBtn;
+        const slHover = this.getHoverSpring('device-zip-copy-sideload').value;
+        const slTextW = slCopy.x - sl.x - 28;
+        this.text.drawText(
+          'RECOVERY SIDELOAD',
+          sl.x + 16,
+          sl.y + 13,
+          { family: 'mono', weight: 600, size: 10.5 },
+          withAlpha(p.onSurfaceVariant, alpha),
+        );
+        this.text.drawText(
+          zip.sideloadCmd,
+          sl.x + 16,
+          sl.y + 34,
+          FONT_MONO_SM,
+          withAlpha(p.onSurface, alpha),
+          'left',
+          slTextW,
+        );
+        this.pushInteractivePill(
+          'device-zip-copy-sideload',
+          slCopy.x,
+          slCopy.y,
+          slCopy.w,
+          slCopy.h,
+          slCopy.h * 0.5,
+          slHover > 0.2 ? p.primaryContainer : p.surfaceContainerHighest,
+          withAlpha(p.outlineVariant, 0.55),
+          1,
+          0,
+        );
+        {
+          const col = slHover > 0.2 ? p.onPrimaryContainer : p.onSurface;
+          this.sdf.pushIcon(SdfIconId.Copy, slCopy.x + 22, slCopy.y + slCopy.h * 0.5, 13, col);
+          this.text.drawText('Copy', slCopy.x + 34, slCopy.y + 10, { family: 'sans', weight: 600, size: 12 }, col);
+        }
+
+        // Bottom shortcut to Partition Images picker
+        const sw = dm.switchToImagesBtn;
+        const swHover = this.getHoverSpring('device-switch-images').value;
+        const swCol = swHover > 0.2 ? p.onPrimaryContainer : p.onSurface;
+        this.pushInteractivePill(
+          'device-switch-images',
+          sw.x,
+          sw.y,
+          sw.w,
+          sw.h,
+          22,
+          swHover > 0.2 ? p.primaryContainer : p.surfaceContainerLow,
+          withAlpha(swHover > 0.2 ? p.primary : p.outlineVariant, 0.55),
+          1,
+          0,
+        );
+        this.text.drawText(
+          bp === 'mobile'
+            ? 'Pick individual .img files (boot, init_boot...)'
+            : 'Need individual fastboot .img files? Pick boot, init_boot, vendor_boot, dtbo...',
+          sw.x + 18,
+          sw.y + 14,
+          { family: 'sans', weight: 600, size: bp === 'mobile' ? 11.5 : 12.5 },
+          withAlpha(swCol, alpha),
+          'left',
+          sw.w - 48,
+        );
+        this.sdf.pushIcon(SdfIconId.ChevronRight, sw.x + sw.w - 22, sw.y + sw.h * 0.5, 12, withAlpha(swCol, alpha));
+      } else {
+        // ---- TAB 2: SELECTABLE PARTITION IMAGES (boot, init_boot, vendor_boot, dtbo, recovery, vbmeta...) ----
+        const images = dev.partitionImages;
+        const selectedSet = new Set(this.deviceDownloadState.selectedImageIds);
+        const summary = computeSelectedImagesSummary(this.deviceDownloadState.selectedImageIds, images);
+
+        // Quick preset chips row
+        for (let i = 0; i < dm.presetChips.length; i++) {
+          const chip = dm.presetChips[i];
+          const cId = `device-img-preset-${chip.id}`;
+          const hover = this.getHoverSpring(cId).value;
+          const isMatch =
+            (chip.id === 'all' && selectedSet.size === images.length) ||
+            (chip.id === 'clear' && selectedSet.size === 0) ||
+            (chip.id === 'boot-init' &&
+              selectedSet.size === 2 &&
+              selectedSet.has('boot') &&
+              selectedSet.has('init_boot')) ||
+            (chip.id === 'clean' &&
+              selectedSet.size === 4 &&
+              selectedSet.has('boot') &&
+              selectedSet.has('init_boot') &&
+              selectedSet.has('vendor_boot') &&
+              selectedSet.has('dtbo'));
+
+          this.pushInteractivePill(
+            cId,
+            chip.rect.x,
+            chip.rect.y,
+            chip.rect.w,
+            chip.rect.h,
+            chip.rect.h * 0.5,
+            isMatch
+              ? p.primaryContainer
+              : hover > 0.2
+                ? p.surfaceContainerHighest
+                : p.surfaceContainerLow,
+            isMatch ? withAlpha(p.primary, 0.45) : withAlpha(p.outlineVariant, 0.55),
+            1,
+            0,
+          );
+          const chipLabel = chip.id === 'all' ? `All (${images.length})` : chip.label;
+          this.text.drawText(
+            chipLabel,
+            chip.rect.x + chip.rect.w * 0.5,
+            chip.rect.y + Math.round((chip.rect.h - 12) * 0.5),
+            { family: 'sans', weight: isMatch ? 700 : 600, size: bp === 'mobile' ? 11 : 11.5 },
+            withAlpha(isMatch ? p.onPrimaryContainer : p.onSurfaceVariant, alpha),
+            'center',
+          );
+        }
+
+        // 2x4 Selectable Partition Image Cards Grid
+        for (let i = 0; i < Math.min(images.length, dm.imageCards.length); i++) {
+          const img = images[i];
+          const rect = dm.imageCards[i];
+          const cardId = `device-img-card-${i}`;
+          const hover = this.getHoverSpring(cardId).value;
+          const isSelected = selectedSet.has(img.id);
+
+          this.pushInteractivePill(
+            cardId,
+            rect.x,
+            rect.y,
+            rect.w,
+            rect.h,
+            16,
+            isSelected
+              ? p.primaryContainer
+              : hover > 0.2
+                ? p.surfaceContainerHighest
+                : p.surfaceContainerLow,
+            isSelected ? withAlpha(p.primary, 0.55) : withAlpha(p.outlineVariant, 0.52),
+            isSelected ? 1.5 : 1,
+            0,
+          );
+
+          const cbSize = bp === 'mobile' ? 18 : 20;
+          const cbX = rect.x + (bp === 'mobile' ? 10 : 13);
+          const cbY = rect.y + Math.round((rect.h - cbSize) * 0.5);
+          this.sdf.push({
+            x: cbX,
+            y: cbY,
+            w: cbSize,
+            h: cbSize,
+            radius: 6,
+            borderWidth: isSelected ? 0 : 1.5,
+            fill: isSelected ? p.primary : [0, 0, 0, 0],
+            stroke: isSelected ? undefined : withAlpha(p.outline, 0.75),
+          });
+          if (isSelected) {
+            this.sdf.pushIcon(SdfIconId.Check, cbX + cbSize * 0.5, cbY + cbSize * 0.5, 11, p.onPrimary);
+          }
+
+          const tx = cbX + cbSize + (bp === 'mobile' ? 8 : 11);
+          const sizeW = bp === 'mobile' ? 0 : 56;
+          const nameW = Math.max(60, rect.x + rect.w - tx - sizeW - 10);
+          this.text.drawText(
+            img.filename,
+            tx,
+            rect.y + (bp === 'mobile' ? 12 : 13),
+            { family: 'mono', weight: 700, size: bp === 'mobile' ? 11.5 : 12.5 },
+            withAlpha(isSelected ? p.onPrimaryContainer : p.onSurface, alpha),
+            'left',
+            nameW,
+          );
+          this.text.drawText(
+            bp === 'mobile' ? `${img.sizeLabel} · ${img.role}` : img.role,
+            tx,
+            rect.y + (bp === 'mobile' ? 34 : 35),
+            { family: 'sans', weight: 400, size: bp === 'mobile' ? 10.5 : 11.5 },
+            withAlpha(isSelected ? withAlpha(p.onPrimaryContainer, 0.82) : p.onSurfaceVariant, alpha),
+            'left',
+            rect.x + rect.w - tx - 10,
+          );
+          if (bp !== 'mobile') {
+            this.text.drawText(
+              img.sizeLabel,
+              rect.x + rect.w - 13,
+              rect.y + 14,
+              { family: 'mono', weight: 600, size: 11 },
+              withAlpha(isSelected ? p.primary : p.onSurfaceVariant, alpha),
+              'right',
+            );
+          }
+        }
+
+        // Bottom divider + live selection summary + connected [ Copy Fastboot | Download (N) ] dock
+        this.sdf.push({
+          x: dst.x + pad,
+          y: dm.imagesDividerY,
+          w: dst.w - pad * 2,
+          h: 1,
+          fill: withAlpha(p.outlineVariant, 0.5),
+        });
+
+        const summaryX = dst.x + pad;
+        const summaryY = bp === 'mobile' ? dm.imagesDividerY + 10 : dm.imagesDownloadBtn.y + 4;
+        const summaryW = bp === 'mobile' ? dst.w - pad * 2 : dm.imagesCopyCmdBtn.x - summaryX - 14;
+        this.text.drawText(
+          summary.count > 0
+            ? `${summary.count} image${summary.count > 1 ? 's' : ''} selected · ${summary.totalLabel}`
+            : 'No images selected',
+          summaryX,
+          summaryY,
+          { family: 'sans', weight: 700, size: bp === 'mobile' ? 12.5 : 13.5 },
+          withAlpha(p.onSurface, alpha),
+          'left',
+          summaryW,
+        );
+        this.text.drawText(
+          summary.count > 0 ? 'Fastboot flash ready · A/B QSSI 17.0' : 'Tap any .img card above to include',
+          summaryX,
+          summaryY + 20,
+          FONT_MONO_SM,
+          withAlpha(p.onSurfaceVariant, alpha),
+          'left',
+          summaryW,
+        );
+
+        const cpBtn = dm.imagesCopyCmdBtn;
+        const cpHover = this.getHoverSpring('device-img-copy-cmd').value;
+        const cpCol = summary.count === 0
+          ? withAlpha(p.onSurfaceVariant, 0.6)
+          : cpHover > 0.2
+            ? p.onPrimaryContainer
+            : p.onSecondaryContainer;
+        this.pushInteractiveCorners(
+          'device-img-copy-cmd',
+          cpBtn.x,
+          cpBtn.y,
+          cpBtn.w,
+          cpBtn.h,
+          lerp(22, 14, cpHover),
+          7,
+          7,
+          lerp(22, 14, cpHover),
+          summary.count === 0
+            ? p.surfaceContainerLow
+            : cpHover > 0.2
+              ? p.primaryContainer
+              : p.secondaryContainer,
+          undefined,
+          0,
+          0,
+        );
+        {
+          const lbl = bp === 'mobile' ? 'Fastboot' : 'Copy Fastboot';
+          const lw = this.text.measureWidth(lbl, FONT_BTN);
+          const sx = cpBtn.x + (cpBtn.w - (14 + 7 + lw)) * 0.5;
+          this.sdf.pushIcon(SdfIconId.Copy, sx + 7, cpBtn.y + cpBtn.h * 0.5, 13, cpCol);
+          this.text.drawText(lbl, sx + 21, cpBtn.y + (cpBtn.h - 14) * 0.5, FONT_BTN, cpCol);
+        }
+
+        const dlBtn = dm.imagesDownloadBtn;
+        const dlHover = this.getHoverSpring('device-img-download').value;
+        const hasSel = summary.count > 0;
+        const dlCol = hasSel ? p.onPrimary : withAlpha(p.onSurfaceVariant, 0.65);
+        this.pushInteractiveCorners(
+          'device-img-download',
+          dlBtn.x,
+          dlBtn.y,
+          dlBtn.w,
+          dlBtn.h,
+          7,
+          lerp(22, 14, dlHover),
+          lerp(22, 14, dlHover),
+          7,
+          hasSel ? p.primary : p.surfaceContainerLow,
+          undefined,
+          0,
+          0,
+        );
+        {
+          const lbl = hasSel ? `Download (${summary.count})` : 'Select Images';
+          const lw = this.text.measureWidth(lbl, FONT_BTN);
+          const sx = dlBtn.x + (dlBtn.w - (15 + 7 + lw)) * 0.5;
+          this.sdf.pushIcon(SdfIconId.Download, sx + 7.5, dlBtn.y + dlBtn.h * 0.5, 14, dlCol);
+          this.text.drawText(lbl, sx + 22, dlBtn.y + (dlBtn.h - 14) * 0.5, FONT_BTN, dlCol);
+        }
+      }
+    }
+
+    calls += this.sdf.flush(w, h, this.elapsedSec);
+    calls += this.text.flush(w, h);
+    return calls;
   }
 
   public dispose(): void {
@@ -4388,6 +5544,7 @@ export class YasvaraApp {
     this.sdf.dispose();
     this.text.dispose();
     this.backdrop.dispose();
+    this.heroDoodle.dispose();
     this.boot.dispose();
     this.wave.dispose();
     this.phone.dispose();

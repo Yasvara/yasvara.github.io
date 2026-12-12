@@ -1,3 +1,5 @@
+import type { DevicePartitionImage, DeviceZipArtifact } from '../engine/deviceDownloads';
+
 export type PageTab = 'home' | 'features' | 'devices' | 'team';
 
 export interface NavItemSpec {
@@ -60,6 +62,8 @@ export interface DeviceRelease {
   readonly installPath: string;
   readonly sha256: string;
   readonly downloadUrl: string;
+  readonly zipArtifact: DeviceZipArtifact;
+  readonly partitionImages: readonly DevicePartitionImage[];
   readonly changelog: readonly string[];
 }
 
@@ -463,7 +467,108 @@ export const FALLBACK_DEVICES: readonly DeviceRelease[] = [
     size: 'A/B CoW · user',
     installPath: 'yv CoW super flash / Clean Flash',
     sha256: 'repo init -u https://github.com/Yasvara/android -b yasvara-17.0 --git-lfs',
-    downloadUrl: 'https://github.com/Yasvara/android/tree/yasvara-17.0',
+    downloadUrl: 'https://github.com/Yasvara/android/releases/tag/yasvara-17.0-onyx-20261206',
+    zipArtifact: {
+      filename: 'yasvara-17.0-20261206-OFFICIAL-onyx.zip',
+      sizeLabel: '2.18 GB',
+      sizeBytes: Math.round(2.18 * 1024 * 1024 * 1024),
+      sha256: '7c4e8a1b93f20d6e4c1a7f98d2b53e04a8c1f6e29b4d70a3e5c82f1b49d6a30e',
+      sideloadCmd: 'adb sideload yasvara-17.0-20261206-OFFICIAL-onyx.zip',
+      downloadUrl:
+        'https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261206/yasvara-17.0-20261206-OFFICIAL-onyx.zip',
+    },
+    partitionImages: [
+      {
+        id: 'boot',
+        filename: 'boot.img',
+        partition: 'boot',
+        role: 'GKI 2.0 kernel',
+        sizeLabel: '64 MB',
+        sizeBytes: 64 * 1024 * 1024,
+        fastbootCmd: 'fastboot flash boot boot.img',
+        downloadUrl: 'https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261206/boot.img',
+        cleanFlashDefault: true,
+      },
+      {
+        id: 'init_boot',
+        filename: 'init_boot.img',
+        partition: 'init_boot',
+        role: 'Generic ramdisk init',
+        sizeLabel: '8 MB',
+        sizeBytes: 8 * 1024 * 1024,
+        fastbootCmd: 'fastboot flash init_boot init_boot.img',
+        downloadUrl: 'https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261206/init_boot.img',
+        cleanFlashDefault: true,
+      },
+      {
+        id: 'vendor_boot',
+        filename: 'vendor_boot.img',
+        partition: 'vendor_boot',
+        role: 'Vendor ramdisk & DTB',
+        sizeLabel: '96 MB',
+        sizeBytes: 96 * 1024 * 1024,
+        fastbootCmd: 'fastboot flash vendor_boot vendor_boot.img',
+        downloadUrl: 'https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261206/vendor_boot.img',
+        cleanFlashDefault: true,
+      },
+      {
+        id: 'dtbo',
+        filename: 'dtbo.img',
+        partition: 'dtbo',
+        role: 'Device tree overlay',
+        sizeLabel: '24 MB',
+        sizeBytes: 24 * 1024 * 1024,
+        fastbootCmd: 'fastboot flash dtbo dtbo.img',
+        downloadUrl: 'https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261206/dtbo.img',
+        cleanFlashDefault: true,
+      },
+      {
+        id: 'recovery',
+        filename: 'recovery.img',
+        partition: 'recovery',
+        role: 'Yasvara AOSP recovery',
+        sizeLabel: '96 MB',
+        sizeBytes: 96 * 1024 * 1024,
+        fastbootCmd: 'fastboot flash recovery recovery.img',
+        downloadUrl: 'https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261206/recovery.img',
+        cleanFlashDefault: false,
+      },
+      {
+        id: 'vbmeta',
+        filename: 'vbmeta.img',
+        partition: 'vbmeta',
+        role: 'AVB root descriptor',
+        sizeLabel: '8 KB',
+        sizeBytes: 8 * 1024,
+        fastbootCmd: 'fastboot flash --disable-verity --disable-verification vbmeta vbmeta.img',
+        downloadUrl: 'https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261206/vbmeta.img',
+        cleanFlashDefault: false,
+      },
+      {
+        id: 'vbmeta_system',
+        filename: 'vbmeta_system.img',
+        partition: 'vbmeta_system',
+        role: 'System AVB chain',
+        sizeLabel: '4 KB',
+        sizeBytes: 4 * 1024,
+        fastbootCmd: 'fastboot flash vbmeta_system vbmeta_system.img',
+        downloadUrl:
+          'https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261206/vbmeta_system.img',
+        cleanFlashDefault: false,
+      },
+      {
+        id: 'super_empty',
+        filename: 'super_empty.img',
+        partition: 'super',
+        role: 'Dynamic A/B super map',
+        sizeLabel: '12 KB',
+        sizeBytes: 12 * 1024,
+        fastbootCmd: 'fastboot wipe-super super_empty.img',
+        downloadUrl:
+          'https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261206/super_empty.img',
+        cleanFlashDefault: false,
+      },
+    ],
     changelog: [],
   },
 ];
