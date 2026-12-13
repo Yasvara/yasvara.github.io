@@ -1,29 +1,41 @@
 import {
   encodeSeedCode,
+  getNusantaraThemes,
   getThemesForEngine,
   getWallpaperEngineSpec,
   mulberry32,
   normalizeWallpaperSeed,
+  WALLPAPER_ENGINES,
   WALLPAPER_PALETTES,
   WALLPAPER_THEMES,
   WallpaperConfig,
   WallpaperEngineId,
   WallpaperPaletteId,
   WallpaperThemeSpec,
+  WallpaperToneMode,
 } from './wallpaperEngine';
 
 export type WallpaperViewMode = 'explore' | 'studio';
 
-export type WallpaperFeedFilter = 'all' | WallpaperEngineId;
+export type WallpaperFeedFilter = 'all' | 'nusantara' | WallpaperEngineId;
+
+export type WallpaperExplorePaletteFilter = 'curated' | WallpaperPaletteId;
 
 export interface WallpaperFeedFilterSpec {
   readonly id: WallpaperFeedFilter;
   readonly label: string;
+  readonly mobileLabel: string;
 }
 
 export interface WallpaperViewModeSpec {
   readonly id: WallpaperViewMode;
   readonly label: string;
+}
+
+export interface WallpaperExplorePaletteSpec {
+  readonly id: WallpaperExplorePaletteFilter;
+  readonly label: string;
+  readonly swatchHex: string | null;
 }
 
 export interface WallpaperFeedItem {
@@ -41,46 +53,70 @@ export const WALLPAPER_VIEW_MODES: readonly WallpaperViewModeSpec[] = [
 ] as const;
 
 export const WALLPAPER_FEED_FILTERS: readonly WallpaperFeedFilterSpec[] = [
-  { id: 'all', label: 'All' },
-  { id: 'expressive', label: 'Expressive' },
-  { id: 'paper', label: 'Paper' },
-  { id: 'glass', label: 'Glass' },
-  { id: 'caustic', label: 'Caustic' },
+  { id: 'all', label: 'All', mobileLabel: 'All' },
+  { id: 'nusantara', label: 'Nusantara', mobileLabel: 'Nusantara' },
+  ...WALLPAPER_ENGINES.map((e) => ({
+    id: e.id as WallpaperFeedFilter,
+    label: e.shortLabel,
+    mobileLabel: e.mobileLabel,
+  })),
+] as const;
+
+export const WALLPAPER_EXPLORE_PALETTES: readonly WallpaperExplorePaletteSpec[] = [
+  { id: 'curated', label: 'Curated', swatchHex: null },
+  ...WALLPAPER_PALETTES.map((p) => ({
+    id: p.id as WallpaperExplorePaletteFilter,
+    label: p.label,
+    swatchHex: p.swatchHex,
+  })),
 ] as const;
 
 export const WALLPAPER_FEED_INITIAL_COUNT = 12;
 export const WALLPAPER_FEED_BATCH_COUNT = 8;
-export const WALLPAPER_FEED_AUTO_SCROLL_MAX = 96;
+export const WALLPAPER_FEED_AUTO_SCROLL_MAX = 400;
 
 /**
- * Curated initial showcase order for "All" filter so the first 12 cards span all 4 engines,
- * include the newly expanded Paper/Glass/Caustic variants, and avoid adjacent repeats.
+ * Curated Nusantara-first showcase order for "All" filter so the opening viewport
+ * immediately spotlights Indonesian heritage alongside diverse generative families.
  */
 const SHOWCASE_ALL_ORDER: readonly string[] = [
-  'exp-capsule-stack',
+  'btk-parang-rusak',
+  'atl-domain-alchemy',
+  'sur-dream-portal',
+  'arc-raja-ampat',
+  'cel-solar-eclipse',
+  'atl-monolith-cinema',
+  'btk-mega-mendung',
+  'sur-dune-mirage',
+  'atl-chromatic-silk',
+  'arc-bromo-caldera',
+  'sur-coral-reef',
+  'cel-planetary-rings',
+  'atl-fractal-cathedral',
+  'sur-liquid-mercury',
+  'btk-songket-palembang',
+  'cel-black-hole',
+  'atl-biomorphic-flora',
+  'sur-porcelain-kintsugi',
   'gls-dichroic-lens',
-  'pap-origami-fold',
-  'cau-bio-reef',
-  'exp-pixel-sweep',
-  'pap-arch-pavilion',
-  'gls-dew-spheres',
-  'cau-solar-corona',
-  'exp-nusantara-flora',
-  'gls-prism-crown',
-  'pap-strata',
-  'cau-opal-film',
-  'exp-monolith-slab',
-  'gls-borofloat-fold',
-  'pap-shadow-ribbons',
-  'cau-aurora-veil',
-  'exp-shape-tokens',
-  'gls-fluted-kaca',
-  'pap-topo-contours',
+  'scl-keris-pamor',
+  'atl-kaleido-jewel',
+  'sur-biolum-jelly',
+  'arc-subak-terraces',
   'cau-silk-caustic',
-  'exp-metaball-ink',
-  'gls-optic-torus',
-  'pap-material-planes',
-  'cau-liquid-chrome',
+  'arh-pendopo-timber',
+  'kin-gamelan-resonance',
+  'cel-senja-horizon',
+  'atl-nebula-forge',
+  'sur-volcanic-obsidian',
+  'btk-kawung-royal',
+  'arc-borobudur-stupa',
+  'atl-cyber-topography',
+  'sur-prism-stairway',
+  'atl-crystalline-geode',
+  'sur-solar-sail',
+  'atl-ink-calligraphy',
+  'sur-jade-terrace',
 ];
 
 function getThemesForFilter(filter: WallpaperFeedFilter): readonly WallpaperThemeSpec[] {
@@ -96,7 +132,14 @@ function getThemesForFilter(filter: WallpaperFeedFilter): readonly WallpaperThem
     }
     return ordered;
   }
+  if (filter === 'nusantara') {
+    return getNusantaraThemes();
+  }
   return getThemesForEngine(filter);
+}
+
+export function getStyleCountForFilter(filter: WallpaperFeedFilter): number {
+  return getThemesForFilter(filter).length;
 }
 
 function buildFeedItem(
@@ -104,6 +147,8 @@ function buildFeedItem(
   slotIndex: number,
   sessionSeed: number,
   isFirstPassCurated: boolean,
+  paletteFilter: WallpaperExplorePaletteFilter,
+  toneOverride: WallpaperToneMode,
 ): WallpaperFeedItem {
   const rng = mulberry32(
     normalizeWallpaperSeed(sessionSeed) ^
@@ -112,19 +157,20 @@ function buildFeedItem(
       (theme.defaultSeed & 0xffffff),
   );
 
-  // On the very first showcase pass (when sessionSeed === 0), preserve each theme's
-  // signature default composition and colorway so first impression is gallery-curated.
   const useSignature = isFirstPassCurated && sessionSeed === 0;
   const seed = useSignature
     ? theme.defaultSeed
     : normalizeWallpaperSeed(Math.floor(rng() * 0x1000000));
 
   const paletteIds: readonly WallpaperPaletteId[] = WALLPAPER_PALETTES.map((p) => p.id);
-  const paletteId: WallpaperPaletteId = useSignature
-    ? theme.defaultPalette
-    : rng() < 0.45
-      ? theme.defaultPalette
-      : paletteIds[Math.floor(rng() * paletteIds.length)] ?? theme.defaultPalette;
+  const paletteId: WallpaperPaletteId =
+    paletteFilter !== 'curated'
+      ? paletteFilter
+      : useSignature
+        ? theme.defaultPalette
+        : rng() < 0.22
+          ? theme.defaultPalette
+          : (paletteIds[Math.floor(rng() * paletteIds.length)] ?? theme.defaultPalette);
 
   const jitter = (base: number, span: number, lo: number, hi: number): number => {
     if (useSignature) return base;
@@ -137,18 +183,21 @@ function buildFeedItem(
     variant: theme.variant,
     seed,
     paletteId,
-    complexity: jitter(theme.defaultComplexity, 0.22, 0.25, 0.90),
-    refraction: jitter(theme.defaultRefraction, 0.20, 0.30, 0.95),
-    scale: jitter(theme.defaultScale, 0.16, 0.28, 0.76),
-    colorShift: useSignature ? 0 : (rng() - 0.5) * 0.42,
+    complexity: jitter(theme.defaultComplexity, 0.32, 0.18, 0.96),
+    refraction: jitter(theme.defaultRefraction, 0.28, 0.22, 0.98),
+    scale: jitter(theme.defaultScale, 0.28, 0.16, 0.88),
+    colorShift: useSignature ? 0 : (rng() - 0.5) * 0.72,
     angle: useSignature ? theme.defaultAngle : rng(),
     grain: theme.defaultGrain,
+    motionMode: 'static',
+    loopDuration: 6,
+    toneOverride,
   };
 
   const eng = getWallpaperEngineSpec(theme.engine);
   const seedCode = encodeSeedCode(config.engine, config.seed, config.variant);
   return {
-    id: `feed-${sessionSeed.toString(16)}-${slotIndex}-${seedCode}`,
+    id: `feed-${sessionSeed.toString(16)}-${slotIndex}-${seedCode}-${paletteId}-${toneOverride}`,
     config,
     themeId: theme.id,
     themeLabel: theme.label,
@@ -161,6 +210,8 @@ export function createInitialWallpaperFeed(
   filter: WallpaperFeedFilter = 'all',
   sessionSeed = 0,
   count = WALLPAPER_FEED_INITIAL_COUNT,
+  paletteFilter: WallpaperExplorePaletteFilter = 'curated',
+  toneOverride: WallpaperToneMode = 'auto',
 ): WallpaperFeedItem[] {
   const pool = getThemesForFilter(filter);
   const safeCount = Math.max(1, Math.floor(count));
@@ -169,7 +220,7 @@ export function createInitialWallpaperFeed(
 
   for (let i = 0; i < safeCount; i++) {
     const theme = pool[(i + offset) % pool.length];
-    items.push(buildFeedItem(theme, i, sessionSeed, i < pool.length));
+    items.push(buildFeedItem(theme, i, sessionSeed, i < pool.length, paletteFilter, toneOverride));
   }
   return items;
 }
@@ -179,6 +230,8 @@ export function appendWallpaperFeedBatch(
   filter: WallpaperFeedFilter,
   sessionSeed: number,
   batchSize = WALLPAPER_FEED_BATCH_COUNT,
+  paletteFilter: WallpaperExplorePaletteFilter = 'curated',
+  toneOverride: WallpaperToneMode = 'auto',
 ): WallpaperFeedItem[] {
   const pool = getThemesForFilter(filter);
   const startIdx = existing.length;
@@ -188,11 +241,17 @@ export function appendWallpaperFeedBatch(
 
   for (let i = 0; i < safeBatch; i++) {
     const slotIndex = startIdx + i;
-    // Rotate stride slightly across passes so each batch reveals fresh combinations
     const pass = Math.floor(slotIndex / pool.length);
     const themeIdx = (slotIndex + offset + pass * 3) % pool.length;
     const theme = pool[themeIdx];
-    const item = buildFeedItem(theme, slotIndex, sessionSeed + pass * 0x1357, pass === 0);
+    const item = buildFeedItem(
+      theme,
+      slotIndex,
+      sessionSeed + pass * 0x1357,
+      pass === 0,
+      paletteFilter,
+      toneOverride,
+    );
     next.push(item);
   }
   return next;

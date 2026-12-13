@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildHitTargets, computePageLayout, hitTestLayout } from './layout';
+import {
+  buildHitTargets,
+  computePageLayout,
+  computeWallpaperExploreStickyState,
+  hitTestLayout,
+} from './layout';
 import { computeScrollChoreography, ScrollController } from './scroll';
 import { FALLBACK_REPOS, PageTab, parseTabFromPathname, TEAM_CREDITS, TEAM_DONATE_LINKS } from '../data/content';
 
@@ -547,7 +552,7 @@ test('Devices tab and DeviceDownloadModal compute non-overlapping ZIP and 8-imag
   }
 });
 
-test('Wallpapers tab defaults to Explore endless grid (4/3/2 columns) and switches cleanly to Studio with non-overlapping hit targets', () => {
+test('Wallpapers tab defaults to Explore endless grid (4/3/2 cols, no Load More button, Tone + Colorway rail) and switches cleanly to Studio with 10 families & pagination', () => {
   const expectedCols: readonly [number, number, number][] = [
     [1440, 900, 4],
     [834, 1194, 3],
@@ -555,13 +560,15 @@ test('Wallpapers tab defaults to Explore endless grid (4/3/2 columns) and switch
   ];
 
   for (const [w, h, cols] of expectedCols) {
-    const exploreLayout = computePageLayout(w, h, FALLBACK_REPOS.length, 'wallpapers', false, 0, 'expressive', 'explore', 12);
+    const exploreLayout = computePageLayout(w, h, FALLBACK_REPOS.length, 'wallpapers', false, 0, 'batik', 'explore', 12, 0);
     const we = exploreLayout.wallpaperExplore;
     assert.equal(we.columns, cols, `${w}x${h} explore grid column count`);
     assert.equal(we.modeTabs.length, 2, `${w}x${h} Explore | Studio mode tabs`);
-    assert.equal(we.filterChips.length, 5, `${w}x${h} 5 filter chips`);
+    assert.equal(we.toneTabs.length, 3, `${w}x${h} Auto | Dark | Light tone tabs`);
+    assert.equal(we.filterChips.length, 14, `${w}x${h} 14 family filter chips`);
+    assert.equal(we.paletteDots.length, 13, `${w}x${h} 13 Explore colorway swatch dots`);
     assert.equal(we.cards.length, 12, `${w}x${h} 12 initial endless cards`);
-    assert.ok(we.loadMoreBtn.y > we.cards[11].y + we.cards[11].h, `${w}x${h} Load More sits below cards`);
+    assert.ok(we.autoScrollHintY > we.cards[11].y + we.cards[11].h, `${w}x${h} seamless footer hint sits below cards`);
     assert.ok(exploreLayout.bounds.footerStart >= we.sectionEnd, `${w}x${h} footer sits below Explore grid`);
 
     const exploreTargets = buildHitTargets(exploreLayout, FALLBACK_REPOS, false, false, false, 'zip', 'themes', 'explore');
@@ -570,24 +577,121 @@ test('Wallpapers tab defaults to Explore endless grid (4/3/2 columns) and switch
     assert.equal(cardHit?.kind, 'wp-feed-card');
     assert.equal(cardHit?.index, 0);
 
+    const tone1 = we.toneTabs[1];
+    const toneHit = hitTestLayout(tone1.x + 12, tone1.y + 10, 0, exploreLayout, exploreTargets, false, 0, false, 0, false, 0);
+    assert.equal(toneHit?.kind, 'wp-explore-tone');
+    assert.equal(toneHit?.index, 1);
+
+    const palDot2 = we.paletteDots[2];
+    const palHit = hitTestLayout(palDot2.x + palDot2.w * 0.5, palDot2.y + palDot2.h * 0.5, 0, exploreLayout, exploreTargets, false, 0, false, 0, false, 0);
+    assert.equal(palHit?.kind, 'wp-explore-palette');
+    assert.equal(palHit?.index, 2);
+
     const studioTab = we.modeTabs[1];
     const modeHit = hitTestLayout(studioTab.x + 16, studioTab.y + 12, 0, exploreLayout, exploreTargets, false, 0, false, 0, false, 0);
     assert.equal(modeHit?.kind, 'wp-view-mode');
     assert.equal(modeHit?.index, 1);
 
-    // Studio mode exposes full Studio controls + 6 theme cards below the mode switcher
-    const studioLayout = computePageLayout(w, h, FALLBACK_REPOS.length, 'wallpapers', false, 0, 'paper', 'studio', 12);
-    assert.equal(studioLayout.wallpaperStudio.themeCards.length, 6, `${w}x${h} Paper engine now has 6 theme cards`);
+    // Studio mode exposes 12 families, 2-page pagination (6 on page 0, 4 on page 1), 12 colorways, and Static/Live loop controls
+    const studioPage0 = computePageLayout(w, h, FALLBACK_REPOS.length, 'wallpapers', false, 0, 'batik', 'studio', 12, 0);
+    const wp0 = studioPage0.wallpaperStudio;
+    assert.equal(wp0.engineTabs.length, 12, `${w}x${h} 12 family tabs`);
+    assert.equal(wp0.themePageCount, 2, `${w}x${h} 2 theme pages for 10 styles`);
+    assert.equal(wp0.themeCards.length, 6, `${w}x${h} page 0 shows 6 style cards`);
+    assert.equal(wp0.paletteChips.length, 12, `${w}x${h} 12 colorway chips`);
+    assert.equal(wp0.studioToneTabs.length, 3, `${w}x${h} 3 Studio tone tabs`);
+    assert.equal(wp0.motionTabs.length, 2, `${w}x${h} Static | Live motion tabs`);
+    assert.equal(wp0.loopDurationTabs.length, 3, `${w}x${h} 4s | 6s | 8s loop durations`);
     assert.ok(
-      studioLayout.wallpaperStudio.sectionTop > studioLayout.wallpaperExplore.modeBar.y + studioLayout.wallpaperExplore.modeBar.h,
+      wp0.sectionTop > studioPage0.wallpaperExplore.modeBar.y + studioPage0.wallpaperExplore.modeBar.h,
       `${w}x${h} Studio starts cleanly below mode bar`,
     );
-    const studioTargets = buildHitTargets(studioLayout, FALLBACK_REPOS, false, false, false, 'zip', 'themes', 'studio');
-    const dlBtn = studioLayout.wallpaperStudio.downloadBtn;
-    const dlHit = hitTestLayout(dlBtn.x + 20, dlBtn.y + 16, 0, studioLayout, studioTargets, false, 0, false, 0, false, 0);
+
+    const studioPage1 = computePageLayout(w, h, FALLBACK_REPOS.length, 'wallpapers', false, 0, 'batik', 'studio', 12, 1);
+    assert.equal(studioPage1.wallpaperStudio.themeCards.length, 4, `${w}x${h} page 1 shows remaining 4 style cards`);
+
+    const studioTargets = buildHitTargets(studioPage0, FALLBACK_REPOS, false, false, false, 'zip', 'themes', 'studio');
+    const dlBtn = wp0.downloadBtn;
+    const dlHit = hitTestLayout(dlBtn.x + 20, dlBtn.y + 16, 0, studioPage0, studioTargets, false, 0, false, 0, false, 0);
     assert.equal(dlHit?.kind, 'wp-download-png');
+
+    const motLive = wp0.motionTabs[1];
+    const motHit = hitTestLayout(motLive.x + 12, motLive.y + 12, 0, studioPage0, studioTargets, false, 0, false, 0, false, 0);
+    assert.equal(motHit?.kind, 'wp-motion-mode');
+    assert.equal(motHit?.index, 1);
+
+    // Sticky Explore Controls dock cleanly beneath top navbar when scrolled down & beat scrolling cards in hit testing
+    const scrollDeep = 1200;
+    const stickyExpanded = computeWallpaperExploreStickyState(exploreLayout, scrollDeep, false);
+    assert.equal(stickyExpanded.pinned, true, `${w}x${h} sticky bar pins on scroll`);
+    assert.ok(
+      stickyExpanded.dockRect.y >= exploreLayout.nav.pill.y + exploreLayout.nav.pill.h - 4,
+      `${w}x${h} sticky dock sits cleanly below navbar`,
+    );
+    const stickyCollapsed = computeWallpaperExploreStickyState(exploreLayout, scrollDeep, true);
+    assert.equal(stickyCollapsed.collapsed, true);
+    assert.ok(
+      stickyCollapsed.dockRect.h < stickyExpanded.dockRect.h,
+      `${w}x${h} collapsed sticky bar is more compact than expanded dock`,
+    );
+
+    const toggleHit = hitTestLayout(
+      stickyExpanded.toggleBtn.x + 16,
+      stickyExpanded.toggleBtn.y + 14,
+      scrollDeep,
+      exploreLayout,
+      exploreTargets,
+      false,
+      0,
+      false,
+      0,
+      false,
+      0,
+      false,
+    );
+    assert.equal(toggleHit?.kind, 'wp-explore-sticky-toggle', `${w}x${h} sticky toggle button resolves when scrolled`);
+
+    if (w >= 834) {
+      // Clicking a pinned Colorway dot while scrolled down hits wp-explore-palette (never a scrolled card beneath!)
+      const pinnedDot = we.paletteDots[3];
+      const pinnedDotHit = hitTestLayout(
+        pinnedDot.x + pinnedDot.w * 0.5,
+        pinnedDot.y + stickyExpanded.offsetY + pinnedDot.h * 0.5,
+        scrollDeep,
+        exploreLayout,
+        exploreTargets,
+        false,
+        0,
+        false,
+        0,
+        false,
+        0,
+        false,
+      );
+      assert.equal(pinnedDotHit?.kind, 'wp-explore-palette');
+      assert.equal(pinnedDotHit?.index, 3);
+    } else {
+      // Mobile collapsed compact bar resolves quick Tone and Shuffle buttons cleanly
+      assert.ok(stickyCollapsed.compactToneBtn !== null && stickyCollapsed.compactShuffleBtn !== null);
+      const mobToneHit = hitTestLayout(
+        stickyCollapsed.compactToneBtn!.x + 12,
+        stickyCollapsed.compactToneBtn!.y + 12,
+        scrollDeep,
+        exploreLayout,
+        exploreTargets,
+        false,
+        0,
+        false,
+        0,
+        false,
+        0,
+        true,
+      );
+      assert.equal(mobToneHit?.kind, 'wp-explore-compact-tone');
+    }
   }
 });
+
 
 
 

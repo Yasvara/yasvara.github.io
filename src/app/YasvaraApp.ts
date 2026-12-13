@@ -71,6 +71,7 @@ import {
 import {
   buildHitTargets,
   computePageLayout,
+  computeWallpaperExploreStickyState,
   HitTarget,
   hitTestLayout,
   PageLayout,
@@ -99,6 +100,7 @@ import {
 import {
   buildWallpaperFilename,
   clampExportDimensions,
+  computeSeamlessLoopState,
   createConfigFromTheme,
   createDefaultExportSpec,
   createDefaultWallpaperConfig,
@@ -111,25 +113,34 @@ import {
   serializeWallpaperConfig,
   WALLPAPER_ENGINES,
   WALLPAPER_INSPECTOR_TABS,
+  WALLPAPER_LOOP_DURATIONS,
+  WALLPAPER_MOTION_MODES,
   WALLPAPER_OVERLAY_MODES,
   WALLPAPER_PALETTES,
   WALLPAPER_SIZE_PRESETS,
   WALLPAPER_SLIDERS,
+  WALLPAPER_THEMES_PER_PAGE,
+  WALLPAPER_TONE_MODES,
   WallpaperConfig,
   WallpaperEngineId,
   WallpaperExportSpec,
   WallpaperInspectorTab,
+  WallpaperLoopDuration,
+  WallpaperMotionMode,
   WallpaperOverlayMode,
   WallpaperPaletteId,
+  WallpaperToneMode,
 } from '../engine/wallpaperEngine';
 import {
   appendWallpaperFeedBatch,
   createInitialWallpaperFeed,
+  WALLPAPER_EXPLORE_PALETTES,
   WALLPAPER_FEED_AUTO_SCROLL_MAX,
   WALLPAPER_FEED_BATCH_COUNT,
   WALLPAPER_FEED_FILTERS,
   WALLPAPER_FEED_INITIAL_COUNT,
   WALLPAPER_VIEW_MODES,
+  WallpaperExplorePaletteFilter,
   WallpaperFeedFilter,
   WallpaperFeedItem,
   WallpaperViewMode,
@@ -184,7 +195,8 @@ import {
 } from './sections/navbarRenderer';
 import { pushSplitStageUI } from './sections/splitStageRenderer';
 import {
-  pushWallpaperExploreUI,
+  pushWallpaperExploreGrid,
+  pushWallpaperExploreStickyToolbar,
   pushWallpaperModeBar,
   renderWallpaperExploreOverlays,
   WallpaperExploreCardSlot,
@@ -326,21 +338,29 @@ export class YasvaraApp {
 
   private wallpaperViewMode: WallpaperViewMode = 'explore';
   private wallpaperFeedFilter: WallpaperFeedFilter = 'all';
+  private wallpaperExplorePalette: WallpaperExplorePaletteFilter = 'curated';
+  private wallpaperExploreTone: WallpaperToneMode = 'auto';
   private wallpaperFeedSessionSeed = 0;
   private wallpaperFeed: WallpaperFeedItem[] = createInitialWallpaperFeed(
     'all',
     0,
     WALLPAPER_FEED_INITIAL_COUNT,
+    'curated',
+    'auto',
   );
   private wallpaperExplorePendingBakes = false;
+  private wallpaperExploreDesktopCollapsed = false;
+  private wallpaperExploreMobileExpanded = false;
   private wallpaperConfig: WallpaperConfig = createDefaultWallpaperConfig();
   private wallpaperExportSpec: WallpaperExportSpec = createDefaultExportSpec();
   private wallpaperInspectorTab: WallpaperInspectorTab = 'themes';
+  private wallpaperThemePage = 0;
   private wallpaperHistory: WallpaperConfig[] = [createDefaultWallpaperConfig()];
   private appliedWallpaper: WallpaperConfig | null = null;
   private wallpaperFocusedField: null | 'seed' | 'width' | 'height' = null;
   private wallpaperEditBuffer = '';
   private wallpaperLastExport = '';
+  private wallpaperLoopExportProgress: number | null = null;
 
   private toastText = '';
   private toastTimer = 0;
@@ -429,6 +449,7 @@ export class YasvaraApp {
       if (restored) {
         this.appliedWallpaper = restored;
         this.wallpaperConfig = restored;
+        this.wallpaperThemePage = Math.floor(restored.variant / WALLPAPER_THEMES_PER_PAGE);
         this.wallpaperHistory = [restored];
       }
     }
@@ -446,6 +467,7 @@ export class YasvaraApp {
       this.wallpaperConfig.engine,
       this.wallpaperViewMode,
       this.wallpaperFeed.length,
+      this.wallpaperThemePage,
     );
     this.lastChoreo = computeScrollChoreography(0, this.layout.height, this.layout.bounds);
 
@@ -578,6 +600,7 @@ export class YasvaraApp {
       this.wallpaperConfig.engine,
       this.wallpaperViewMode,
       this.wallpaperFeed.length,
+      this.wallpaperThemePage,
     );
     this.scroll.setBounds(this.layout.bounds.totalHeight, this.viewportH);
     this.rebuildHitTargets();
@@ -854,8 +877,16 @@ export class YasvaraApp {
     this.skipBootIfRunning();
     this.commitWallpaperInput();
     if (this.wallpaperConfig.engine === engine) return;
-    const next = createConfigFromTheme(getThemesForEngine(engine)[0]);
+    const base = createConfigFromTheme(getThemesForEngine(engine)[0]);
+    const next: WallpaperConfig = {
+      ...base,
+      paletteId: this.wallpaperConfig.paletteId,
+      toneOverride: this.wallpaperConfig.toneOverride,
+      motionMode: this.wallpaperConfig.motionMode,
+      loopDuration: this.wallpaperConfig.loopDuration,
+    };
     this.wallpaperConfig = next;
+    this.wallpaperThemePage = 0;
     this.recomputeLayout();
     this.pushWallpaperHistory(next);
     this.syncDataAttributes();
@@ -866,12 +897,35 @@ export class YasvaraApp {
     this.skipBootIfRunning();
     this.commitWallpaperInput();
     const theme = getThemeSpec(this.wallpaperConfig.engine, variant);
-    const next = createConfigFromTheme(theme);
+    const base = createConfigFromTheme(theme);
+    const next: WallpaperConfig = {
+      ...base,
+      paletteId: this.wallpaperConfig.paletteId,
+      toneOverride: this.wallpaperConfig.toneOverride,
+      motionMode: this.wallpaperConfig.motionMode,
+      loopDuration: this.wallpaperConfig.loopDuration,
+    };
+    const nextPage = Math.floor(theme.variant / WALLPAPER_THEMES_PER_PAGE);
+    const pageChanged = nextPage !== this.wallpaperThemePage;
     this.wallpaperConfig = next;
+    this.wallpaperThemePage = nextPage;
+    if (pageChanged) this.recomputeLayout();
     this.pushWallpaperHistory(next);
-    this.showToast(`Theme: ${theme.label}`);
+    this.showToast(`Style: ${theme.label}`);
     this.syncDataAttributes();
     this.wake(1.0);
+  }
+
+  public setWallpaperThemePage(page: number): void {
+    this.skipBootIfRunning();
+    this.commitWallpaperInput();
+    const totalPages = Math.max(1, Math.ceil(getThemesForEngine(this.wallpaperConfig.engine).length / WALLPAPER_THEMES_PER_PAGE));
+    const clamped = Math.max(0, Math.min(totalPages - 1, page));
+    if (clamped === this.wallpaperThemePage) return;
+    this.wallpaperThemePage = clamped;
+    this.recomputeLayout();
+    this.syncDataAttributes();
+    this.wake(0.9);
   }
 
   public setWallpaperPalette(paletteId: WallpaperPaletteId): void {
@@ -880,6 +934,38 @@ export class YasvaraApp {
     this.wallpaperConfig = { ...this.wallpaperConfig, paletteId };
     this.syncDataAttributes();
     this.wake(0.9);
+  }
+
+  public setWallpaperToneOverride(tone: WallpaperToneMode): void {
+    this.skipBootIfRunning();
+    this.commitWallpaperInput();
+    if (this.wallpaperConfig.toneOverride === tone) return;
+    this.wallpaperConfig = { ...this.wallpaperConfig, toneOverride: tone };
+    this.syncDataAttributes();
+    this.wake(0.9);
+  }
+
+  public setWallpaperMotionMode(mode: WallpaperMotionMode): void {
+    this.skipBootIfRunning();
+    this.commitWallpaperInput();
+    if (this.wallpaperConfig.motionMode === mode) return;
+    this.wallpaperConfig = { ...this.wallpaperConfig, motionMode: mode };
+    this.showToast(
+      mode === 'loop'
+        ? `Live Loop active (${this.wallpaperConfig.loopDuration}s seamless cycle)`
+        : 'Static museum still',
+    );
+    this.syncDataAttributes();
+    this.wake(1.0);
+  }
+
+  public setWallpaperLoopDuration(duration: WallpaperLoopDuration): void {
+    this.skipBootIfRunning();
+    this.commitWallpaperInput();
+    this.wallpaperConfig = { ...this.wallpaperConfig, loopDuration: duration, motionMode: 'loop' };
+    this.showToast(`Seamless loop set to ${duration}s`);
+    this.syncDataAttributes();
+    this.wake(1.0);
   }
 
   public setWallpaperInspectorTab(tab: WallpaperInspectorTab): void {
@@ -922,9 +1008,43 @@ export class YasvaraApp {
       filter,
       this.wallpaperFeedSessionSeed,
       WALLPAPER_FEED_INITIAL_COUNT,
+      this.wallpaperExplorePalette,
+      this.wallpaperExploreTone,
     );
     this.recomputeLayout();
     this.scroll.scrollTo(0, true);
+    this.syncDataAttributes();
+    this.wake(1.0);
+  }
+
+  public setWallpaperExplorePalette(palette: WallpaperExplorePaletteFilter): void {
+    this.skipBootIfRunning();
+    if (this.wallpaperExplorePalette === palette) return;
+    this.wallpaperExplorePalette = palette;
+    this.wallpaperFeed = createInitialWallpaperFeed(
+      this.wallpaperFeedFilter,
+      this.wallpaperFeedSessionSeed,
+      Math.max(WALLPAPER_FEED_INITIAL_COUNT, Math.min(24, this.wallpaperFeed.length)),
+      palette,
+      this.wallpaperExploreTone,
+    );
+    this.recomputeLayout();
+    this.syncDataAttributes();
+    this.wake(1.0);
+  }
+
+  public setWallpaperExploreTone(tone: WallpaperToneMode): void {
+    this.skipBootIfRunning();
+    if (this.wallpaperExploreTone === tone) return;
+    this.wallpaperExploreTone = tone;
+    this.wallpaperFeed = createInitialWallpaperFeed(
+      this.wallpaperFeedFilter,
+      this.wallpaperFeedSessionSeed,
+      Math.max(WALLPAPER_FEED_INITIAL_COUNT, Math.min(24, this.wallpaperFeed.length)),
+      this.wallpaperExplorePalette,
+      tone,
+    );
+    this.recomputeLayout();
     this.syncDataAttributes();
     this.wake(1.0);
   }
@@ -936,6 +1056,8 @@ export class YasvaraApp {
       this.wallpaperFeedFilter,
       this.wallpaperFeedSessionSeed,
       WALLPAPER_FEED_INITIAL_COUNT,
+      this.wallpaperExplorePalette,
+      this.wallpaperExploreTone,
     );
     this.recomputeLayout();
     this.scroll.scrollTo(0, true);
@@ -951,6 +1073,8 @@ export class YasvaraApp {
       this.wallpaperFeedFilter,
       this.wallpaperFeedSessionSeed,
       batchSize,
+      this.wallpaperExplorePalette,
+      this.wallpaperExploreTone,
     );
     this.recomputeLayout();
     this.syncDataAttributes();
@@ -962,6 +1086,7 @@ export class YasvaraApp {
     const item = this.wallpaperFeed[index];
     if (!item) return;
     this.wallpaperConfig = { ...item.config };
+    this.wallpaperThemePage = Math.floor(item.config.variant / WALLPAPER_THEMES_PER_PAGE);
     this.pushWallpaperHistory(this.wallpaperConfig);
     this.wallpaperViewMode = 'studio';
     this.recomputeLayout();
@@ -1042,6 +1167,38 @@ export class YasvaraApp {
     this.showToast('Restored default Yasvara backdrop');
     this.syncDataAttributes();
     this.wake(1.2);
+  }
+
+  public setWallpaperLoopExportProgress(progress: number | null, toastMessage?: string): void {
+    this.wallpaperLoopExportProgress = progress;
+    if (toastMessage) {
+      this.showToast(toastMessage);
+    }
+    this.syncDataAttributes();
+    this.wake(0.9);
+  }
+
+  public downloadWallpaperLoop(): void {
+    this.skipBootIfRunning();
+    this.commitWallpaperInput();
+    if (this.wallpaperLoopExportProgress !== null) return;
+    const exp = this.wallpaperExportSpec;
+    const loopConfig: WallpaperConfig = { ...this.wallpaperConfig, motionMode: 'loop' };
+    const filename = buildWallpaperFilename(loopConfig, exp.width, exp.height, 'webm');
+    this.wallpaperLastExport = filename;
+    this.wallpaperLoopExportProgress = 0;
+    this.showToast(`Recording seamless ${loopConfig.loopDuration}s WebM loop...`);
+    this.host.onExportWallpaperLoop?.(filename, exp.width, exp.height, loopConfig, this.palette);
+    this.syncDataAttributes();
+    this.wake(1.0);
+  }
+
+  public verifyAllWallpaperShaders(): {
+    readonly total: number;
+    readonly compiled: number;
+    readonly failed: readonly { id: string; error: string }[];
+  } {
+    return this.genWallpaper.verifyAllStyleShaders();
   }
 
   public downloadWallpaperPng(): void {
@@ -1661,6 +1818,12 @@ export class YasvaraApp {
     this.wake(1.2);
   }
 
+  private isWallpaperExploreStickyCollapsed(): boolean {
+    return this.layout.breakpoint === 'mobile'
+      ? !this.wallpaperExploreMobileExpanded
+      : this.wallpaperExploreDesktopCollapsed;
+  }
+
   private hitTest(x: number, y: number): HitTarget | null {
     return hitTestLayout(
       x,
@@ -1674,6 +1837,7 @@ export class YasvaraApp {
       this.lastArchPinY,
       this.lastPrivacyVisible,
       this.lastPrivacyPinY,
+      this.isWallpaperExploreStickyCollapsed(),
     );
   }
 
@@ -1970,11 +2134,44 @@ export class YasvaraApp {
           if (spec) this.setWallpaperViewMode(spec.id);
         }
         break;
+      case 'wp-explore-tone':
+        if (target.index !== undefined) {
+          const tone = WALLPAPER_TONE_MODES[target.index];
+          if (tone) this.setWallpaperExploreTone(tone.id);
+        }
+        break;
+      case 'wp-explore-palette':
+        if (target.index !== undefined) {
+          const pal = WALLPAPER_EXPLORE_PALETTES[target.index];
+          if (pal) this.setWallpaperExplorePalette(pal.id);
+        }
+        break;
       case 'wp-feed-filter':
         if (target.index !== undefined) {
           const spec = WALLPAPER_FEED_FILTERS[target.index];
           if (spec) this.setWallpaperFeedFilter(spec.id);
         }
+        break;
+      case 'wp-explore-sticky-toggle':
+        if (this.layout.breakpoint === 'mobile') {
+          this.wallpaperExploreMobileExpanded = !this.wallpaperExploreMobileExpanded;
+        } else {
+          this.wallpaperExploreDesktopCollapsed = !this.wallpaperExploreDesktopCollapsed;
+        }
+        this.wake(0.8);
+        break;
+      case 'wp-explore-compact-tone': {
+        const nextTone: WallpaperToneMode =
+          this.wallpaperExploreTone === 'auto'
+            ? 'dark'
+            : this.wallpaperExploreTone === 'dark'
+              ? 'light'
+              : 'auto';
+        this.setWallpaperExploreTone(nextTone);
+        break;
+      }
+      case 'wp-explore-sticky-backdrop':
+        // Absorbs pointer clicks on frosted sticky dock padding so cards beneath do not open
         break;
       case 'wp-feed-shuffle':
         this.shuffleWallpaperFeed();
@@ -1983,9 +2180,6 @@ export class YasvaraApp {
         if (target.index !== undefined) {
           this.openFeedWallpaperInStudio(target.index);
         }
-        break;
-      case 'wp-feed-load-more':
-        this.loadMoreWallpapers();
         break;
       case 'wp-engine':
         if (target.index !== undefined) {
@@ -2033,6 +2227,7 @@ export class YasvaraApp {
           if (saved) {
             const engineChanged = saved.engine !== this.wallpaperConfig.engine;
             this.wallpaperConfig = { ...saved };
+            this.wallpaperThemePage = Math.floor(saved.variant / WALLPAPER_THEMES_PER_PAGE);
             if (engineChanged) this.recomputeLayout();
             this.showToast(`Restored ${encodeSeedCode(saved.engine, saved.seed, saved.variant)}`);
             this.syncDataAttributes();
@@ -2040,8 +2235,22 @@ export class YasvaraApp {
           }
         }
         break;
+      case 'wp-theme-prev':
+        this.setWallpaperThemePage(this.wallpaperThemePage - 1);
+        break;
+      case 'wp-theme-next':
+        this.setWallpaperThemePage(this.wallpaperThemePage + 1);
+        break;
       case 'wp-theme':
-        if (target.index !== undefined) this.setWallpaperVariant(target.index);
+        if (target.index !== undefined) {
+          this.setWallpaperVariant(this.wallpaperThemePage * WALLPAPER_THEMES_PER_PAGE + target.index);
+        }
+        break;
+      case 'wp-studio-tone':
+        if (target.index !== undefined) {
+          const tone = WALLPAPER_TONE_MODES[target.index];
+          if (tone) this.setWallpaperToneOverride(tone.id);
+        }
         break;
       case 'wp-palette':
         if (target.index !== undefined) {
@@ -2051,6 +2260,18 @@ export class YasvaraApp {
         break;
       case 'wp-tune-reset':
         this.resetWallpaperTune();
+        break;
+      case 'wp-motion-mode':
+        if (target.index !== undefined) {
+          const mot = WALLPAPER_MOTION_MODES[target.index];
+          if (mot) this.setWallpaperMotionMode(mot.id);
+        }
+        break;
+      case 'wp-loop-duration':
+        if (target.index !== undefined) {
+          const dur = WALLPAPER_LOOP_DURATIONS[target.index];
+          if (dur) this.setWallpaperLoopDuration(dur);
+        }
         break;
       case 'wp-size-preset':
         if (target.index !== undefined) {
@@ -2087,8 +2308,19 @@ export class YasvaraApp {
           if (ov) this.setWallpaperOverlay(ov.id);
         }
         break;
+      case 'wp-export-loop':
+        if (this.wallpaperConfig.motionMode === 'loop') {
+          this.downloadWallpaperPng();
+        } else {
+          this.downloadWallpaperLoop();
+        }
+        break;
       case 'wp-download-png':
-        this.downloadWallpaperPng();
+        if (this.wallpaperConfig.motionMode === 'loop') {
+          this.downloadWallpaperLoop();
+        } else {
+          this.downloadWallpaperPng();
+        }
         break;
       case 'wp-apply-site':
         this.applyWallpaperToSite();
@@ -2240,12 +2472,20 @@ export class YasvaraApp {
     this.idleCooldown = Math.max(0, this.idleCooldown - rawDt);
 
     const hasAnimatedSceneInView = !this.reducedMotion && !this.isSoftwareGl && !this.sandbox.open;
+    const hasLiveLoopWallpaper =
+      !this.reducedMotion &&
+      !this.isSoftwareGl &&
+      ((this.activeTab === 'wallpapers' &&
+        this.wallpaperViewMode === 'studio' &&
+        this.wallpaperConfig.motionMode === 'loop') ||
+        (this.appliedWallpaper !== null && this.appliedWallpaper.motionMode === 'loop'));
     const sandboxHasAnims = this.sandbox.open && (this.sandboxOverlay.getLastVmResult().activeAnimCount ?? 0) > 0;
 
     if (
       stillAnimating ||
       this.idleCooldown > 0 ||
       hasAnimatedSceneInView ||
+      hasLiveLoopWallpaper ||
       sandboxHasAnims ||
       this.wallpaperExplorePendingBakes
     ) {
@@ -2273,9 +2513,8 @@ export class YasvaraApp {
       this.activeTab === 'wallpapers' &&
       this.wallpaperViewMode === 'explore' &&
       this.wallpaperFeed.length < WALLPAPER_FEED_AUTO_SCROLL_MAX &&
-      this.scroll.y > 120 &&
-      this.scroll.maxScroll > 200 &&
-      this.scroll.y >= this.scroll.maxScroll - 320
+      ((this.scroll.y > 40 && this.scroll.y >= this.scroll.maxScroll - Math.max(520, this.viewportH * 0.95)) ||
+        (this.scroll.maxScroll <= 120 && this.wallpaperFeed.length < WALLPAPER_FEED_INITIAL_COUNT * 2))
     ) {
       this.loadMoreWallpapers();
       active = true;
@@ -2394,13 +2633,19 @@ export class YasvaraApp {
       if (weL.modeTabs[modeIdx] && this.getLiquidBar('wp-view-mode').stepToRect(weL.modeTabs[modeIdx], dt, snapFast)) {
         active = true;
       }
+      if (this.wallpaperViewMode === 'explore') {
+        const toneIdx = Math.max(0, WALLPAPER_TONE_MODES.findIndex((t) => t.id === this.wallpaperExploreTone));
+        if (weL.toneTabs[toneIdx] && this.getLiquidBar('wp-explore-tone').stepToRect(weL.toneTabs[toneIdx], dt, snapFast)) {
+          active = true;
+        }
+      }
       if (this.wallpaperExplorePendingBakes) {
         active = true;
       }
       if (this.wallpaperViewMode === 'studio') {
         const wpL = this.layout.wallpaperStudio;
-        const engIdx = Math.max(0, WALLPAPER_ENGINES.findIndex((e) => e.id === this.wallpaperConfig.engine));
-        if (wpL.engineTabs[engIdx] && this.getLiquidBar('wp-engine').stepToRect(wpL.engineTabs[engIdx], dt, snapFast)) {
+        const motIdx = Math.max(0, WALLPAPER_MOTION_MODES.findIndex((m) => m.id === this.wallpaperConfig.motionMode));
+        if (wpL.motionTabs[motIdx] && this.getLiquidBar('wp-motion').stepToRect(wpL.motionTabs[motIdx], dt, snapFast)) {
           active = true;
         }
         const insIdx = Math.max(0, WALLPAPER_INSPECTOR_TABS.findIndex((t) => t.id === this.wallpaperInspectorTab));
@@ -2724,10 +2969,13 @@ export class YasvaraApp {
     let wallpaperStudioRender = null;
     if (tab === 'wallpapers') {
       if (this.wallpaperViewMode === 'explore') {
-        wallpaperExploreSlots = pushWallpaperExploreUI(ctx, {
+        wallpaperExploreSlots = pushWallpaperExploreGrid(ctx, {
           viewMode: this.wallpaperViewMode,
           filter: this.wallpaperFeedFilter,
+          explorePalette: this.wallpaperExplorePalette,
+          exploreTone: this.wallpaperExploreTone,
           items: this.wallpaperFeed,
+          stickyCollapsed: this.isWallpaperExploreStickyCollapsed(),
         });
       } else {
         const activeThemeLabel = getThemeSpec(this.wallpaperConfig.engine, this.wallpaperConfig.variant).label;
@@ -2736,10 +2984,12 @@ export class YasvaraApp {
           config: this.wallpaperConfig,
           exportSpec: this.wallpaperExportSpec,
           inspectorTab: this.wallpaperInspectorTab,
+          themePage: this.wallpaperThemePage,
           history: this.wallpaperHistory,
           appliedWallpaper: this.appliedWallpaper,
           focusedField: this.wallpaperFocusedField,
           editBuffer: this.wallpaperEditBuffer,
+          loopExportProgress: this.wallpaperLoopExportProgress,
         });
       }
     }
@@ -2906,6 +3156,11 @@ export class YasvaraApp {
       const exp = this.wallpaperExportSpec;
       const isPortrait = exp.height >= exp.width;
       const frameRadius = isPortrait ? Math.min(26, Math.max(14, Math.round(wallpaperPreviewFrame.w * 0.1))) : 16;
+      const studioLoopState = computeSeamlessLoopState(
+        backdropTime,
+        this.wallpaperConfig.loopDuration ?? 6,
+        this.wallpaperConfig.motionMode ?? 'static',
+      );
       drawCalls += this.genWallpaper.renderInRect(
         w,
         h,
@@ -2921,7 +3176,14 @@ export class YasvaraApp {
         this.isSoftwareGl,
       );
       activeShaders++;
-      drawCalls += renderWallpaperFrameOverlay(ctx, wallpaperPreviewFrame, frameRadius, exp.overlayMode);
+      drawCalls += renderWallpaperFrameOverlay(
+        ctx,
+        wallpaperPreviewFrame,
+        frameRadius,
+        exp.overlayMode,
+        this.wallpaperConfig.motionMode,
+        studioLoopState.phase01,
+      );
 
       for (const thumb of wallpaperStudioRender.themeThumbnails) {
         drawCalls += this.genWallpaper.renderThumbnailInRect(
@@ -2979,10 +3241,35 @@ export class YasvaraApp {
               : Math.max(baseNavGlass.tintAlpha, 0.64),
           }
         : baseNavGlass;
+    const exploreStickyActive = tab === 'wallpapers' && this.wallpaperViewMode === 'explore';
+    const exploreStickyState = exploreStickyActive
+      ? computeWallpaperExploreStickyState(this.layout, this.scroll.renderY, this.isWallpaperExploreStickyCollapsed())
+      : null;
     const hasStackedNavGlass =
       navGlassUniforms.blurRadiusPx > 0.5 &&
-      (navMorph.blurActive || this.layout.mobileToolbar !== null || this.toastSpring.value > 0.02);
+      (navMorph.blurActive ||
+        this.layout.mobileToolbar !== null ||
+        this.toastSpring.value > 0.02 ||
+        (exploreStickyState !== null && exploreStickyState.dockProgress > 0.01));
     if (hasStackedNavGlass) this.recaptureStackedGlassLayer(currentFbo, navGlassUniforms);
+
+    // Sticky Explore Settings Command Dock (floats above scrolled wallpaper cards with live Kaca glass)
+    if (exploreStickyActive) {
+      // Sticky dock renders its own high-contrast frosted surface veil, so keep palette ink exact (no backdrop inversion).
+      this.setStackedAdaptiveInk(false, navGlassUniforms);
+      this.sdf.begin();
+      this.text.begin();
+      pushWallpaperExploreStickyToolbar(ctx, {
+        viewMode: this.wallpaperViewMode,
+        filter: this.wallpaperFeedFilter,
+        explorePalette: this.wallpaperExplorePalette,
+        exploreTone: this.wallpaperExploreTone,
+        items: this.wallpaperFeed,
+        stickyCollapsed: this.isWallpaperExploreStickyCollapsed(),
+      });
+      drawCalls += this.sdf.flush(w, h, this.elapsedSec);
+      drawCalls += this.text.flush(w, h);
+    }
 
     const navbarState: NavbarRenderState = {
       navScrollValue: this.navScrollSpring.value,
@@ -3177,6 +3464,10 @@ export class YasvaraApp {
       wallpaperVariant: this.wallpaperConfig.variant,
       wallpaperTheme: getThemeSpec(this.wallpaperConfig.engine, this.wallpaperConfig.variant).label,
       wallpaperPalette: this.wallpaperConfig.paletteId,
+      wallpaperTone: this.wallpaperConfig.toneOverride,
+      wallpaperMotionMode: this.wallpaperConfig.motionMode,
+      wallpaperLoopDuration: this.wallpaperConfig.loopDuration,
+      wallpaperThemePage: this.wallpaperThemePage,
       wallpaperInspectorTab: this.wallpaperInspectorTab,
       wallpaperSeedCode: encodeSeedCode(
         this.wallpaperConfig.engine,
@@ -3191,6 +3482,8 @@ export class YasvaraApp {
       wallpaperLastExport: this.wallpaperLastExport,
       wallpaperViewMode: this.wallpaperViewMode,
       wallpaperFeedFilter: this.wallpaperFeedFilter,
+      wallpaperExplorePalette: this.wallpaperExplorePalette,
+      wallpaperExploreTone: this.wallpaperExploreTone,
       wallpaperFeedCount: this.wallpaperFeed.length,
       wallpaperExplore: this.layout.wallpaperExplore,
       wallpaperStudio: this.layout.wallpaperStudio,
@@ -3211,11 +3504,16 @@ export class YasvaraApp {
       searchQuery: this.featureSearchQuery,
       wallpaperView: this.wallpaperViewMode,
       wallpaperFeedFilter: this.wallpaperFeedFilter,
+      wallpaperExplorePalette: this.wallpaperExplorePalette,
+      wallpaperExploreTone: this.wallpaperExploreTone,
       wallpaperFeedCount: String(this.wallpaperFeed.length),
       wallpaperInput: this.wallpaperFocusedField !== null ? '1' : '0',
       wallpaperEngine: this.wallpaperConfig.engine,
       wallpaperVariant: String(this.wallpaperConfig.variant),
       wallpaperPalette: this.wallpaperConfig.paletteId,
+      wallpaperTone: this.wallpaperConfig.toneOverride ?? 'auto',
+      wallpaperMotion: this.wallpaperConfig.motionMode ?? 'static',
+      wallpaperLoopSec: String(this.wallpaperConfig.loopDuration ?? 6),
       wallpaperInspectorTab: this.wallpaperInspectorTab,
       wallpaperOverlay: this.wallpaperExportSpec.overlayMode,
       wallpaperSeed: encodeSeedCode(

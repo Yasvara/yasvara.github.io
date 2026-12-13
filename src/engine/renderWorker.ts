@@ -7,13 +7,22 @@ import {
 import type { PageTab } from '../data/content';
 import type { FeatureCategoryFilter } from '../data/featureSearch';
 import type { KacaArchetype } from './kacaEngine';
-import { SeedId, ThemeMode } from './m3Color';
+import { M3Palette, SeedId, ThemeMode } from './m3Color';
 import type {
+  WallpaperConfig,
   WallpaperEngineId,
   WallpaperInspectorTab,
+  WallpaperLoopDuration,
+  WallpaperMotionMode,
   WallpaperOverlayMode,
   WallpaperPaletteId,
+  WallpaperToneMode,
 } from './wallpaperEngine';
+import type {
+  WallpaperExplorePaletteFilter,
+  WallpaperFeedFilter,
+  WallpaperViewMode,
+} from './wallpaperFeed';
 
 export type MainToWorkerMsg =
   | {
@@ -55,9 +64,17 @@ export type MainToWorkerMsg =
   | { type: 'closeModal' }
   | { type: 'openSandbox'; app?: SandboxAppId }
   | { type: 'closeSandbox' }
+  | { type: 'setWallpaperViewMode'; mode: WallpaperViewMode }
+  | { type: 'setWallpaperFeedFilter'; filter: WallpaperFeedFilter }
+  | { type: 'setWallpaperExplorePalette'; palette: WallpaperExplorePaletteFilter }
+  | { type: 'setWallpaperExploreTone'; tone: WallpaperToneMode }
   | { type: 'setWallpaperEngine'; engine: WallpaperEngineId }
   | { type: 'setWallpaperVariant'; variant: number }
+  | { type: 'setWallpaperThemePage'; page: number }
   | { type: 'setWallpaperPalette'; paletteId: WallpaperPaletteId }
+  | { type: 'setWallpaperToneOverride'; tone: WallpaperToneMode }
+  | { type: 'setWallpaperMotionMode'; mode: WallpaperMotionMode }
+  | { type: 'setWallpaperLoopDuration'; duration: WallpaperLoopDuration }
   | { type: 'setWallpaperInspectorTab'; tab: WallpaperInspectorTab }
   | { type: 'setWallpaperOverlay'; mode: WallpaperOverlayMode }
   | { type: 'randomizeWallpaper' }
@@ -65,6 +82,8 @@ export type MainToWorkerMsg =
   | { type: 'applyWallpaperToSite' }
   | { type: 'resetSiteWallpaper' }
   | { type: 'downloadWallpaperPng' }
+  | { type: 'downloadWallpaperLoop' }
+  | { type: 'setWallpaperLoopExportProgress'; progress: number | null; toastMessage?: string }
   | { type: 'dispose' };
 
 export type WorkerToMainMsg =
@@ -79,6 +98,14 @@ export type WorkerToMainMsg =
   | { type: 'persistPrefs'; appId: string; entries: Record<string, unknown> }
   | { type: 'persistWallpaper'; serialized: string }
   | { type: 'downloadPng'; filename: string; width: number; height: number; buffer: ArrayBuffer }
+  | {
+      type: 'exportLoop';
+      filename: string;
+      width: number;
+      height: number;
+      config: WallpaperConfig;
+      sitePalette: M3Palette;
+    }
   | { type: 'error'; message: string };
 
 let app: YasvaraApp | null = null;
@@ -136,9 +163,12 @@ self.onmessage = (e: MessageEvent<MainToWorkerMsg>) => {
             const buf = copy.buffer as ArrayBuffer;
             post({ type: 'downloadPng', filename, width, height, buffer: buf }, [buf]);
           },
+          onExportWallpaperLoop: (filename, width, height, config, sitePalette) => {
+            post({ type: 'exportLoop', filename, width, height, config, sitePalette });
+          },
           onStateSync: (dataset, state) => {
             const now = performance.now();
-            const sig = `${dataset.ready}|${dataset.tab}|${dataset.archChapter}|${dataset.privacyChapter}|${dataset.glass}|${dataset.glassMenu}|${dataset.searchFocused}|${dataset.searchQuery}|${dataset.wallpaperInput}|${dataset.wallpaperEngine}|${dataset.wallpaperVariant}|${dataset.wallpaperPalette}|${dataset.wallpaperInspectorTab}|${dataset.wallpaperOverlay}|${dataset.wallpaperSeed}|${dataset.wallpaperApplied}|${dataset.seed}|${dataset.mode}|${dataset.act}|${dataset.scroll}|${dataset.modal}|${dataset.sandbox}|${dataset.sandboxRoute}|${dataset.toast}|${dataset.telemetry}|${dataset.webgpu}|${dataset.drawCalls}`;
+            const sig = `${dataset.ready}|${dataset.tab}|${dataset.archChapter}|${dataset.privacyChapter}|${dataset.glass}|${dataset.glassMenu}|${dataset.searchFocused}|${dataset.searchQuery}|${dataset.wallpaperView}|${dataset.wallpaperFeedFilter}|${dataset.wallpaperExplorePalette}|${dataset.wallpaperExploreTone}|${dataset.wallpaperFeedCount}|${dataset.wallpaperInput}|${dataset.wallpaperEngine}|${dataset.wallpaperVariant}|${dataset.wallpaperPalette}|${dataset.wallpaperTone}|${dataset.wallpaperMotion}|${dataset.wallpaperLoopSec}|${dataset.wallpaperInspectorTab}|${dataset.wallpaperOverlay}|${dataset.wallpaperSeed}|${dataset.wallpaperApplied}|${dataset.seed}|${dataset.mode}|${dataset.act}|${dataset.scroll}|${dataset.modal}|${dataset.sandbox}|${dataset.sandboxRoute}|${dataset.toast}|${dataset.telemetry}|${dataset.webgpu}|${dataset.drawCalls}`;
             if (sig !== lastDatasetSig || now - lastStatePostMs > 180) {
               lastDatasetSig = sig;
               lastStatePostMs = now;
@@ -217,14 +247,38 @@ self.onmessage = (e: MessageEvent<MainToWorkerMsg>) => {
       case 'closeSandbox':
         app?.closeSandbox();
         break;
+      case 'setWallpaperViewMode':
+        app?.setWallpaperViewMode(msg.mode);
+        break;
+      case 'setWallpaperFeedFilter':
+        app?.setWallpaperFeedFilter(msg.filter);
+        break;
+      case 'setWallpaperExplorePalette':
+        app?.setWallpaperExplorePalette(msg.palette);
+        break;
+      case 'setWallpaperExploreTone':
+        app?.setWallpaperExploreTone(msg.tone);
+        break;
       case 'setWallpaperEngine':
         app?.setWallpaperEngine(msg.engine);
         break;
       case 'setWallpaperVariant':
         app?.setWallpaperVariant(msg.variant);
         break;
+      case 'setWallpaperThemePage':
+        app?.setWallpaperThemePage(msg.page);
+        break;
       case 'setWallpaperPalette':
         app?.setWallpaperPalette(msg.paletteId);
+        break;
+      case 'setWallpaperToneOverride':
+        app?.setWallpaperToneOverride(msg.tone);
+        break;
+      case 'setWallpaperMotionMode':
+        app?.setWallpaperMotionMode(msg.mode);
+        break;
+      case 'setWallpaperLoopDuration':
+        app?.setWallpaperLoopDuration(msg.duration);
         break;
       case 'setWallpaperInspectorTab':
         app?.setWallpaperInspectorTab(msg.tab);
@@ -246,6 +300,12 @@ self.onmessage = (e: MessageEvent<MainToWorkerMsg>) => {
         break;
       case 'downloadWallpaperPng':
         app?.downloadWallpaperPng();
+        break;
+      case 'downloadWallpaperLoop':
+        app?.downloadWallpaperLoop();
+        break;
+      case 'setWallpaperLoopExportProgress':
+        app?.setWallpaperLoopExportProgress(msg.progress, msg.toastMessage);
         break;
       case 'dispose':
         app?.dispose();

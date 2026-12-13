@@ -16,13 +16,18 @@ import {
   serializeWallpaperConfig,
   WALLPAPER_ENGINES,
   WALLPAPER_INSPECTOR_TABS,
+  WALLPAPER_LOOP_DURATIONS,
+  WALLPAPER_MOTION_MODES,
   WALLPAPER_OVERLAY_MODES,
   WALLPAPER_PALETTES,
   WALLPAPER_SIZE_PRESETS,
   WALLPAPER_SLIDERS,
+  WALLPAPER_THEMES_PER_PAGE,
+  WALLPAPER_TONE_MODES,
   WallpaperConfig,
   WallpaperExportSpec,
   WallpaperInspectorTab,
+  WallpaperMotionMode,
   WallpaperOverlayMode,
 } from '../../engine/wallpaperEngine';
 import { drawCenteredIconLabel, YasvaraRenderContext } from '../appContext';
@@ -32,10 +37,12 @@ export interface WallpaperStudioRenderState {
   readonly config: WallpaperConfig;
   readonly exportSpec: WallpaperExportSpec;
   readonly inspectorTab: WallpaperInspectorTab;
+  readonly themePage: number;
   readonly history: readonly WallpaperConfig[];
   readonly appliedWallpaper: WallpaperConfig | null;
   readonly focusedField: null | 'seed' | 'width' | 'height';
   readonly editBuffer: string;
+  readonly loopExportProgress: number | null;
 }
 
 export interface WallpaperThemeThumbnail {
@@ -77,34 +84,120 @@ export function pushWallpaperStudioUI(
   const secLabelStyle: TextStyle = { family: 'mono', weight: 600, size: 11, letterSpacing: 0.7 };
   const blinkOn = Math.floor(ctx.elapsedSec * 2.2) % 2 === 0;
 
-  // LEFT COLUMN: WYSIWYG STUDIO PLINTH + METADATA + 3-WAY OVERLAY SWITCHER
+  // LEFT COLUMN: WYSIWYG STUDIO PLINTH + METADATA + MOTION TOGGLE + OVERLAY SWITCHER
   const stageRect: Rect = {
     x: wp.previewStage.x,
     y: wp.previewStage.y + offY,
     w: wp.previewStage.w,
     h: wp.previewStage.h,
   };
-  ctx.sdf.push({ x: stageRect.x, y: stageRect.y, w: stageRect.w, h: stageRect.h, radius: 26, borderWidth: 1, fill: cardFill, stroke: strokeIdle, glass: 0.92 });
+  ctx.sdf.push({
+    x: stageRect.x,
+    y: stageRect.y,
+    w: stageRect.w,
+    h: stageRect.h,
+    radius: 26,
+    borderWidth: 1,
+    fill: cardFill,
+    stroke: strokeIdle,
+    glass: 0.92,
+  });
 
   const previewPad = bp === 'mobile' ? 16 : 24;
   const previewFrame = computePreviewFrameRect(stageRect, exp.width, exp.height, previewPad);
 
   const metaY = wp.metaRowY + offY;
-  const firstOvX = wp.overlayToggleTabs[0]?.x ?? (stageRect.x + stageRect.w);
-  const ovH = wp.overlayToggleTabs[0]?.h ?? 34;
+  const motionTag = cfg.motionMode === 'loop' ? ` · ${cfg.loopDuration}s Loop` : '';
   const metaText =
     bp === 'mobile'
-      ? `${exp.width}×${exp.height} · ${ratioStr}`
-      : `${exp.width} × ${exp.height}  ·  ${ratioStr}  ·  ${seedCode}`;
-  ctx.text.drawText(metaText, stageRect.x + 4, metaY + Math.round((ovH - 12) * 0.5), FONT_MONO_SM, p.onSurfaceVariant, 'left', Math.max(80, firstOvX - stageRect.x - 14));
+      ? `${exp.width}×${exp.height} · ${ratioStr} · ${seedCode}${motionTag}`
+      : `${exp.width} × ${exp.height} · ${ratioStr} · ${seedCode}${motionTag}`;
+  const metaRightLimit =
+    bp === 'mobile'
+      ? stageRect.x + stageRect.w - 4
+      : (wp.motionTabs[0]?.x ?? stageRect.x + stageRect.w) - 10;
+  const metaVertOffset = bp === 'mobile' ? 2 : Math.round(((wp.overlayToggleTabs[0]?.h ?? 34) - 12) * 0.5);
+  ctx.text.drawText(
+    metaText,
+    stageRect.x + 4,
+    metaY + metaVertOffset,
+    FONT_MONO_SM,
+    p.onSurfaceVariant,
+    'left',
+    Math.max(80, metaRightLimit - stageRect.x - 4),
+  );
 
+  // Plinth Motion Switcher (Static | Live)
+  for (let i = 0; i < wp.motionTabs.length; i++) {
+    const r = wp.motionTabs[i];
+    const ry = r.y + offY;
+    const hov = ctx.getHover(`wp-motion-${i}`);
+    const isFirst = i === 0;
+    const isLast = i === wp.motionTabs.length - 1;
+    ctx.pushInteractiveCorners(
+      `wp-motion-${i}`,
+      r.x,
+      ry,
+      r.w,
+      r.h,
+      isFirst ? 17 : 5,
+      isLast ? 17 : 5,
+      isLast ? 17 : 5,
+      isFirst ? 17 : 5,
+      lerpRgba(controlFill, controlHoverFill, hov),
+      strokeIdle,
+      1,
+      0.84,
+    );
+  }
+  ctx.pushLiquidBarCapsule('wp-motion', wp.motionTabs, offY, {
+    fill: cfg.motionMode === 'loop' ? p.primary : p.secondaryContainer,
+    stroke: withAlpha(p.primary, 0.48),
+    borderWidth: 1,
+    glass: 0.78,
+    thickGlass: cfg.motionMode === 'loop' ? 0.92 : 0,
+    maxStretchPx: 64,
+    radius: 16,
+    minWidth: 10,
+  });
+  for (let i = 0; i < wp.motionTabs.length; i++) {
+    const r = wp.motionTabs[i];
+    const ry = r.y + offY;
+    const spec = WALLPAPER_MOTION_MODES[i];
+    const active = cfg.motionMode === spec.id;
+    const ink = active ? (cfg.motionMode === 'loop' ? p.onPrimary : p.onSecondaryContainer) : p.onSurface;
+    ctx.text.drawText(
+      spec.shortLabel,
+      r.x + r.w * 0.5,
+      ry + (r.h - 11.5) * 0.5,
+      { family: 'sans', weight: active ? 700 : 500, size: 11.5 },
+      ink,
+      'center',
+    );
+  }
+
+  // Plinth Overlay Switcher (Clean | Lock | Home)
   for (let i = 0; i < wp.overlayToggleTabs.length; i++) {
     const r = wp.overlayToggleTabs[i];
     const ry = r.y + offY;
     const hov = ctx.getHover(`wp-overlay-${i}`);
     const isFirst = i === 0;
     const isLast = i === wp.overlayToggleTabs.length - 1;
-    ctx.pushInteractiveCorners(`wp-overlay-${i}`, r.x, ry, r.w, r.h, isFirst ? 17 : 5, isLast ? 17 : 5, isLast ? 17 : 5, isFirst ? 17 : 5, lerpRgba(controlFill, controlHoverFill, hov), strokeIdle, 1, 0.84);
+    ctx.pushInteractiveCorners(
+      `wp-overlay-${i}`,
+      r.x,
+      ry,
+      r.w,
+      r.h,
+      isFirst ? 17 : 5,
+      isLast ? 17 : 5,
+      isLast ? 17 : 5,
+      isFirst ? 17 : 5,
+      lerpRgba(controlFill, controlHoverFill, hov),
+      strokeIdle,
+      1,
+      0.84,
+    );
   }
   ctx.pushLiquidBarCapsule('wp-overlay', wp.overlayToggleTabs, offY, {
     fill: p.secondaryContainer,
@@ -120,36 +213,60 @@ export function pushWallpaperStudioUI(
     const ry = r.y + offY;
     const ov = WALLPAPER_OVERLAY_MODES[i];
     const active = exp.overlayMode === ov.id;
-    ctx.text.drawText(ov.shortLabel, r.x + r.w * 0.5, ry + (r.h - 11.5) * 0.5, { family: 'sans', weight: active ? 700 : 500, size: 11.5 }, active ? p.onSecondaryContainer : p.onSurface, 'center');
+    ctx.text.drawText(
+      ov.shortLabel,
+      r.x + r.w * 0.5,
+      ry + (r.h - 11.5) * 0.5,
+      { family: 'sans', weight: active ? 700 : 500, size: 11.5 },
+      active ? p.onSecondaryContainer : p.onSurface,
+      'center',
+    );
   }
 
   // RIGHT COLUMN: KACA STUDIO CONTROL DOCK
   const dockY = wp.dock.y + offY;
-  ctx.sdf.push({ x: wp.dock.x, y: dockY, w: wp.dock.w, h: wp.dock.h, radius: 26, borderWidth: 1, fill: cardFill, stroke: strokeIdle, glass: 0.94 });
-
-  // 1. 4-Way Engine Segmented Control
-  const engStyle: TextStyle = { family: 'sans', weight: 600, size: bp === 'mobile' ? 12 : 12.5 };
-  for (let i = 0; i < wp.engineTabs.length; i++) {
-    const r = wp.engineTabs[i];
-    const ry = r.y + offY;
-    const hov = ctx.getHover(`wp-engine-${i}`);
-    const isFirst = i === 0;
-    const isLast = i === wp.engineTabs.length - 1;
-    ctx.pushInteractiveCorners(`wp-engine-${i}`, r.x, ry, r.w, r.h, isFirst ? 15 : 5, isLast ? 15 : 5, isLast ? 15 : 5, isFirst ? 15 : 5, lerpRgba(controlFill, controlHoverFill, hov), strokeIdle, 1, 0.72);
-  }
-  ctx.pushLiquidBarCapsule('wp-engine', wp.engineTabs, offY, {
-    fill: p.primary,
+  ctx.sdf.push({
+    x: wp.dock.x,
+    y: dockY,
+    w: wp.dock.w,
+    h: wp.dock.h,
+    radius: 26,
+    borderWidth: 1,
+    fill: cardFill,
+    stroke: strokeIdle,
     glass: 0.94,
-    thickGlass: 0.9,
-    maxStretchPx: 110,
-    radius: 14,
   });
+
+  // 1. 10-Family Engine Selector Grid (2 rows × 5 columns)
+  const engStyle: TextStyle = { family: 'sans', weight: 600, size: bp === 'mobile' ? 11.2 : 11.8 };
   for (let i = 0; i < wp.engineTabs.length; i++) {
     const r = wp.engineTabs[i];
     const ry = r.y + offY;
     const spec = WALLPAPER_ENGINES[i];
     const active = cfg.engine === spec.id;
-    ctx.text.drawText(spec.shortLabel, r.x + r.w * 0.5, ry + (r.h - engStyle.size) * 0.5, engStyle, active ? p.onPrimary : p.onSurface, 'center', r.w - 8);
+    const hov = ctx.getHover(`wp-engine-${i}`);
+    ctx.pushInteractivePill(
+      `wp-engine-${i}`,
+      r.x,
+      ry,
+      r.w,
+      r.h,
+      10,
+      active ? p.primary : lerpRgba(controlFill, controlHoverFill, hov),
+      active ? withAlpha(p.primary, 0.85) : strokeIdle,
+      active ? 1.2 : 1,
+      active ? 0.94 : 0.72,
+      active ? 0.92 : 0,
+    );
+    ctx.text.drawText(
+      bp === 'mobile' ? spec.mobileLabel : spec.shortLabel,
+      r.x + r.w * 0.5,
+      ry + (r.h - engStyle.size) * 0.5,
+      { ...engStyle, weight: active ? 700 : 500 },
+      active ? p.onPrimary : p.onSurface,
+      'center',
+      r.w - 6,
+    );
   }
 
   // 2. Seed Header + Recent Roll History Dots
@@ -157,7 +274,14 @@ export function pushWallpaperStudioUI(
   ctx.text.drawText('SEED', wp.seedBox.x + 2, seedHdrY + 3, secLabelStyle, p.onSurfaceVariant);
   const histStartX = wp.historyDots[0]?.x ?? wp.seedBox.x;
   if (bp !== 'mobile') {
-    ctx.text.drawText('HISTORY', histStartX - 8, seedHdrY + 3, { family: 'mono', weight: 500, size: 10.5, letterSpacing: 0.6 }, withAlpha(p.onSurfaceVariant, 0.75), 'right');
+    ctx.text.drawText(
+      'HISTORY',
+      histStartX - 8,
+      seedHdrY + 3,
+      { family: 'mono', weight: 500, size: 10.5, letterSpacing: 0.6 },
+      withAlpha(p.onSurfaceVariant, 0.75),
+      'right',
+    );
   }
   for (let i = 0; i < wp.historyDots.length; i++) {
     const dr = wp.historyDots[i];
@@ -184,26 +308,80 @@ export function pushWallpaperStudioUI(
   const sbY = sb.y + offY;
   const seedFocused = state.focusedField === 'seed';
   const sbHover = ctx.getHover('wp-seed-input');
-  ctx.pushInteractivePill('wp-seed-input', sb.x, sbY, sb.w, sb.h, 12, controlFill, seedFocused ? p.primary : lerpRgba(strokeIdle, p.outline, sbHover), seedFocused ? 2 : 1, 0.72);
+  ctx.pushInteractivePill(
+    'wp-seed-input',
+    sb.x,
+    sbY,
+    sb.w,
+    sb.h,
+    12,
+    controlFill,
+    seedFocused ? p.primary : lerpRgba(strokeIdle, p.outline, sbHover),
+    seedFocused ? 2 : 1,
+    0.72,
+  );
   const shownSeed = seedFocused ? `${state.editBuffer}${blinkOn ? '|' : ''}` : seedCode;
   ctx.text.drawText(shownSeed, sb.x + 14, sbY + (sb.h - 13) * 0.5, FONT_MONO_MD, p.onSurface, 'left', sb.w - 24);
 
   const cp = wp.seedCopyBtn;
   const cpY = cp.y + offY;
   const cpHover = ctx.getHover('wp-seed-copy');
-  ctx.pushInteractivePill('wp-seed-copy', cp.x, cpY, cp.w, cp.h, 12, lerpRgba(controlFill, controlHoverFill, cpHover), strokeIdle, 1, 0.78);
+  ctx.pushInteractivePill(
+    'wp-seed-copy',
+    cp.x,
+    cpY,
+    cp.w,
+    cp.h,
+    12,
+    lerpRgba(controlFill, controlHoverFill, cpHover),
+    strokeIdle,
+    1,
+    0.78,
+  );
   ctx.pushAnimatedIcon(SdfIconId.Copy, cp.x + cp.w * 0.5, cpY + cp.h * 0.5, 14, p.onSurface, 'wp-seed-copy');
 
   const rb = wp.randomizeBtn;
   const rbY = rb.y + offY;
   const rbHover = ctx.getHover('wp-randomize');
-  ctx.pushInteractivePill('wp-randomize', rb.x, rbY, rb.w, rb.h, 12, lerpRgba(p.secondaryContainer, p.primaryContainer, rbHover), withAlpha(p.primary, 0.28), 1, 0.88);
-  drawCenteredIconLabel(ctx, rb, offY, SdfIconId.Glass, 13, bp === 'mobile' ? 'Random' : 'Randomize', { family: 'sans', weight: 600, size: 12.5 }, p.onSecondaryContainer, 'wp-randomize', 6);
+  ctx.pushInteractivePill(
+    'wp-randomize',
+    rb.x,
+    rbY,
+    rb.w,
+    rb.h,
+    12,
+    lerpRgba(p.secondaryContainer, p.primaryContainer, rbHover),
+    withAlpha(p.primary, 0.28),
+    1,
+    0.88,
+  );
+  drawCenteredIconLabel(
+    ctx,
+    rb,
+    offY,
+    SdfIconId.Glass,
+    13,
+    bp === 'mobile' ? 'Random' : 'Randomize',
+    { family: 'sans', weight: 600, size: 12.5 },
+    p.onSecondaryContainer,
+    'wp-randomize',
+    6,
+  );
 
   // 3. 3-Way Inspector Sub-Tab Bar (Themes | Tune | Export)
   const ib = wp.inspectorTabBar;
   const ibY = ib.y + offY;
-  ctx.sdf.push({ x: ib.x, y: ibY, w: ib.w, h: ib.h, radius: 13, borderWidth: 1, fill: isLight ? withAlpha(p.surfaceContainer, 0.72) : withAlpha(p.surfaceContainer, 0.82), stroke: withAlpha(p.outlineVariant, 0.42), glass: 0 });
+  ctx.sdf.push({
+    x: ib.x,
+    y: ibY,
+    w: ib.w,
+    h: ib.h,
+    radius: 13,
+    borderWidth: 1,
+    fill: isLight ? withAlpha(p.surfaceContainer, 0.72) : withAlpha(p.surfaceContainer, 0.82),
+    stroke: withAlpha(p.outlineVariant, 0.42),
+    glass: 0,
+  });
   for (let i = 0; i < wp.inspectorTabs.length; i++) {
     const tr = wp.inspectorTabs[i];
     const tryY = tr.y + offY;
@@ -211,7 +389,18 @@ export function pushWallpaperStudioUI(
     const active = state.inspectorTab === tabSpec.id;
     const hov = ctx.getHover(`wp-inspector-tab-${i}`);
     if (!active && hov > 0.02) {
-      ctx.pushInteractivePill(`wp-inspector-tab-${i}`, tr.x, tryY, tr.w, tr.h, 10, withAlpha(p.surfaceContainerLowest, (isLight ? 0.55 : 0.28) * hov), undefined, 0, 0);
+      ctx.pushInteractivePill(
+        `wp-inspector-tab-${i}`,
+        tr.x,
+        tryY,
+        tr.w,
+        tr.h,
+        10,
+        withAlpha(p.surfaceContainerLowest, (isLight ? 0.55 : 0.28) * hov),
+        undefined,
+        0,
+        0,
+      );
     }
   }
   ctx.pushLiquidBarCapsule('wp-inspector', wp.inspectorTabs, offY, {
@@ -228,38 +417,127 @@ export function pushWallpaperStudioUI(
     const tabSpec = WALLPAPER_INSPECTOR_TABS[i];
     const active = state.inspectorTab === tabSpec.id;
     const hov = ctx.getHover(`wp-inspector-tab-${i}`);
-    ctx.text.drawText(tabSpec.label, tr.x + tr.w * 0.5, tryY + (tr.h - 12.5) * 0.5, { family: 'sans', weight: active ? 700 : 500, size: 12.5 }, active ? p.primary : lerpRgba(p.onSurfaceVariant, p.onSurface, hov), 'center');
+    ctx.text.drawText(
+      tabSpec.label,
+      tr.x + tr.w * 0.5,
+      tryY + (tr.h - 12.5) * 0.5,
+      { family: 'sans', weight: active ? 700 : 500, size: 12.5 },
+      active ? p.primary : lerpRgba(p.onSurfaceVariant, p.onSurface, hov),
+      'center',
+    );
   }
 
   // 4. Dynamic Inspector Body
   const insBodyOffY = offY + ctx.getSwap('wp-inspector').getTransform(16, 6).offsetY;
   const themeThumbnails: WallpaperThemeThumbnail[] = [];
+
   if (state.inspectorTab === 'themes') {
     const engSpec = getWallpaperEngineSpec(cfg.engine);
     const engineThemes = getThemesForEngine(cfg.engine);
+    const pageCount = wp.themePageCount;
+    const clampedPage = Math.max(0, Math.min(pageCount - 1, state.themePage));
+    const pageStart = clampedPage * WALLPAPER_THEMES_PER_PAGE;
+    const pageThemes = engineThemes.slice(pageStart, pageStart + WALLPAPER_THEMES_PER_PAGE);
+
     const thHdrY = wp.themeHeaderY + offY;
-    ctx.text.drawText(`${engSpec.label.toUpperCase()} THEMES`, wp.dock.x + (bp === 'mobile' ? 16 : 20), thHdrY + 2, secLabelStyle, p.onSurfaceVariant);
-    ctx.text.drawText(`${engineThemes.length} styles`, wp.inspectorTabBar.x + wp.inspectorTabBar.w, thHdrY + 2, { family: 'mono', weight: 500, size: 11 }, withAlpha(p.onSurfaceVariant, 0.8), 'right');
+    ctx.text.drawText(
+      `${engSpec.label.toUpperCase()} (${engineThemes.length})`,
+      wp.inspectorTabBar.x + 2,
+      thHdrY + 2,
+      secLabelStyle,
+      p.onSurfaceVariant,
+      'left',
+      Math.max(120, wp.themePrevBtn.x - wp.inspectorTabBar.x - 10),
+    );
+
+    // Pagination buttons (< 1/2 >)
+    const prevR = wp.themePrevBtn;
+    const nextR = wp.themeNextBtn;
+    const prevY = prevR.y + offY;
+    const nextY = nextR.y + offY;
+    const canPrev = clampedPage > 0;
+    const canNext = clampedPage < pageCount - 1;
+    const prevHov = ctx.getHover('wp-theme-prev');
+    const nextHov = ctx.getHover('wp-theme-next');
+
+    ctx.pushInteractivePill(
+      'wp-theme-prev',
+      prevR.x,
+      prevY,
+      prevR.w,
+      prevR.h,
+      8,
+      canPrev ? lerpRgba(controlFill, controlHoverFill, prevHov) : withAlpha(controlFill, 0.42),
+      strokeIdle,
+      1,
+      0.6,
+    );
+    ctx.text.drawText(
+      '‹',
+      prevR.x + prevR.w * 0.5,
+      prevY + (prevR.h - 15) * 0.5,
+      { family: 'sans', weight: 700, size: 15 },
+      canPrev ? p.onSurface : withAlpha(p.onSurfaceVariant, 0.4),
+      'center',
+    );
+    ctx.text.drawText(
+      `${clampedPage + 1}/${pageCount}`,
+      (prevR.x + prevR.w + nextR.x) * 0.5,
+      prevY + (prevR.h - 11) * 0.5,
+      { family: 'mono', weight: 600, size: 11 },
+      p.onSurfaceVariant,
+      'center',
+    );
+    ctx.pushInteractivePill(
+      'wp-theme-next',
+      nextR.x,
+      nextY,
+      nextR.w,
+      nextR.h,
+      8,
+      canNext ? lerpRgba(controlFill, controlHoverFill, nextHov) : withAlpha(controlFill, 0.42),
+      strokeIdle,
+      1,
+      0.6,
+    );
+    ctx.text.drawText(
+      '›',
+      nextR.x + nextR.w * 0.5,
+      nextY + (nextR.h - 15) * 0.5,
+      { family: 'sans', weight: 700, size: 15 },
+      canNext ? p.onSurface : withAlpha(p.onSurfaceVariant, 0.4),
+      'center',
+    );
 
     const thumbPad = 6;
-    const thumbRadius = 8; // Exact concentric inner radius: 14px card - 6px pad
-    for (let i = 0; i < Math.min(engineThemes.length, wp.themeCards.length); i++) {
-      const theme = engineThemes[i];
+    const thumbRadius = 8;
+    for (let i = 0; i < Math.min(pageThemes.length, wp.themeCards.length); i++) {
+      const theme = pageThemes[i];
       const r = wp.themeCards[i];
       const ry = r.y + offY;
       const active = cfg.variant === theme.variant;
       const hov = ctx.getHover(`wp-theme-${i}`);
-      ctx.pushInteractivePill(`wp-theme-${i}`, r.x, ry, r.w, r.h, 14, active ? p.primaryContainer : lerpRgba(controlFill, controlHoverFill, hov), active ? withAlpha(p.primary, isLight ? 0.78 : 0.72) : strokeIdle, active ? 1.6 : 1, active ? 0.36 : 0.72);
+      ctx.pushInteractivePill(
+        `wp-theme-${i}`,
+        r.x,
+        ry,
+        r.w,
+        r.h,
+        14,
+        active ? p.primaryContainer : lerpRgba(controlFill, controlHoverFill, hov),
+        active ? withAlpha(p.primary, isLight ? 0.78 : 0.72) : strokeIdle,
+        active ? 1.6 : 1,
+        active ? 0.36 : 0.72,
+      );
 
       const thumbH = Math.max(36, r.h - thumbPad * 2);
-      const thumbW = bp === 'mobile' ? 40 : Math.min(54, Math.max(46, Math.round(thumbH * 0.96)));
+      const thumbW = bp === 'mobile' ? 40 : Math.min(52, Math.max(44, Math.round(thumbH * 0.94)));
       const thumbRect: Rect = {
         x: r.x + thumbPad,
         y: ry + thumbPad,
         w: thumbW,
         h: thumbH,
       };
-      // Crisp 1px framed bezel sitting just behind the live WebGL2 procedural thumbnail
       ctx.sdf.push({
         x: thumbRect.x - 1,
         y: thumbRect.y - 1,
@@ -281,14 +559,11 @@ export function pushWallpaperStudioUI(
 
       const textX = thumbRect.x + thumbRect.w + (bp === 'mobile' ? 8 : 10);
       const textW = Math.max(48, r.x + r.w - textX - 8);
-      const tallCard = r.h > 68;
-      const titleY = ry + (tallCard ? 16 : 10);
-      const subY = ry + (tallCard ? 36 : 29);
       ctx.text.drawText(
         theme.label,
         textX,
-        titleY,
-        { family: 'sans', weight: active ? 700 : 600, size: bp === 'mobile' ? 12 : 12.8 },
+        ry + 10,
+        { family: 'sans', weight: active ? 700 : 600, size: bp === 'mobile' ? 11.8 : 12.6 },
         active ? p.onPrimaryContainer : p.onSurface,
         'left',
         textW,
@@ -296,32 +571,92 @@ export function pushWallpaperStudioUI(
       ctx.text.drawWrappedText(
         theme.subtitle,
         textX,
-        subY,
+        ry + 28,
         textW,
-        { family: 'sans', weight: 400, size: bp === 'mobile' ? 10 : 10.5 },
+        { family: 'sans', weight: 400, size: bp === 'mobile' ? 9.8 : 10.3 },
         active ? withAlpha(p.onPrimaryContainer, 0.85) : p.onSurfaceVariant,
-        1.25,
+        1.22,
         2,
       );
     }
 
+    // Colorway Header + Inline Studio Tone Switcher (Auto | Dark | Light)
     const palHdrY = wp.paletteHeaderY + offY;
-    ctx.text.drawText('COLORWAY', wp.inspectorTabBar.x + 2, palHdrY + 2, secLabelStyle, p.onSurfaceVariant);
-    const activePal = WALLPAPER_PALETTES.find((pl) => pl.id === cfg.paletteId);
-    if (activePal) {
-      ctx.text.drawText(activePal.id === 'site' ? 'Follows Yasvara M3' : `${activePal.label} Studio`, wp.inspectorTabBar.x + wp.inspectorTabBar.w, palHdrY + 2, { family: 'mono', weight: 500, size: 10.5 }, withAlpha(p.onSurfaceVariant, 0.8), 'right');
+    ctx.text.drawText('COLORWAY', wp.inspectorTabBar.x + 2, palHdrY + 4, secLabelStyle, p.onSurfaceVariant);
+
+    for (let i = 0; i < wp.studioToneTabs.length; i++) {
+      const r = wp.studioToneTabs[i];
+      const ry = r.y + offY;
+      const tone = WALLPAPER_TONE_MODES[i];
+      const active = cfg.toneOverride === tone.id;
+      const hov = ctx.getHover(`wp-studio-tone-${i}`);
+      const isFirst = i === 0;
+      const isLast = i === wp.studioToneTabs.length - 1;
+      ctx.pushInteractiveCorners(
+        `wp-studio-tone-${i}`,
+        r.x,
+        ry,
+        r.w,
+        r.h,
+        isFirst ? 12 : 4,
+        isLast ? 12 : 4,
+        isLast ? 12 : 4,
+        isFirst ? 12 : 4,
+        active ? p.secondaryContainer : lerpRgba(controlFill, controlHoverFill, hov),
+        active ? withAlpha(p.primary, 0.55) : strokeIdle,
+        1,
+        0.65,
+      );
+      ctx.text.drawText(
+        tone.label,
+        r.x + r.w * 0.5,
+        ry + (r.h - 10.5) * 0.5,
+        { family: 'sans', weight: active ? 700 : 500, size: 10.5 },
+        active ? p.onSecondaryContainer : p.onSurfaceVariant,
+        'center',
+      );
     }
 
+    // 12 Colorway Chips
     for (let i = 0; i < wp.paletteChips.length; i++) {
       const pal = WALLPAPER_PALETTES[i];
       const r = wp.paletteChips[i];
       const ry = r.y + offY;
       const active = cfg.paletteId === pal.id;
       const hov = ctx.getHover(`wp-palette-${i}`);
-      ctx.pushInteractivePill(`wp-palette-${i}`, r.x, ry, r.w, r.h, 10, active ? p.primaryContainer : lerpRgba(controlFill, controlHoverFill, hov), active ? withAlpha(p.primary, isLight ? 0.78 : 0.72) : strokeIdle, active ? 1.5 : 1, active ? 0.36 : 0.72);
+      ctx.pushInteractivePill(
+        `wp-palette-${i}`,
+        r.x,
+        ry,
+        r.w,
+        r.h,
+        9,
+        active ? p.primaryContainer : lerpRgba(controlFill, controlHoverFill, hov),
+        active ? withAlpha(p.primary, isLight ? 0.78 : 0.72) : strokeIdle,
+        active ? 1.5 : 1,
+        active ? 0.36 : 0.72,
+      );
       const dotColor = pal.id === 'site' ? p.primary : hexToRgba(pal.swatchHex, 1);
-      ctx.sdf.push({ x: r.x + 7, y: ry + (r.h - 9) * 0.5, w: 9, h: 9, radius: 4.5, borderWidth: 1, fill: dotColor, stroke: isLight ? [1, 1, 1, 0.82] : [0.05, 0.07, 0.06, 0.8], glass: 0 });
-      ctx.text.drawText(pal.label, r.x + 20, ry + (r.h - 11) * 0.5, { family: 'sans', weight: active ? 700 : 500, size: 11 }, active ? p.onPrimaryContainer : p.onSurface, 'left', r.w - 23);
+      ctx.sdf.push({
+        x: r.x + 6,
+        y: ry + (r.h - 9) * 0.5,
+        w: 9,
+        h: 9,
+        radius: 4.5,
+        borderWidth: 1,
+        fill: dotColor,
+        stroke: isLight ? [1, 1, 1, 0.82] : [0.05, 0.07, 0.06, 0.8],
+        glass: 0,
+      });
+      ctx.text.drawText(
+        pal.label,
+        r.x + 19,
+        ry + (r.h - 10.5) * 0.5,
+        { family: 'sans', weight: active ? 700 : 500, size: 10.5 },
+        active ? p.onPrimaryContainer : p.onSurface,
+        'left',
+        r.w - 22,
+      );
     }
   } else if (state.inspectorTab === 'tune') {
     const tuneHdrY = wp.tuneHeaderY + offY;
@@ -330,10 +665,28 @@ export function pushWallpaperStudioUI(
     const trb = wp.tuneResetBtn;
     const trbY = trb.y + offY;
     const trbHov = ctx.getHover('wp-tune-reset');
-    ctx.pushInteractivePill('wp-tune-reset', trb.x, trbY, trb.w, trb.h, 12, lerpRgba(controlFill, p.primaryContainer, trbHov), strokeIdle, 1, 0.55);
-    ctx.text.drawText('Reset Tune', trb.x + trb.w * 0.5, trbY + (trb.h - 11) * 0.5, { family: 'sans', weight: 600, size: 11 }, lerpRgba(p.onSurfaceVariant, p.onPrimaryContainer, trbHov), 'center');
+    ctx.pushInteractivePill(
+      'wp-tune-reset',
+      trb.x,
+      trbY,
+      trb.w,
+      trb.h,
+      12,
+      lerpRgba(controlFill, p.primaryContainer, trbHov),
+      strokeIdle,
+      1,
+      0.55,
+    );
+    ctx.text.drawText(
+      'Reset Tune',
+      trb.x + trb.w * 0.5,
+      trbY + (trb.h - 11) * 0.5,
+      { family: 'sans', weight: 600, size: 11 },
+      lerpRgba(p.onSurfaceVariant, p.onPrimaryContainer, trbHov),
+      'center',
+    );
 
-    const sliderLblStyle: TextStyle = { family: 'sans', weight: 600, size: 12.5 };
+    const sliderLblStyle: TextStyle = { family: 'sans', weight: 600, size: 12 };
     for (let i = 0; i < wp.sliders.length; i++) {
       const sl = wp.sliders[i];
       const spec = WALLPAPER_SLIDERS[i];
@@ -346,9 +699,25 @@ export function pushWallpaperStudioUI(
       ctx.text.drawText(spec.label, sl.track.x, lblY, sliderLblStyle, p.onSurface);
       ctx.text.drawText(spec.format(val), sl.track.x + sl.track.w, lblY + 1, FONT_MONO_SM, p.onSurfaceVariant, 'right');
 
-      ctx.sdf.push({ x: sl.track.x, y: trackY, w: sl.track.w, h: sl.track.h, radius: sl.track.h * 0.5, fill: withAlpha(p.outlineVariant, isLight ? 0.62 : 0.52), glass: 0 });
-      ctx.sdf.push({ x: sl.track.x, y: trackY, w: Math.max(sl.track.h, sl.track.w * norm), h: sl.track.h, radius: sl.track.h * 0.5, fill: p.primary, glass: 0 });
-      const thumbSize = 17 + hov * 2.5;
+      ctx.sdf.push({
+        x: sl.track.x,
+        y: trackY,
+        w: sl.track.w,
+        h: sl.track.h,
+        radius: sl.track.h * 0.5,
+        fill: withAlpha(p.outlineVariant, isLight ? 0.62 : 0.52),
+        glass: 0,
+      });
+      ctx.sdf.push({
+        x: sl.track.x,
+        y: trackY,
+        w: Math.max(sl.track.h, sl.track.w * norm),
+        h: sl.track.h,
+        radius: sl.track.h * 0.5,
+        fill: p.primary,
+        glass: 0,
+      });
+      const thumbSize = 16 + hov * 2.4;
       ctx.sdf.push({
         x: sl.track.x + sl.track.w * norm - thumbSize * 0.5,
         y: trackY + sl.track.h * 0.5 - thumbSize * 0.5,
@@ -361,10 +730,97 @@ export function pushWallpaperStudioUI(
         glass: 0.72,
       });
     }
+
+    // Seamless Live Wallpaper Loop Controls
+    const motHdrY = wp.motionHeaderY + offY;
+    ctx.text.drawText('LIVE LOOP MOTION', wp.inspectorTabBar.x + 2, motHdrY + 2, secLabelStyle, p.onSurfaceVariant);
+    ctx.text.drawText(
+      cfg.motionMode === 'loop' ? 'Seamless start = end' : 'Static still frame',
+      wp.inspectorTabBar.x + wp.inspectorTabBar.w,
+      motHdrY + 2,
+      { family: 'mono', weight: 500, size: 10.5 },
+      withAlpha(p.onSurfaceVariant, 0.8),
+      'right',
+    );
+
+    for (let i = 0; i < wp.tuneMotionTabs.length; i++) {
+      const r = wp.tuneMotionTabs[i];
+      const ry = r.y + offY;
+      const spec = WALLPAPER_MOTION_MODES[i];
+      const active = cfg.motionMode === spec.id;
+      const hov = ctx.getHover(`wp-tune-motion-${i}`);
+      const isFirst = i === 0;
+      const isLast = i === wp.tuneMotionTabs.length - 1;
+      ctx.pushInteractiveCorners(
+        `wp-tune-motion-${i}`,
+        r.x,
+        ry,
+        r.w,
+        r.h,
+        isFirst ? 12 : 4,
+        isLast ? 12 : 4,
+        isLast ? 12 : 4,
+        isFirst ? 12 : 4,
+        active ? (spec.id === 'loop' ? p.primary : p.secondaryContainer) : lerpRgba(controlFill, controlHoverFill, hov),
+        active ? withAlpha(p.primary, 0.65) : strokeIdle,
+        1,
+        0.78,
+        active && spec.id === 'loop' ? 0.92 : 0,
+      );
+      ctx.text.drawText(
+        spec.label,
+        r.x + r.w * 0.5,
+        ry + (r.h - 11.5) * 0.5,
+        { family: 'sans', weight: active ? 700 : 500, size: 11.5 },
+        active ? (spec.id === 'loop' ? p.onPrimary : p.onSecondaryContainer) : p.onSurface,
+        'center',
+      );
+    }
+
+    for (let i = 0; i < wp.loopDurationTabs.length; i++) {
+      const r = wp.loopDurationTabs[i];
+      const ry = r.y + offY;
+      const dur = WALLPAPER_LOOP_DURATIONS[i];
+      const active = cfg.loopDuration === dur;
+      const isLoop = cfg.motionMode === 'loop';
+      const hov = ctx.getHover(`wp-loop-dur-${i}`);
+      const isFirst = i === 0;
+      const isLast = i === wp.loopDurationTabs.length - 1;
+      ctx.pushInteractiveCorners(
+        `wp-loop-dur-${i}`,
+        r.x,
+        ry,
+        r.w,
+        r.h,
+        isFirst ? 12 : 4,
+        isLast ? 12 : 4,
+        isLast ? 12 : 4,
+        isFirst ? 12 : 4,
+        active && isLoop ? p.primaryContainer : lerpRgba(controlFill, controlHoverFill, hov),
+        active && isLoop ? withAlpha(p.primary, 0.62) : strokeIdle,
+        1,
+        isLoop ? 0.78 : 0.45,
+      );
+      ctx.text.drawText(
+        `${dur}s`,
+        r.x + r.w * 0.5,
+        ry + (r.h - 11.5) * 0.5,
+        { family: 'mono', weight: active ? 700 : 500, size: 11.5 },
+        active && isLoop ? p.onPrimaryContainer : isLoop ? p.onSurface : withAlpha(p.onSurfaceVariant, 0.62),
+        'center',
+      );
+    }
   } else {
     const szHdrY = wp.sizeHeaderY + offY;
     ctx.text.drawText('OUTPUT SIZE', wp.widthInput.x + 2, szHdrY + 2, secLabelStyle, p.onSurfaceVariant);
-    ctx.text.drawText(`${ratioStr} · ${orientLabel}`, wp.swapBtn.x + wp.swapBtn.w, szHdrY + 2, { family: 'mono', weight: 500, size: 11 }, p.onSurfaceVariant, 'right');
+    ctx.text.drawText(
+      `${ratioStr} · ${orientLabel}`,
+      wp.swapBtn.x + wp.swapBtn.w,
+      szHdrY + 2,
+      { family: 'mono', weight: 500, size: 11 },
+      p.onSurfaceVariant,
+      'right',
+    );
 
     for (let i = 0; i < wp.sizePresets.length; i++) {
       const r = wp.sizePresets[i];
@@ -372,9 +828,36 @@ export function pushWallpaperStudioUI(
       const sz = WALLPAPER_SIZE_PRESETS[i];
       const active = exp.width === sz.width && exp.height === sz.height;
       const hov = ctx.getHover(`wp-size-${i}`);
-      ctx.pushInteractivePill(`wp-size-${i}`, r.x, ry, r.w, r.h, 12, active ? p.primaryContainer : lerpRgba(controlFill, controlHoverFill, hov), active ? withAlpha(p.primary, isLight ? 0.75 : 0.68) : strokeIdle, active ? 1.5 : 1, active ? 0.38 : 0.72);
-      ctx.text.drawText(sz.label, r.x + 12, ry + 9, { family: 'sans', weight: active ? 700 : 600, size: 12.5 }, active ? p.onPrimaryContainer : p.onSurface, 'left', r.w - 24);
-      ctx.text.drawText(`${sz.width} × ${sz.height}`, r.x + 12, ry + 28, { family: 'mono', weight: 500, size: 11 }, active ? withAlpha(p.onPrimaryContainer, 0.82) : p.onSurfaceVariant, 'left', r.w - 24);
+      ctx.pushInteractivePill(
+        `wp-size-${i}`,
+        r.x,
+        ry,
+        r.w,
+        r.h,
+        12,
+        active ? p.primaryContainer : lerpRgba(controlFill, controlHoverFill, hov),
+        active ? withAlpha(p.primary, isLight ? 0.75 : 0.68) : strokeIdle,
+        active ? 1.5 : 1,
+        active ? 0.38 : 0.72,
+      );
+      ctx.text.drawText(
+        sz.label,
+        r.x + 12,
+        ry + 9,
+        { family: 'sans', weight: active ? 700 : 600, size: 12.2 },
+        active ? p.onPrimaryContainer : p.onSurface,
+        'left',
+        r.w - 24,
+      );
+      ctx.text.drawText(
+        `${sz.width} × ${sz.height}`,
+        r.x + 12,
+        ry + 27,
+        { family: 'mono', weight: 500, size: 10.8 },
+        active ? withAlpha(p.onPrimaryContainer, 0.82) : p.onSurfaceVariant,
+        'left',
+        r.w - 24,
+      );
     }
 
     const wi = wp.widthInput;
@@ -387,22 +870,83 @@ export function pushWallpaperStudioUI(
     const hHov = ctx.getHover('wp-height-input');
     const swHov = ctx.getHover('wp-swap-orient');
 
-    ctx.pushInteractivePill('wp-width-input', wi.x, dimY, wi.w, wi.h, 11, controlFill, wFocused ? p.primary : lerpRgba(strokeIdle, p.outline, wHov), wFocused ? 2 : 1, 0.72);
+    ctx.pushInteractivePill(
+      'wp-width-input',
+      wi.x,
+      dimY,
+      wi.w,
+      wi.h,
+      11,
+      controlFill,
+      wFocused ? p.primary : lerpRgba(strokeIdle, p.outline, wHov),
+      wFocused ? 2 : 1,
+      0.72,
+    );
     ctx.text.drawText('W', wi.x + 12, dimY + (wi.h - 11.5) * 0.5, secLabelStyle, p.onSurfaceVariant);
-    ctx.text.drawText(wFocused ? `${state.editBuffer}${blinkOn ? '|' : ''}` : `${exp.width}`, wi.x + wi.w - 12, dimY + (wi.h - 13) * 0.5, FONT_MONO_MD, p.onSurface, 'right');
+    ctx.text.drawText(
+      wFocused ? `${state.editBuffer}${blinkOn ? '|' : ''}` : `${exp.width}`,
+      wi.x + wi.w - 12,
+      dimY + (wi.h - 13) * 0.5,
+      FONT_MONO_MD,
+      p.onSurface,
+      'right',
+    );
 
-    ctx.text.drawText('×', wi.x + wi.w + (hi.x - (wi.x + wi.w)) * 0.5, dimY + (wi.h - 14) * 0.5, { family: 'sans', weight: 600, size: 14 }, p.onSurfaceVariant, 'center');
+    ctx.text.drawText(
+      '×',
+      wi.x + wi.w + (hi.x - (wi.x + wi.w)) * 0.5,
+      dimY + (wi.h - 14) * 0.5,
+      { family: 'sans', weight: 600, size: 14 },
+      p.onSurfaceVariant,
+      'center',
+    );
 
-    ctx.pushInteractivePill('wp-height-input', hi.x, dimY, hi.w, hi.h, 11, controlFill, hFocused ? p.primary : lerpRgba(strokeIdle, p.outline, hHov), hFocused ? 2 : 1, 0.72);
+    ctx.pushInteractivePill(
+      'wp-height-input',
+      hi.x,
+      dimY,
+      hi.w,
+      hi.h,
+      11,
+      controlFill,
+      hFocused ? p.primary : lerpRgba(strokeIdle, p.outline, hHov),
+      hFocused ? 2 : 1,
+      0.72,
+    );
     ctx.text.drawText('H', hi.x + 12, dimY + (hi.h - 11.5) * 0.5, secLabelStyle, p.onSurfaceVariant);
-    ctx.text.drawText(hFocused ? `${state.editBuffer}${blinkOn ? '|' : ''}` : `${exp.height}`, hi.x + hi.w - 12, dimY + (hi.h - 13) * 0.5, FONT_MONO_MD, p.onSurface, 'right');
+    ctx.text.drawText(
+      hFocused ? `${state.editBuffer}${blinkOn ? '|' : ''}` : `${exp.height}`,
+      hi.x + hi.w - 12,
+      dimY + (hi.h - 13) * 0.5,
+      FONT_MONO_MD,
+      p.onSurface,
+      'right',
+    );
 
-    ctx.pushInteractivePill('wp-swap-orient', sw.x, dimY, sw.w, sw.h, 11, lerpRgba(controlFill, controlHoverFill, swHov), strokeIdle, 1, 0.78);
+    ctx.pushInteractivePill(
+      'wp-swap-orient',
+      sw.x,
+      dimY,
+      sw.w,
+      sw.h,
+      11,
+      lerpRgba(controlFill, controlHoverFill, swHov),
+      strokeIdle,
+      1,
+      0.78,
+    );
     ctx.text.drawText('⇄', sw.x + sw.w * 0.5, dimY + (sw.h - 16) * 0.5, { family: 'sans', weight: 600, size: 16 }, p.onSurface, 'center');
 
     const eoHdrY = wp.exportOverlayHeaderY + offY;
     ctx.text.drawText('PREVIEW OVERLAY', wi.x + 2, eoHdrY + 2, secLabelStyle, p.onSurfaceVariant);
-    ctx.text.drawText('PNG exports clean', sw.x + sw.w, eoHdrY + 2, { family: 'mono', weight: 500, size: 10.5 }, withAlpha(p.onSurfaceVariant, 0.78), 'right');
+    ctx.text.drawText(
+      'Exports clean',
+      sw.x + sw.w,
+      eoHdrY + 2,
+      { family: 'mono', weight: 500, size: 10.5 },
+      withAlpha(p.onSurfaceVariant, 0.78),
+      'right',
+    );
 
     for (let i = 0; i < wp.exportOverlayTabs.length; i++) {
       const r = wp.exportOverlayTabs[i];
@@ -410,7 +954,21 @@ export function pushWallpaperStudioUI(
       const hov = ctx.getHover(`wp-export-overlay-${i}`);
       const isFirst = i === 0;
       const isLast = i === wp.exportOverlayTabs.length - 1;
-      ctx.pushInteractiveCorners(`wp-export-overlay-${i}`, r.x, ry, r.w, r.h, isFirst ? 12 : 4, isLast ? 12 : 4, isLast ? 12 : 4, isFirst ? 12 : 4, lerpRgba(controlFill, controlHoverFill, hov), strokeIdle, 1, 0.78);
+      ctx.pushInteractiveCorners(
+        `wp-export-overlay-${i}`,
+        r.x,
+        ry,
+        r.w,
+        r.h,
+        isFirst ? 12 : 4,
+        isLast ? 12 : 4,
+        isLast ? 12 : 4,
+        isFirst ? 12 : 4,
+        lerpRgba(controlFill, controlHoverFill, hov),
+        strokeIdle,
+        1,
+        0.78,
+      );
     }
     ctx.pushLiquidBarCapsule('wp-export-overlay', wp.exportOverlayTabs, insBodyOffY, {
       fill: p.secondaryContainer,
@@ -425,8 +983,50 @@ export function pushWallpaperStudioUI(
       const ry = r.y + insBodyOffY;
       const ov = WALLPAPER_OVERLAY_MODES[i];
       const active = exp.overlayMode === ov.id;
-      ctx.text.drawText(ov.label, r.x + r.w * 0.5, ry + (r.h - 12) * 0.5, { family: 'sans', weight: active ? 700 : 500, size: 12 }, active ? p.onSecondaryContainer : p.onSurface, 'center');
+      ctx.text.drawText(
+        ov.label,
+        r.x + r.w * 0.5,
+        ry + (r.h - 12) * 0.5,
+        { family: 'sans', weight: active ? 700 : 500, size: 12 },
+        active ? p.onSecondaryContainer : p.onSurface,
+        'center',
+      );
     }
+
+    // Seamless Live Loop WebM Export Button inside Export Tab
+    const lb = wp.exportLoopBtn;
+    const lbY = lb.y + offY;
+    const lbHov = ctx.getHover('wp-export-loop');
+    const isRecording = state.loopExportProgress !== null;
+    ctx.pushInteractivePill(
+      'wp-export-loop',
+      lb.x,
+      lbY,
+      lb.w,
+      lb.h,
+      14,
+      isRecording ? p.primaryContainer : lerpRgba(p.secondaryContainer, p.primaryContainer, lbHov),
+      withAlpha(p.primary, 0.44),
+      1.1,
+      0.86,
+    );
+    const loopBtnLabel = isRecording
+      ? `Recording Seamless Loop · ${Math.round((state.loopExportProgress ?? 0) * 100)}%`
+      : cfg.motionMode === 'loop'
+        ? `Download Static PNG Still (${exp.width}×${exp.height})`
+        : `Export Seamless Live Loop (${cfg.loopDuration}s WebM)`;
+    drawCenteredIconLabel(
+      ctx,
+      lb,
+      offY,
+      cfg.motionMode === 'loop' && !isRecording ? SdfIconId.Download : SdfIconId.Play,
+      13.5,
+      loopBtnLabel,
+      { family: 'sans', weight: 600, size: 12.5 },
+      isRecording ? p.onPrimaryContainer : p.onSecondaryContainer,
+      'wp-export-loop',
+      7,
+    );
   }
 
   // 5. Persistent Bottom Action Row
@@ -445,15 +1045,88 @@ export function pushWallpaperStudioUI(
 
   if (bp === 'mobile') {
     ctx.pushInteractivePill('wp-download-png', dl.x, dlY, dl.w, dl.h, dl.h * 0.5, p.primary, undefined, 0, 0.96, 0.95);
-    ctx.pushInteractiveCorners('wp-apply-site', ap.x, apY, ap.w, ap.h, 22, 6, 6, 22, isAppliedCurrent ? p.primaryContainer : lerpRgba(controlFill, controlHoverFill, apHov), isAppliedCurrent ? withAlpha(p.primary, 0.52) : strokeIdle, 1, 0.86);
-    ctx.pushInteractiveCorners('wp-reset-site', rs.x, rsY, rs.w, rs.h, 6, 22, 22, 6, lerpRgba(controlFill, controlHoverFill, rsHov), strokeIdle, 1, 0.82);
+    ctx.pushInteractiveCorners(
+      'wp-apply-site',
+      ap.x,
+      apY,
+      ap.w,
+      ap.h,
+      22,
+      6,
+      6,
+      22,
+      isAppliedCurrent ? p.primaryContainer : lerpRgba(controlFill, controlHoverFill, apHov),
+      isAppliedCurrent ? withAlpha(p.primary, 0.52) : strokeIdle,
+      1,
+      0.86,
+    );
+    ctx.pushInteractiveCorners(
+      'wp-reset-site',
+      rs.x,
+      rsY,
+      rs.w,
+      rs.h,
+      6,
+      22,
+      22,
+      6,
+      lerpRgba(controlFill, controlHoverFill, rsHov),
+      strokeIdle,
+      1,
+      0.82,
+    );
   } else {
     ctx.pushInteractiveCorners('wp-download-png', dl.x, dlY, dl.w, dl.h, 24, 6, 6, 24, p.primary, undefined, 0, 0.96, 0.95);
-    ctx.pushInteractiveCorners('wp-apply-site', ap.x, apY, ap.w, ap.h, 6, 6, 6, 6, isAppliedCurrent ? p.primaryContainer : lerpRgba(controlFill, controlHoverFill, apHov), isAppliedCurrent ? withAlpha(p.primary, 0.52) : strokeIdle, 1, 0.86);
-    ctx.pushInteractiveCorners('wp-reset-site', rs.x, rsY, rs.w, rs.h, 6, 24, 24, 6, lerpRgba(controlFill, controlHoverFill, rsHov), strokeIdle, 1, 0.82);
+    ctx.pushInteractiveCorners(
+      'wp-apply-site',
+      ap.x,
+      apY,
+      ap.w,
+      ap.h,
+      6,
+      6,
+      6,
+      6,
+      isAppliedCurrent ? p.primaryContainer : lerpRgba(controlFill, controlHoverFill, apHov),
+      isAppliedCurrent ? withAlpha(p.primary, 0.52) : strokeIdle,
+      1,
+      0.86,
+    );
+    ctx.pushInteractiveCorners(
+      'wp-reset-site',
+      rs.x,
+      rsY,
+      rs.w,
+      rs.h,
+      6,
+      24,
+      24,
+      6,
+      lerpRgba(controlFill, controlHoverFill, rsHov),
+      strokeIdle,
+      1,
+      0.82,
+    );
   }
 
-  drawCenteredIconLabel(ctx, dl, offY, SdfIconId.Download, 14, 'Download PNG', FONT_BTN, p.onPrimary, 'wp-download-png', 7);
+  const primaryLabel =
+    state.loopExportProgress !== null
+      ? `Recording ${Math.round(state.loopExportProgress * 100)}%`
+      : cfg.motionMode === 'loop'
+        ? `Download ${cfg.loopDuration}s Loop`
+        : 'Download PNG';
+  drawCenteredIconLabel(
+    ctx,
+    dl,
+    offY,
+    cfg.motionMode === 'loop' ? SdfIconId.Play : SdfIconId.Download,
+    14,
+    primaryLabel,
+    FONT_BTN,
+    p.onPrimary,
+    'wp-download-png',
+    7,
+  );
 
   const apLbl = isAppliedCurrent ? 'Applied' : 'Apply to Site';
   const apStyle: TextStyle = { family: 'sans', weight: 600, size: 13.5 };
@@ -464,7 +1137,14 @@ export function pushWallpaperStudioUI(
     ctx.text.drawText(apLbl, ap.x + ap.w * 0.5, apY + (ap.h - 13.5) * 0.5, apStyle, apInk, 'center', ap.w - 10);
   }
 
-  ctx.text.drawText('Reset', rs.x + rs.w * 0.5, rsY + (rs.h - 13) * 0.5, { family: 'sans', weight: 600, size: 13 }, hasAppliedAny ? p.onSurface : withAlpha(p.onSurfaceVariant, 0.65), 'center');
+  ctx.text.drawText(
+    'Reset',
+    rs.x + rs.w * 0.5,
+    rsY + (rs.h - 13) * 0.5,
+    { family: 'sans', weight: 600, size: 13 },
+    hasAppliedAny ? p.onSurface : withAlpha(p.onSurfaceVariant, 0.65),
+    'center',
+  );
 
   return { previewFrame, themeThumbnails };
 }
@@ -474,6 +1154,8 @@ export function renderWallpaperFrameOverlay(
   frame: Rect,
   frameRadius: number,
   overlayMode: WallpaperOverlayMode,
+  motionMode: WallpaperMotionMode = 'static',
+  loopPhase01 = 0,
 ): number {
   const p = ctx.palette;
   const isDark = p.mode === 'dark';
@@ -490,6 +1172,31 @@ export function renderWallpaperFrameOverlay(
     stroke: isDark ? [1, 1, 1, 0.22] : [0.06, 0.08, 0.07, 0.16],
     glass: 0,
   });
+
+  // Subtle hairline seamless loop phase indicator at the very bottom edge in Live Loop mode
+  if (motionMode === 'loop' && overlayMode === 'clean' && frame.w > 120) {
+    const trackPad = Math.max(18, frameRadius);
+    const trackW = Math.max(40, frame.w - trackPad * 2);
+    const trackY = frame.y + frame.h - 9;
+    ctx.sdf.push({
+      x: frame.x + trackPad,
+      y: trackY,
+      w: trackW,
+      h: 2.5,
+      radius: 1.25,
+      fill: [1, 1, 1, 0.22],
+      glass: 0,
+    });
+    ctx.sdf.push({
+      x: frame.x + trackPad,
+      y: trackY,
+      w: Math.max(4, trackW * clamp(loopPhase01, 0, 1)),
+      h: 2.5,
+      radius: 1.25,
+      fill: withAlpha(p.primary, 0.92),
+      glass: 0,
+    });
+  }
 
   if (overlayMode !== 'clean') {
     const isPortrait = frame.h >= frame.w;

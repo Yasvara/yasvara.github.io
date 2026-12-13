@@ -6,7 +6,7 @@ import { parseDocsSlugFromPathname } from '../data/docsEngine';
 import type { FeatureCategoryFilter } from '../data/featureSearch';
 import { resolveBrowserCompat } from './browserCompat';
 import type { KacaArchetype } from './kacaEngine';
-import { SeedId, ThemeMode } from './m3Color';
+import { M3Palette, SeedId, ThemeMode } from './m3Color';
 import type { MainToWorkerMsg, WorkerToMainMsg } from './renderWorker';
 import { attachStartupOverlay } from './startupLoader';
 import {
@@ -17,11 +17,21 @@ import {
   THEME_STORAGE_KEY,
 } from './themeStorage';
 import type {
+  WallpaperConfig,
   WallpaperEngineId,
   WallpaperInspectorTab,
+  WallpaperLoopDuration,
+  WallpaperMotionMode,
   WallpaperOverlayMode,
   WallpaperPaletteId,
+  WallpaperToneMode,
 } from './wallpaperEngine';
+import type {
+  WallpaperExplorePaletteFilter,
+  WallpaperFeedFilter,
+  WallpaperViewMode,
+} from './wallpaperFeed';
+import { exportSeamlessWallpaperLoopWebm } from '../wallpaper/loopExporter';
 
 declare global {
   interface Window {
@@ -39,9 +49,17 @@ declare global {
       closeModal: () => void;
       openSandbox: (app?: SandboxAppId) => void;
       closeSandbox: () => void;
+      setWallpaperViewMode: (mode: WallpaperViewMode) => void;
+      setWallpaperFeedFilter: (filter: WallpaperFeedFilter) => void;
+      setWallpaperExplorePalette: (palette: WallpaperExplorePaletteFilter) => void;
+      setWallpaperExploreTone: (tone: WallpaperToneMode) => void;
       setWallpaperEngine: (engine: WallpaperEngineId) => void;
       setWallpaperVariant: (variant: number) => void;
+      setWallpaperThemePage: (page: number) => void;
       setWallpaperPalette: (paletteId: WallpaperPaletteId) => void;
+      setWallpaperToneOverride: (tone: WallpaperToneMode) => void;
+      setWallpaperMotionMode: (mode: WallpaperMotionMode) => void;
+      setWallpaperLoopDuration: (duration: WallpaperLoopDuration) => void;
       setWallpaperInspectorTab: (tab: WallpaperInspectorTab) => void;
       setWallpaperOverlay: (mode: WallpaperOverlayMode) => void;
       randomizeWallpaper: () => void;
@@ -49,6 +67,12 @@ declare global {
       applyWallpaperToSite: () => void;
       resetSiteWallpaper: () => void;
       downloadWallpaperPng: () => void;
+      downloadWallpaperLoop: () => void;
+      verifyAllWallpaperShaders: () => {
+        total: number;
+        compiled: number;
+        failed: readonly { id: string; error: string }[];
+      } | null;
       openDocs: (slug?: string) => void;
       openDocsSearch: (query?: string) => void;
       getState: () => Record<string, unknown>;
@@ -114,6 +138,17 @@ function savePersistedWallpaper(serialized: string): void {
   }
 }
 
+function triggerBlobDownload(filename: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
 function triggerPngDownload(filename: string, width: number, height: number, pixels: Uint8Array): void {
   const outCanvas = document.createElement('canvas');
   outCanvas.width = width;
@@ -126,14 +161,7 @@ function triggerPngDownload(filename: string, width: number, height: number, pix
   ctx.putImageData(imgData, 0, 0);
   outCanvas.toBlob((blob) => {
     if (!blob) return;
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+    triggerBlobDownload(filename, blob);
   }, 'image/png');
 }
 
@@ -368,14 +396,38 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
       case 'closeSandbox':
         mainApp.closeSandbox();
         break;
+      case 'setWallpaperViewMode':
+        mainApp.setWallpaperViewMode(msg.mode);
+        break;
+      case 'setWallpaperFeedFilter':
+        mainApp.setWallpaperFeedFilter(msg.filter);
+        break;
+      case 'setWallpaperExplorePalette':
+        mainApp.setWallpaperExplorePalette(msg.palette);
+        break;
+      case 'setWallpaperExploreTone':
+        mainApp.setWallpaperExploreTone(msg.tone);
+        break;
       case 'setWallpaperEngine':
         mainApp.setWallpaperEngine(msg.engine);
         break;
       case 'setWallpaperVariant':
         mainApp.setWallpaperVariant(msg.variant);
         break;
+      case 'setWallpaperThemePage':
+        mainApp.setWallpaperThemePage(msg.page);
+        break;
       case 'setWallpaperPalette':
         mainApp.setWallpaperPalette(msg.paletteId);
+        break;
+      case 'setWallpaperToneOverride':
+        mainApp.setWallpaperToneOverride(msg.tone);
+        break;
+      case 'setWallpaperMotionMode':
+        mainApp.setWallpaperMotionMode(msg.mode);
+        break;
+      case 'setWallpaperLoopDuration':
+        mainApp.setWallpaperLoopDuration(msg.duration);
         break;
       case 'setWallpaperInspectorTab':
         mainApp.setWallpaperInspectorTab(msg.tab);
@@ -398,10 +450,57 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
       case 'downloadWallpaperPng':
         mainApp.downloadWallpaperPng();
         break;
+      case 'downloadWallpaperLoop':
+        mainApp.downloadWallpaperLoop();
+        break;
+      case 'setWallpaperLoopExportProgress':
+        mainApp.setWallpaperLoopExportProgress(msg.progress, msg.toastMessage);
+        break;
       case 'dispose':
         mainApp.dispose();
         break;
     }
+  };
+
+  const triggerLoopVideoExport = (
+    _filename: string,
+    width: number,
+    height: number,
+    config: WallpaperConfig,
+    sitePalette: M3Palette,
+  ): void => {
+    void exportSeamlessWallpaperLoopWebm({
+      config,
+      sitePalette,
+      width,
+      height,
+      fps: 30,
+      onProgress: (p) => {
+        dispatch({ type: 'setWallpaperLoopExportProgress', progress: p });
+      },
+    })
+      .then((res) => {
+        if (!res) {
+          dispatch({
+            type: 'setWallpaperLoopExportProgress',
+            progress: null,
+            toastMessage: 'WebM loop recording is not supported in this browser',
+          });
+          return;
+        }
+        dispatch({
+          type: 'setWallpaperLoopExportProgress',
+          progress: null,
+          toastMessage: `Exported ${res.filename} (${res.width}×${res.height})`,
+        });
+      })
+      .catch((err) => {
+        dispatch({
+          type: 'setWallpaperLoopExportProgress',
+          progress: null,
+          toastMessage: err instanceof Error ? err.message : 'Unable to record WebM loop in this browser',
+        });
+      });
   };
 
   let fineMouseActive = Boolean(window.matchMedia?.('(pointer: fine)')?.matches);
@@ -585,6 +684,7 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
           onRouteChange: (tab) => syncDocsForTab(tab, true),
           onPersistWallpaper: savePersistedWallpaper,
           onDownloadPng: triggerPngDownload,
+          onExportWallpaperLoop: triggerLoopVideoExport,
           onStateSync: (dataset, state) => {
             mirroredState = state;
             applyDataset(activeCanvas, dataset);
@@ -678,6 +778,9 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
             break;
           case 'downloadPng':
             triggerPngDownload(msg.filename, msg.width, msg.height, new Uint8Array(msg.buffer));
+            break;
+          case 'exportLoop':
+            triggerLoopVideoExport(msg.filename, msg.width, msg.height, msg.config, msg.sitePalette);
             break;
           case 'error':
             recoverFromWorkerFailure();
@@ -783,12 +886,28 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
     closeModal: () => dispatch({ type: 'closeModal' }),
     openSandbox: (app?: SandboxAppId) => dispatch({ type: 'openSandbox', app }),
     closeSandbox: () => dispatch({ type: 'closeSandbox' }),
+    setWallpaperViewMode: (mode: WallpaperViewMode) =>
+      dispatch({ type: 'setWallpaperViewMode', mode }),
+    setWallpaperFeedFilter: (filter: WallpaperFeedFilter) =>
+      dispatch({ type: 'setWallpaperFeedFilter', filter }),
+    setWallpaperExplorePalette: (palette: WallpaperExplorePaletteFilter) =>
+      dispatch({ type: 'setWallpaperExplorePalette', palette }),
+    setWallpaperExploreTone: (tone: WallpaperToneMode) =>
+      dispatch({ type: 'setWallpaperExploreTone', tone }),
     setWallpaperEngine: (engine: WallpaperEngineId) =>
       dispatch({ type: 'setWallpaperEngine', engine }),
     setWallpaperVariant: (variant: number) =>
       dispatch({ type: 'setWallpaperVariant', variant }),
+    setWallpaperThemePage: (page: number) =>
+      dispatch({ type: 'setWallpaperThemePage', page }),
     setWallpaperPalette: (paletteId: WallpaperPaletteId) =>
       dispatch({ type: 'setWallpaperPalette', paletteId }),
+    setWallpaperToneOverride: (tone: WallpaperToneMode) =>
+      dispatch({ type: 'setWallpaperToneOverride', tone }),
+    setWallpaperMotionMode: (mode: WallpaperMotionMode) =>
+      dispatch({ type: 'setWallpaperMotionMode', mode }),
+    setWallpaperLoopDuration: (duration: WallpaperLoopDuration) =>
+      dispatch({ type: 'setWallpaperLoopDuration', duration }),
     setWallpaperInspectorTab: (tab: WallpaperInspectorTab) =>
       dispatch({ type: 'setWallpaperInspectorTab', tab }),
     setWallpaperOverlay: (mode: WallpaperOverlayMode) =>
@@ -799,6 +918,8 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
     applyWallpaperToSite: () => dispatch({ type: 'applyWallpaperToSite' }),
     resetSiteWallpaper: () => dispatch({ type: 'resetSiteWallpaper' }),
     downloadWallpaperPng: () => dispatch({ type: 'downloadWallpaperPng' }),
+    downloadWallpaperLoop: () => dispatch({ type: 'downloadWallpaperLoop' }),
+    verifyAllWallpaperShaders: () => (mainApp ? mainApp.verifyAllWallpaperShaders() : null),
     openDocs: (slug?: string) => {
       syncDocsForTab('docs', true, slug);
       dispatch({ type: 'setTab', tab: 'docs', notifyHost: false });

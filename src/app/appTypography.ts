@@ -1,7 +1,8 @@
 import type { PageTab } from '../data/content';
 import type { KacaArchetype } from '../engine/kacaEngine';
-import type { RGBA, SeedId, ThemeMode } from '../engine/m3Color';
+import type { M3Palette, RGBA, SeedId, ThemeMode } from '../engine/m3Color';
 import type { TextStyle } from '../engine/textEngine';
+import type { WallpaperConfig } from '../engine/wallpaperEngine';
 
 export type YasvaraStartupStage = 'kernel' | 'webgl' | 'shaders' | 'fonts' | 'ready';
 
@@ -27,6 +28,13 @@ export interface YasvaraHost {
   readonly onRouteChange?: (tab: PageTab) => void;
   readonly onPersistWallpaper?: (serialized: string) => void;
   readonly onDownloadPng?: (filename: string, width: number, height: number, pixels: Uint8Array) => void;
+  readonly onExportWallpaperLoop?: (
+    filename: string,
+    width: number,
+    height: number,
+    config: WallpaperConfig,
+    sitePalette: M3Palette,
+  ) => void;
   readonly onStartupStage?: (stage: YasvaraStartupStage) => void;
   readonly onStateSync: (dataset: Record<string, string>, state: Record<string, unknown>) => void;
 }
