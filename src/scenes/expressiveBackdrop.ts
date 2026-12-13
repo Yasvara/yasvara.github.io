@@ -556,14 +556,15 @@ vec3 sampleHdrStudio(vec3 dir, float isDark, float lightSweep) {
   vec3 coolCard = mix(vec3(0.76, 0.92, 1.00), uPrimary.rgb * 0.55 + vec3(0.45), 0.28);
 
   if (isDark > 0.5) {
-    // Dark-field obsidian glass photography: pitch-deep shadows contrasting razor-crisp liquid-silver softboxes
-    vec3 room = mix(vec3(0.008, 0.012, 0.014), uSurface.rgb * 0.34, 0.48);
+    // Dark-field smoked obsidian glass photography: deep nocturnal shadows with jewel-crisp silver rims
+    // calibrated so white/light typography remains effortlessly readable (>= 7:1) anywhere over the scene
+    vec3 room = mix(vec3(0.006, 0.009, 0.011), uSurface.rgb * 0.26, 0.44);
     vec3 col = room;
-    col += mix(vec3(0.88, 0.94, 1.0), coolCard, 0.42) * (tube1 * 0.72 + fineBar * 0.38);
-    col += mix(vec3(0.92, 0.96, 1.0), warmCard, 0.28) * (tube2 * 0.52);
-    col += vec3(2.85, 2.95, 3.10) * sb1;
-    col += mix(vec3(1.80, 1.96, 2.15), uPrimary.rgb * 1.65, 0.20) * sb2;
-    col += warmCard * sb3 * 1.05;
+    col += mix(vec3(0.72, 0.84, 0.94), coolCard, 0.46) * (tube1 * 0.42 + fineBar * 0.22);
+    col += mix(vec3(0.78, 0.86, 0.94), warmCard, 0.30) * (tube2 * 0.30);
+    col += mix(vec3(1.12, 1.22, 1.36), uPrimary.rgb * 1.18, 0.16) * sb1;
+    col += mix(vec3(0.86, 0.98, 1.14), uPrimary.rgb * 1.15, 0.34) * sb2;
+    col += warmCard * sb3 * 0.54;
     return col;
   }
 
@@ -695,7 +696,7 @@ vec3 renderRaymarchedGlass(
 
   float opticalDepth = 0.18 + 0.96 * pow(grazing, 1.42) + 0.38 * tirMask;
   if (isD > 0.5) {
-    vec3 absCoeff = mix(vec3(0.42, 0.36, 0.34), (vec3(1.0) - uPrimary.rgb) * 0.55, 0.26);
+    vec3 absCoeff = mix(vec3(0.68, 0.62, 0.60), (vec3(1.0) - uPrimary.rgb) * 0.72, 0.34);
     interiorCol *= exp(-opticalDepth * absCoeff);
   } else {
     vec3 absCoeff = mix(vec3(0.08, 0.06, 0.05), (vec3(1.0) - mix(uPrimaryCont.rgb, uTertiaryCont.rgb, 0.4)) * 0.85, 0.55);
@@ -709,15 +710,17 @@ vec3 renderRaymarchedGlass(
 
   vec3 keyLight = normalize(vec3(-0.52, 0.64, 0.56));
   vec3 H = normalize(keyLight - rd);
-  float specPin = pow(max(dot(N, H), 0.0), isD > 0.5 ? 116.0 : 88.0);
+  float specPin = pow(max(dot(N, H), 0.0), isD > 0.5 ? 128.0 : 88.0);
 
-  vec3 col = mix(interiorCol, reflCol, clamp(fresnel * (isD > 0.5 ? 0.98 : 0.88), 0.0, 0.98));
-  col += vec3(1.0, 0.99, 0.98) * specPin * (isD > 0.5 ? 1.25 : 0.90);
-  col += mix(vec3(0.85, 0.94, 1.0), uPrimary.rgb + vec3(0.45), 0.35) * craftBeam * (isD > 0.5 ? 0.55 : 0.34) * (0.35 + 0.65 * fresnel);
+  vec3 col = mix(interiorCol, reflCol, clamp(fresnel * (isD > 0.5 ? 0.92 : 0.88), 0.0, 0.96));
+  col += vec3(0.95, 0.97, 1.0) * specPin * (isD > 0.5 ? 0.52 : 0.90);
+  col += mix(vec3(0.85, 0.94, 1.0), uPrimary.rgb + vec3(0.45), 0.35) * craftBeam * (isD > 0.5 ? 0.34 : 0.34) * (0.35 + 0.65 * fresnel);
 
   if (isD > 0.5) {
-    col = col / (vec3(1.0) + col * 0.36);
-    col = mix(uSurface.rgb * 0.32, col, 0.95);
+    // Smoked obsidian filmic tone-mapping: preserves rich 3D sculptural folds, chromatic bevel dispersion,
+    // and metallic Fresnel edges while capping broad-surface glare strictly under ~0.34 luma for crisp text
+    col = (col / (vec3(1.0) + col * 1.65)) * 0.56;
+    col = mix(uSurface.rgb * 0.24, col, 0.94);
   } else {
     col = col / (vec3(1.0) + max(col - vec3(0.88), vec3(0.0)) * 0.72);
     col = mix(col, wallCol, 0.12);
@@ -729,6 +732,12 @@ vec3 renderRaymarchedGlass(
   // Analytical sub-pixel silhouette anti-aliasing (eliminates stair-stepping along curved 3D glass rims)
   float silAA = smoothstep(0.0, 0.11, ndotv);
   col = mix(wallCol, col, 0.28 + 0.72 * silAA);
+
+  // Subtle top/editorial smoked scrim in Dark Mode so hero headlines & nav labels always sit on high-contrast obsidian
+  if (isD > 0.5) {
+    float topCalm = smoothstep(0.15, 0.52, uv.y);
+    col = mix(col, wallCol * 0.86, topCalm * 0.30);
+  }
   return col;
 }
 

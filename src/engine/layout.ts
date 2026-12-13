@@ -635,8 +635,8 @@ export function computePageLayout(
 
   const archStage = makeSplitStage(4);
 
-  // Clean editorial page header for Features / Devices / Team tabs
-  const pageHeaderTitleY = topSafe + (bp === 'mobile' ? 12 : 24);
+  // Clean editorial page header for Features / Devices / Wallpapers / Team tabs
+  const pageHeaderTitleY = topSafe + (bp === 'mobile' ? 16 : 28);
   const pageHeaderSubtitleY = pageHeaderTitleY + (bp === 'mobile' ? 38 : 46);
   const pageHeaderEndY = pageHeaderSubtitleY + (bp === 'mobile' ? 44 : 40);
   const pageHeader: PageHeaderLayout = {

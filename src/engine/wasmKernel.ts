@@ -1073,6 +1073,91 @@ interface YasvaraWasmExports {
   solve_kaca_craft_simd128?: (craft: number, glassMix: number) => void;
 }
 
+function createJsFallbackExports(buf: ArrayBuffer): YasvaraWasmExports {
+  const springMem = new Float32Array(buf, SPRING_BANK_OFFSET, MAX_WASM_SPRINGS * SPRING_STRIDE_FLOATS);
+  const scrollMem = new Float32Array(buf, SCROLL_STATE_OFFSET, 16);
+  const hitMem = new Float32Array(buf, HIT_TABLE_OFFSET, MAX_WASM_HIT_RECTS * 4);
+  const memory = { buffer: buf } as unknown as WebAssembly.Memory;
+
+  return {
+    memory,
+    step_spring(slot: number, rawDt: number, reduced: number): number {
+      const o = (slot % MAX_WASM_SPRINGS) * SPRING_STRIDE_FLOATS;
+      const val = springMem[o];
+      const vel = springMem[o + 1];
+      const tgt = springMem[o + 2];
+      if (reduced !== 0) {
+        const moved = Math.abs(val - tgt) > 0.0008 ? 1 : 0;
+        springMem[o] = tgt;
+        springMem[o + 1] = 0;
+        return moved;
+      }
+      const dt = Math.max(0.001, Math.min(0.05, rawDt));
+      const stiffness = springMem[o + 3];
+      const damping = springMem[o + 4];
+      const mass = Math.max(0.05, springMem[o + 5]);
+      const force = (tgt - val) * stiffness - vel * damping;
+      const nextVel = vel + (force / mass) * dt;
+      const nextVal = val + nextVel * dt;
+      if (Math.abs(tgt - nextVal) < 0.0008 && Math.abs(nextVel) < 0.002) {
+        springMem[o] = tgt;
+        springMem[o + 1] = 0;
+        return 0;
+      }
+      springMem[o] = nextVal;
+      springMem[o + 1] = nextVel;
+      return 1;
+    },
+    step_scroll(rawDt: number, stiffness: number, reduced: number): number {
+      const curY = scrollMem[0];
+      const tgtY = scrollMem[1];
+      const overs = scrollMem[3];
+      if (reduced !== 0) {
+        const moved = Math.abs(curY - tgtY) > 0.12 || Math.abs(overs) > 0.12 ? 1 : 0;
+        scrollMem[0] = tgtY;
+        scrollMem[2] = 0;
+        scrollMem[3] = 0;
+        return moved;
+      }
+      const dt = Math.max(0.001, Math.min(0.05, rawDt));
+      const k = 1 - 1 / (1 + dt * stiffness);
+      const nextY = curY + (tgtY - curY) * k;
+      const nextOvers = overs * (1 - k);
+      const vel = (nextY - curY) / dt;
+      if (Math.abs(tgtY - nextY) < 0.12 && Math.abs(nextOvers) < 0.12) {
+        scrollMem[0] = tgtY;
+        scrollMem[2] = 0;
+        scrollMem[3] = 0;
+        return 0;
+      }
+      scrollMem[0] = nextY;
+      scrollMem[2] = vel;
+      scrollMem[3] = nextOvers;
+      return 1;
+    },
+    hit_test(px: number, py: number, count: number): number {
+      const n = Math.min(count, MAX_WASM_HIT_RECTS);
+      for (let i = 0; i < n; i++) {
+        const o = i * 4;
+        const x = hitMem[o];
+        const y = hitMem[o + 1];
+        const w = hitMem[o + 2];
+        const h = hitMem[o + 3];
+        if (px >= x && px <= x + w && py >= y && py <= y + h) {
+          return i;
+        }
+      }
+      return -1;
+    },
+    saring_hash32(a: number, b: number, seed: number): number {
+      let h = (a ^ (b * 0x9e3779b1) ^ seed) | 0;
+      h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+      h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+      return (h ^ (h >>> 16)) >>> 0;
+    },
+  };
+}
+
 export class YasvaraWasmKernel {
   public readonly binaryBytes: Uint8Array;
   public readonly byteLength: number;
@@ -1095,15 +1180,36 @@ export class YasvaraWasmKernel {
   private nextSpringSlot = 0;
 
   constructor() {
-    const simdCandidate = assembleYasvaraWasm(true);
-    const hasSimd = WebAssembly.validate(simdCandidate as BufferSource);
-    this.simdEnabled = hasSimd;
-    this.binaryBytes = hasSimd ? simdCandidate : assembleYasvaraWasm(false);
-    this.byteLength = this.binaryBytes.byteLength;
+    let exportsObj: YasvaraWasmExports | null = null;
+    let simd = false;
+    let bytes: Uint8Array = new Uint8Array(0);
 
-    const mod = new WebAssembly.Module(this.binaryBytes as BufferSource);
-    const inst = new WebAssembly.Instance(mod);
-    this.exports = inst.exports as unknown as YasvaraWasmExports;
+    try {
+      if (typeof WebAssembly !== 'undefined' && typeof WebAssembly.Module === 'function') {
+        const simdCandidate = assembleYasvaraWasm(true);
+        const hasSimd = WebAssembly.validate(simdCandidate as BufferSource);
+        simd = hasSimd;
+        bytes = hasSimd ? simdCandidate : assembleYasvaraWasm(false);
+        const mod = new WebAssembly.Module(bytes as BufferSource);
+        const inst = new WebAssembly.Instance(mod);
+        exportsObj = inst.exports as unknown as YasvaraWasmExports;
+      }
+    } catch {
+      // Brave Shields JIT-less / strict WebAssembly environments fall back cleanly to JS
+      exportsObj = null;
+      simd = false;
+      bytes = new Uint8Array(0);
+    }
+
+    if (!exportsObj) {
+      const fallbackBuf = new ArrayBuffer(WASM_MEMORY_PAGES * 65536);
+      exportsObj = createJsFallbackExports(fallbackBuf);
+    }
+
+    this.simdEnabled = simd;
+    this.binaryBytes = bytes;
+    this.byteLength = bytes.byteLength;
+    this.exports = exportsObj;
     this.memory = this.exports.memory;
 
     const buf = this.memory.buffer;

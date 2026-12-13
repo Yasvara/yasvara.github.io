@@ -1,3 +1,4 @@
+import { clampTextureDimension } from './browserCompat';
 import { createProgram, FULLSCREEN_QUAD_VS } from './glUtils';
 import { planKacaPyramid } from './kacaEngine';
 
@@ -113,12 +114,15 @@ export class KacaBackdropPipeline {
 
   private createLevel(w: number, h: number): PyramidLevel {
     const gl = this.gl;
+    const maxTex = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096);
+    const safeW = clampTextureDimension(w, maxTex);
+    const safeH = clampTextureDimension(h, maxTex);
     const tex = gl.createTexture();
     const fbo = gl.createFramebuffer();
     if (!tex || !fbo) throw new Error('Failed to allocate Kaca pyramid FBO/texture');
 
     gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, safeW, safeH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -129,7 +133,7 @@ export class KacaBackdropPipeline {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.bindTexture(gl.TEXTURE_2D, null);
 
-    return { fbo, tex, w, h };
+    return { fbo, tex, w: safeW, h: safeH };
   }
 
   private releaseTargets(): void {

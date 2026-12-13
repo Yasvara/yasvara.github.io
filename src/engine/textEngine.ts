@@ -225,15 +225,18 @@ export class TextEngine {
     gl.bindVertexArray(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
 
-    if (typeof OffscreenCanvas !== 'undefined') {
-      this.atlasCanvas = new OffscreenCanvas(ATLAS_SIZE, ATLAS_SIZE);
-    } else {
+    if (typeof document !== 'undefined') {
       const el = document.createElement('canvas');
       el.width = ATLAS_SIZE;
       el.height = ATLAS_SIZE;
       this.atlasCanvas = el;
+    } else if (typeof OffscreenCanvas !== 'undefined') {
+      this.atlasCanvas = new OffscreenCanvas(ATLAS_SIZE, ATLAS_SIZE);
+    } else {
+      throw new Error('No 2D canvas surface available for TextEngine');
     }
-    const ctx = this.atlasCanvas.getContext('2d', { willReadFrequently: false }) as
+    const ctx = (this.atlasCanvas.getContext('2d', { willReadFrequently: false }) ??
+      this.atlasCanvas.getContext('2d')) as
       | CanvasRenderingContext2D
       | OffscreenCanvasRenderingContext2D
       | null;

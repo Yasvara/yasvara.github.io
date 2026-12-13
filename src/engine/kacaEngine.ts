@@ -303,6 +303,7 @@ export function solveKacaUniforms(archetype: KacaArchetype, palette: M3Palette):
   switch (archetype) {
     case KacaArchetype.LiquidRegular:
       // Optical Borosilicate Clear (Schott Borofloat 33: IOR 1.474, Abbe Vd 65.4)
+      // Dark Mode uses smoked-obsidian tint & tight lumaCeiling so subtitles stay >= 4.5:1 WCAG AA
       cornerExponent = 4.0;
       bevelRatio = 0.21;
       refractionPx = 34.0;
@@ -311,8 +312,8 @@ export function solveKacaUniforms(archetype: KacaArchetype, palette: M3Palette):
       dispersion = 0.11;
       saturation = 1.16;
       rimIntensity = 0.96;
-      lumaCeiling = isDark ? 0.38 : 0.99;
-      tintAlpha = isDark ? 0.085 : 0.045;
+      lumaCeiling = isDark ? 0.25 : 0.99;
+      tintAlpha = isDark ? 0.22 : 0.045;
       blurRadiusPx = 5;
       break;
     case KacaArchetype.LiquidClear:
@@ -325,8 +326,8 @@ export function solveKacaUniforms(archetype: KacaArchetype, palette: M3Palette):
       dispersion = 0.13;
       saturation = 1.12;
       rimIntensity = 0.99;
-      lumaCeiling = isDark ? 0.44 : 0.995;
-      tintAlpha = isDark ? 0.035 : 0.02;
+      lumaCeiling = isDark ? 0.29 : 0.995;
+      tintAlpha = isDark ? 0.14 : 0.02;
       blurRadiusPx = 2;
       break;
     case KacaArchetype.FluentAcrylic:
@@ -338,8 +339,8 @@ export function solveKacaUniforms(archetype: KacaArchetype, palette: M3Palette):
       dispersion = 0.06;
       saturation = 1.38;
       rimIntensity = 0.64;
-      lumaCeiling = isDark ? 0.26 : 0.96;
-      tintAlpha = isDark ? 0.28 : 0.32;
+      lumaCeiling = isDark ? 0.24 : 0.96;
+      tintAlpha = isDark ? 0.32 : 0.32;
       blurRadiusPx = 28;
       break;
     case KacaArchetype.PrismaticCrown:
@@ -351,8 +352,8 @@ export function solveKacaUniforms(archetype: KacaArchetype, palette: M3Palette):
       dispersion = 0.34;
       saturation = 1.32;
       rimIntensity = 0.98;
-      lumaCeiling = isDark ? 0.40 : 0.99;
-      tintAlpha = isDark ? 0.055 : 0.03;
+      lumaCeiling = isDark ? 0.27 : 0.99;
+      tintAlpha = isDark ? 0.18 : 0.03;
       blurRadiusPx = 4;
       break;
   }
@@ -612,17 +613,25 @@ export function computeCausticShadowProfile(
  * interior (`rimSharpMix <= 0.36`, `blurRadiusPx >= 22`) and lifting the translucent veil
  * so navigation labels stay effortlessly legible over scrolling cards and headings.
  */
-export function solveNavbarGlassUniforms(base: KacaUniformParams): KacaUniformParams {
+export function solveNavbarGlassUniforms(base: KacaUniformParams, morphWeight = 1): KacaUniformParams {
   if (base.shaderPath !== KacaShaderPath.LiquidGlass) {
     return base;
   }
+  const w = Math.max(0, Math.min(1, morphWeight));
+  const targetBlur = Math.max(base.blurRadiusPx, 22);
+  const targetRimSharp = Math.min(base.rimSharpMix, 0.36);
+  const targetTint = base.isDark
+    ? Math.max(base.tintAlpha, 0.36)
+    : Math.max(base.tintAlpha, 0.26);
+  const targetLumaCeil = base.isDark
+    ? Math.min(base.lumaCeiling, 0.24)
+    : base.lumaCeiling;
   return {
     ...base,
-    blurRadiusPx: Math.max(base.blurRadiusPx, 22),
-    rimSharpMix: Math.min(base.rimSharpMix, 0.36),
-    tintAlpha: base.isDark
-      ? Math.max(base.tintAlpha, 0.28)
-      : Math.max(base.tintAlpha, 0.26),
+    blurRadiusPx: base.blurRadiusPx + (targetBlur - base.blurRadiusPx) * w,
+    rimSharpMix: base.rimSharpMix + (targetRimSharp - base.rimSharpMix) * w,
+    tintAlpha: base.tintAlpha + (targetTint - base.tintAlpha) * w,
+    lumaCeiling: base.lumaCeiling + (targetLumaCeil - base.lumaCeiling) * w,
   };
 }
 

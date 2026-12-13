@@ -253,10 +253,10 @@ export function generateM3Palette(
       surfaceContainerHigh: oklchToRgba(Math.max(0.180, 0.252 - blackOff * 0.38), nC * 1.12, nH),
       surfaceContainerHighest: oklchToRgba(Math.max(0.225, 0.290 - blackOff * 0.32), nC * 1.25, nH),
 
-      onSurface: oklchToRgba(Math.min(0.98, 0.925 + cBoost * 0.65), nC * 0.62, nH),
-      onSurfaceVariant: oklchToRgba(Math.min(0.89, 0.770 + cBoost * 1.2), nC * 1.1, nH),
-      outline: oklchToRgba(Math.min(0.72, 0.570 + cBoost * 1.4), nC * 1.1, nH),
-      outlineVariant: oklchToRgba(Math.min(0.50, 0.350 + cBoost * 1.2), nC * 1.25, nH),
+      onSurface: oklchToRgba(Math.min(0.985, 0.955 + cBoost * 0.4), nC * 0.55, nH),
+      onSurfaceVariant: oklchToRgba(Math.min(0.92, 0.855 + cBoost * 0.85), nC * 0.95, nH),
+      outline: oklchToRgba(Math.min(0.76, 0.630 + cBoost * 1.15), nC * 1.05, nH),
+      outlineVariant: oklchToRgba(Math.min(0.54, 0.390 + cBoost * 1.1), nC * 1.2, nH),
 
       inverseSurface: oklchToRgba(0.925, nC * 0.62, nH),
       inverseOnSurface: oklchToRgba(0.200, nC, nH),

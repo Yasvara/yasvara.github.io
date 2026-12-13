@@ -284,14 +284,14 @@ test('hitTestLayout resolves nav tabs, feature search/chips, seed dots, and tab-
   assert.equal(footerCreditHit?.kind, 'footer-credits');
 });
 
-test('mobile layout includes 4-tab floating bottom toolbar + squircle FAB within 15% sticky viewport cap', () => {
+test('mobile layout includes 5-tab floating bottom toolbar + squircle FAB within 15% sticky viewport cap', () => {
   const layout = computePageLayout(390, 844, FALLBACK_REPOS.length, 'home');
   assert.ok(layout.mobileToolbar !== null, 'mobile toolbar should exist at 390x844');
   const tb = layout.mobileToolbar!;
-  assert.equal(tb.tabs.length, 4);
+  assert.equal(tb.tabs.length, 5);
   assert.deepEqual(
     tb.tabs.map((t) => t.label),
-    ['Home', 'Features', 'Devices', 'Team'],
+    ['Home', 'Core', 'Devices', 'Walls', 'Team'],
   );
   assert.ok(tb.fab.w >= 48 && tb.fab.h >= 48, 'FAB meets >= 48px touch target');
   assert.ok(tb.pill.x >= 0 && tb.fab.x + tb.fab.w <= 390, 'toolbar + FAB stay inside viewport');

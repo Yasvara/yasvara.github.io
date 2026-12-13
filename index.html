@@ -129,9 +129,36 @@
         ]
       }
     </script>
-    <style>html,body,canvas{margin:0;padding:0;width:100%;height:100%;overflow:hidden;display:block;touch-action:none}</style>
+    <script>
+      (function(){try{var d=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches;document.documentElement.dataset.theme=d?'dark':'light';var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',d?'#0d1310':'#f5f9f2');}catch(e){}})();
+    </script>
+    <style>
+      html,body,canvas{margin:0;padding:0;width:100%;height:100%;overflow:hidden;display:block;touch-action:none;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+      html{background:#f5f9f2;color:#171d18;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+      html[data-theme="dark"]{background:#0d1310;color:#e4ece6}
+      #yasvara-loader{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:inherit;transition:opacity .26s cubic-bezier(.22,1,.36,1),transform .26s cubic-bezier(.22,1,.36,1)}
+      #yasvara-loader[data-done="1"]{opacity:0;transform:scale(1.02);pointer-events:none}
+      #yasvara-loader .yv-mark{width:54px;height:54px;display:grid;place-items:center;border-radius:16px;color:#2e6a44;background:rgba(46,106,68,.12);border:1px solid rgba(46,106,68,.22)}
+      html[data-theme="dark"] #yasvara-loader .yv-mark{color:#8fd8a7;background:rgba(143,216,167,.12);border-color:rgba(143,216,167,.24)}
+      #yasvara-loader .yv-track{width:176px;height:4px;border-radius:999px;overflow:hidden;background:rgba(46,106,68,.16)}
+      html[data-theme="dark"] #yasvara-loader .yv-track{background:rgba(143,216,167,.18)}
+      #yasvara-loader-bar{width:100%;height:100%;border-radius:999px;background:#2e6a44;transform-origin:left center;transform:scaleX(.12);transition:transform .22s cubic-bezier(.22,1,.36,1)}
+      html[data-theme="dark"] #yasvara-loader-bar{background:#8fd8a7}
+      #yasvara-loader-status{font-size:12.5px;letter-spacing:.01em;opacity:.72}
+      #yasvara-loader[data-error="1"] #yasvara-loader-bar{background:#ba1a1a}
+      @media(prefers-reduced-motion:reduce){#yasvara-loader,#yasvara-loader-bar{transition:none}}
+    </style>
   </head>
   <body>
+    <div id="yasvara-loader" role="status" aria-live="polite" data-stage="boot">
+      <div class="yv-mark" aria-hidden="true">
+        <svg width="30" height="30" viewBox="0 0 32 32" fill="none">
+          <path d="M8.5 7.5Q12 14.5 16 17Q20 14.5 23.5 7.5M16 17V24.5" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <div class="yv-track"><div id="yasvara-loader-bar"></div></div>
+      <div id="yasvara-loader-status">Loading engine…</div>
+    </div>
     <canvas id="yasvara" aria-label="Yasvara AOSP Interactive Application">
       <!-- Standard HTML5 Canvas Fallback Content: Crawlable by Search Engines & Accessible to Screen Readers -->
       <main>

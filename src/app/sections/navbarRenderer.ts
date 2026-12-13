@@ -1,0 +1,534 @@
+import { getTabIndex, NAV_ITEMS } from '../../data/content';
+import {
+  evaluateStaggerReveal,
+  getKacaArchetypeSpec,
+  KACA_ARCHETYPE_SPECS,
+  KacaArchetype,
+} from '../../engine/kacaEngine';
+import { withAlpha, YASVARA_SEEDS } from '../../engine/m3Color';
+import { computeLiquidCapsule, computeNavScrollMorph, lerpRgba } from '../../engine/motionPrimitives';
+import { SdfIconId, SdfShapeType } from '../../engine/sdfBatch';
+import { clamp, lerp } from '../../engine/spring';
+import type { YasvaraRenderContext } from '../appContext';
+import { FONT_BRAND, FONT_BRAND_SM, FONT_MONO_SM } from '../appTypography';
+
+export interface NavbarRenderState {
+  readonly navScrollValue: number;
+  readonly seedMorphValues: readonly number[];
+  readonly brandBounceValue: number;
+  readonly brandRippleActive: boolean;
+  readonly brandEasterEggTaps: number;
+  readonly glassMenuValue: number;
+  readonly modeIconValue: number;
+}
+
+export function pushFloatingNavbarShell(ctx: YasvaraRenderContext, state: NavbarRenderState): void {
+  const p = ctx.palette;
+  const nav = ctx.layout.nav;
+  const morph = computeNavScrollMorph(state.navScrollValue, nav.compact);
+
+  if (nav.compact) {
+    if (morph.pillAlpha > 0.01) {
+      const insetX = 6 * morph.progress;
+      const insetY = 3 * morph.progress;
+      const px = nav.pill.x + insetX;
+      const py = nav.pill.y + insetY;
+      const pw = nav.pill.w - insetX * 2;
+      const ph = nav.pill.h - insetY * 2;
+      ctx.sdf.push({
+        x: px,
+        y: py,
+        w: pw,
+        h: ph,
+        radius: ph * 0.5 * morph.progress,
+        borderWidth: 1.0,
+        fill: withAlpha(
+          p.mode === 'light' ? p.surfaceContainerLowest : p.surfaceContainerHigh,
+          0.94 * morph.pillAlpha,
+        ),
+        stroke: withAlpha(p.outlineVariant, 0.42 * morph.borderAlpha),
+        glass: morph.glassStrength,
+      });
+    }
+  } else if (morph.pillAlpha > 0.01) {
+    const px = nav.pill.x + morph.insetPx;
+    const py = nav.pill.y + morph.heightDeltaPx * 0.5;
+    const pw = nav.pill.w - morph.insetPx * 2;
+    const ph = nav.pill.h - morph.heightDeltaPx;
+    ctx.sdf.push({
+      x: px,
+      y: py,
+      w: pw,
+      h: ph,
+      radius: ph * 0.5,
+      borderWidth: 1.0,
+      fill: withAlpha(
+        p.mode === 'light' ? p.surfaceContainerLowest : p.surfaceContainerHigh,
+        0.94 * morph.pillAlpha,
+      ),
+      stroke: withAlpha(p.outlineVariant, 0.42 * morph.borderAlpha),
+      glass: morph.glassStrength,
+    });
+  }
+
+  if (!nav.compact && nav.items.length > 0) {
+    const navBar = ctx.getLiquidBar('desktop-nav');
+    const cap = computeLiquidCapsule(navBar.leadX.value, navBar.trailX.value, 16, 5.5, 160);
+    const dotY = nav.items[0].y + 2 + (5.5 - cap.h) * 0.5;
+    ctx.sdf.push({
+      x: cap.x,
+      y: dotY,
+      w: cap.w,
+      h: cap.h,
+      radius: cap.h * 0.5,
+      fill: p.primary,
+    });
+
+    const activeNavIdx = getTabIndex(ctx.activeTab);
+    for (let i = 0; i < nav.items.length; i++) {
+      const r = nav.items[i];
+      const active = i === activeNavIdx;
+      const hover = ctx.getHover(`nav-item-${i}`);
+      const col = active ? p.onSurface : lerpRgba(p.onSurfaceVariant, p.onSurface, hover);
+      ctx.text.drawText(
+        NAV_ITEMS[i].label,
+        r.x + r.w * 0.5,
+        r.y + (r.h - 12) * 0.5 + 2,
+        { family: 'sans', weight: active ? 700 : 500, size: 14 },
+        col,
+        'center',
+        r.w - 8,
+      );
+    }
+  }
+
+  // Material 3 Expressive Seed Swatches (circle <-> 8-lobe M3 Scalloped Cookie)
+  for (let i = 0; i < nav.seedDots.length; i++) {
+    const dot = nav.seedDots[i];
+    const spec = YASVARA_SEEDS[i];
+    const m = clamp(state.seedMorphValues[i] ?? (spec.id === p.seed ? 1 : 0), 0, 1);
+    const hover = ctx.getHover(`seed-${dot.id}`);
+
+    const restShrink = nav.compact ? lerp(5, 3, hover) : lerp(4.5, 2.5, hover);
+    const shrink = lerp(restShrink, 0, m);
+    const sx = dot.rect.x + shrink;
+    const sy = dot.rect.y + shrink;
+    const sw = dot.rect.w - shrink * 2;
+    const sh = dot.rect.h - shrink * 2;
+
+    if (m > 0.02) {
+      ctx.sdf.push({
+        x: sx,
+        y: sy,
+        w: sw,
+        h: sh,
+        shapeType: SdfShapeType.ExpressiveMorph,
+        morphFactor: m * 2.0,
+        fill: spec.swatch,
+      });
+      if (m > 0.15) {
+        ctx.sdf.pushIcon(
+          SdfIconId.Check,
+          dot.rect.x + dot.rect.w * 0.5,
+          dot.rect.y + dot.rect.h * 0.5,
+          11 * lerp(0.65, 1.0, m),
+          [1, 1, 1, 0.96 * m],
+          0,
+          undefined,
+          false,
+        );
+      }
+    } else {
+      ctx.sdf.push({
+        x: sx,
+        y: sy,
+        w: sw,
+        h: sh,
+        radius: sw * 0.5,
+        fill: spec.swatch,
+      });
+    }
+  }
+
+  // Mobile M3 Expressive Floating Bottom Toolbar + Squircle FAB
+  const tb = ctx.layout.mobileToolbar;
+  if (tb && !ctx.isAnyModalOpen) {
+    const shadowCol = withAlpha(p.scrim, p.mode === 'light' ? 0.14 : 0.36);
+    if (ctx.kacaArchetype <= KacaArchetype.StockAosp) {
+      ctx.sdf.push({
+        x: tb.pill.x + 1,
+        y: tb.pill.y + 4,
+        w: tb.pill.w - 2,
+        h: tb.pill.h,
+        radius: tb.pill.h * 0.5,
+        fill: shadowCol,
+      });
+    }
+    ctx.sdf.push({
+      x: tb.pill.x,
+      y: tb.pill.y,
+      w: tb.pill.w,
+      h: tb.pill.h,
+      radius: tb.pill.h * 0.5,
+      borderWidth: 1.0,
+      fill:
+        p.mode === 'light'
+          ? withAlpha(p.surfaceContainerLowest, 0.92)
+          : withAlpha(p.surfaceContainerHigh, 0.92),
+      stroke: withAlpha(p.outlineVariant, 0.72),
+      glass: 0.78,
+    });
+
+    const activeTabIdx = getTabIndex(ctx.activeTab);
+    if (tb.tabs.length > 0) {
+      ctx.pushLiquidBarCapsule(
+        'mobile-nav',
+        tb.tabs.map((t) => t.rect),
+        0,
+        {
+          fill: p.primaryContainer,
+          stroke: withAlpha(p.primary, 0.38),
+          borderWidth: 1,
+          glass: 0.35,
+          maxStretchPx: 110,
+          interactiveId: `mobile-tb-${activeTabIdx}`,
+        },
+      );
+    }
+
+    for (let i = 0; i < tb.tabs.length; i++) {
+      const tab = tb.tabs[i];
+      const isAct = i === activeTabIdx;
+      ctx.text.drawText(
+        tab.label,
+        tab.rect.x + tab.rect.w * 0.5,
+        tab.rect.y + (tab.rect.h - 12) * 0.5,
+        { family: 'sans', weight: isAct ? 700 : 600, size: 12 },
+        isAct ? p.onPrimaryContainer : p.onSurface,
+        'center',
+        tab.rect.w - 4,
+      );
+    }
+
+    const fabHover = ctx.getHover('mobile-fab');
+    const fabR = lerp(18, 27, fabHover);
+    ctx.sdf.push({
+      x: tb.fab.x + 1,
+      y: tb.fab.y + 4,
+      w: tb.fab.w - 2,
+      h: tb.fab.h,
+      radius: fabR,
+      fill: shadowCol,
+    });
+    ctx.pushInteractivePill(
+      'mobile-fab',
+      tb.fab.x,
+      tb.fab.y,
+      tb.fab.w,
+      tb.fab.h,
+      fabR,
+      p.primary,
+      undefined,
+      0,
+      0.3,
+    );
+    ctx.pushAnimatedIcon(
+      SdfIconId.Play,
+      tb.fab.x + tb.fab.w * 0.5 + 1.5,
+      tb.fab.y + tb.fab.h * 0.5,
+      16,
+      p.onPrimary,
+      'mobile-fab',
+      { adaptive: false },
+    );
+  }
+}
+
+export function pushFloatingNavbarControls(ctx: YasvaraRenderContext, state: NavbarRenderState): void {
+  const p = ctx.palette;
+  const nav = ctx.layout.nav;
+  const morph = computeNavScrollMorph(state.navScrollValue, nav.compact);
+
+  // Interactive Yasvara AOSP brand pill
+  const bHover = ctx.getHover('nav-brand');
+  const bBounce = clamp(state.brandBounceValue, -0.3, 1.35);
+  const pillVis = clamp(Math.max(bHover, Math.abs(bBounce) * 1.4, state.brandRippleActive ? 0.65 : 0), 0, 1);
+  if (pillVis > 0.015) {
+    const pillX = nav.brand.x - 9;
+    const pillY = nav.brand.y + 1;
+    const pillW = nav.brand.w + 12;
+    const pillH = nav.brand.h - 2;
+    ctx.pushInteractivePill(
+      'nav-brand',
+      pillX,
+      pillY,
+      pillW,
+      pillH,
+      lerp(13, pillH * 0.5, bHover),
+      withAlpha(
+        state.brandEasterEggTaps >= 3 ? p.primaryContainer : p.surfaceContainerHighest,
+        pillVis * lerp(0.78, 0.64, morph.pillAlpha),
+      ),
+      withAlpha(p.outlineVariant, 0.36 * pillVis),
+      0.8,
+      pillVis * 0.92,
+    );
+  }
+  const brandCy = nav.brand.y + nav.brand.h * 0.5;
+  const bStyle = nav.compact ? FONT_BRAND_SM : FONT_BRAND;
+  const logoScale = 1 + bHover * 0.14 + bBounce * 0.24;
+  const logoOffsetY = -bHover * 0.9 - bBounce * 2.8;
+  const textShiftX = bHover * 1.4 + Math.max(0, bBounce) * 1.6;
+  ctx.drawYasvaraWordmark(
+    nav.brand.x + 2,
+    brandCy - bStyle.size * 0.51,
+    bStyle,
+    'asvara AOSP',
+    state.brandEasterEggTaps >= 3 ? p.tertiary : p.primary,
+    p.onSurface,
+    undefined,
+    logoScale,
+    logoOffsetY,
+    textShiftX,
+  );
+
+  // Live Kaca Glass Archetype Selector Pill
+  const gt = nav.glassToggle;
+  const gHover = ctx.getHover('glass-toggle');
+  const gOpenT = clamp(state.glassMenuValue, 0, 1);
+  const gtIdleFill = lerpRgba(p.surfaceContainerHigh, p.surfaceContainerHighest, gHover);
+  ctx.pushInteractivePill(
+    'glass-toggle',
+    gt.x,
+    gt.y,
+    gt.w,
+    gt.h,
+    lerp(14, gt.h * 0.5, Math.max(gHover, gOpenT)),
+    lerpRgba(gtIdleFill, p.primaryContainer, gOpenT),
+    lerpRgba(withAlpha(p.outlineVariant, 0.45), withAlpha(p.primary, 0.55), gOpenT),
+    lerp(0.8, 1.2, gOpenT),
+    0.96,
+  );
+  if (nav.compact) {
+    ctx.pushAnimatedIcon(
+      SdfIconId.Glass,
+      gt.x + gt.w * 0.5,
+      gt.y + gt.h * 0.5,
+      18,
+      lerpRgba(p.primary, p.onPrimaryContainer, gOpenT),
+      'glass-toggle',
+      { extraHover: gOpenT * 0.75 },
+    );
+  } else {
+    const glassSpec = getKacaArchetypeSpec(ctx.kacaArchetype);
+    ctx.pushAnimatedIcon(
+      SdfIconId.Glass,
+      gt.x + 17,
+      gt.y + gt.h * 0.5,
+      16,
+      lerpRgba(p.primary, p.onPrimaryContainer, gOpenT),
+      'glass-toggle',
+      { extraHover: gOpenT * 0.75 },
+    );
+    ctx.text.drawText(
+      glassSpec.shortLabel,
+      gt.x + 31,
+      gt.y + Math.round((gt.h - 13) * 0.5),
+      { family: 'sans', weight: 600, size: 12.5 },
+      lerpRgba(p.onSurface, p.onPrimaryContainer, gOpenT),
+      'left',
+      gt.w - 38,
+    );
+  }
+
+  // M3 Expressive Squircle Theme Toggle
+  const mt = nav.modeToggle;
+  const mHover = ctx.getHover('mode-toggle');
+  ctx.pushInteractivePill(
+    'mode-toggle',
+    mt.x,
+    mt.y,
+    mt.w,
+    mt.h,
+    lerp(13, mt.h * 0.5, mHover),
+    lerpRgba(p.surfaceContainerHigh, p.primaryContainer, mHover),
+  );
+  const modeHoverShift = mHover * (p.mode === 'dark' ? -0.16 : 0.16);
+  ctx.pushAnimatedIcon(
+    SdfIconId.SunMoon,
+    mt.x + mt.w * 0.5,
+    mt.y + mt.h * 0.5,
+    18,
+    p.primary,
+    'mode-toggle',
+    { customParam: clamp(state.modeIconValue + modeHoverShift, 0, 1) },
+  );
+}
+
+export function pushGlassPopoverMenu(ctx: YasvaraRenderContext, glassMenuValue: number): void {
+  const p = ctx.palette;
+  const nav = ctx.layout.nav;
+  const gm = nav.glassMenu;
+  const t = clamp(glassMenuValue, 0, 1);
+  const scale = lerp(0.92, 1.0, t);
+  const mw = gm.w * scale;
+  const mh = gm.h * scale;
+  const mx = gm.x + (gm.w - mw);
+  const my = gm.y + (1 - t) * -8;
+
+  if (ctx.kacaArchetype <= KacaArchetype.StockAosp) {
+    ctx.sdf.push({
+      x: mx + 2,
+      y: my + 6,
+      w: mw - 4,
+      h: mh,
+      radius: 22 * scale,
+      fill: withAlpha(p.scrim, (p.mode === 'light' ? 0.14 : 0.42) * t),
+    });
+  }
+
+  ctx.sdf.push({
+    x: mx,
+    y: my,
+    w: mw,
+    h: mh,
+    radius: 22 * scale,
+    borderWidth: 1.0,
+    fill: withAlpha(p.mode === 'light' ? p.surfaceContainerLowest : p.surfaceContainerHigh, t),
+    stroke: withAlpha(p.outlineVariant, 0.58 * t),
+    glass: 1.0 * t,
+  });
+
+  const dxOff = mx - gm.x;
+  const dyOff = my - gm.y;
+
+  ctx.sdf.pushIcon(SdfIconId.Glass, gm.x + dxOff + 24, my + 24, 16, withAlpha(p.primary, t));
+  ctx.text.drawText(
+    'Kaca Glass',
+    gm.x + dxOff + 38,
+    my + 17,
+    { family: 'sans', weight: 700, size: 13.5 },
+    withAlpha(p.onSurface, t),
+  );
+  ctx.text.drawText(
+    'theme-core',
+    mx + mw - 16,
+    my + 19,
+    FONT_MONO_SM,
+    withAlpha(p.onSurfaceVariant, 0.8 * t),
+    'right',
+  );
+  ctx.sdf.push({
+    x: mx + 12,
+    y: my + 42,
+    w: mw - 24,
+    h: 1,
+    fill: withAlpha(p.outlineVariant, 0.42 * t),
+  });
+
+  for (let i = 0; i < nav.glassOptions.length; i++) {
+    const opt = nav.glassOptions[i];
+    const spec = KACA_ARCHETYPE_SPECS[i];
+    if (!spec) continue;
+    const selected = ctx.kacaArchetype === opt.archetype;
+    const hover = ctx.getHover(`glass-opt-${opt.archetype}`);
+    const rowRev = evaluateStaggerReveal(t, i * 0.35);
+    const rowAlpha = t * rowRev.alpha;
+    const ox = opt.rect.x + dxOff;
+    const oy = opt.rect.y + dyOff + rowRev.translateY * 0.45;
+    const ow = opt.rect.w * scale;
+
+    if (selected || hover > 0.02) {
+      ctx.pushInteractivePill(
+        `glass-opt-${opt.archetype}`,
+        ox,
+        oy,
+        ow,
+        opt.rect.h,
+        13,
+        withAlpha(
+          selected ? p.primaryContainer : p.surfaceContainerHighest,
+          (selected ? 0.62 : hover * 0.56) * rowAlpha,
+        ),
+        undefined,
+        0,
+        selected ? 0.84 : 0.68,
+      );
+    }
+
+    ctx.text.drawText(
+      spec.label,
+      ox + 12,
+      oy + 7,
+      { family: 'sans', weight: selected ? 700 : 600, size: 13 },
+      withAlpha(selected ? p.onPrimaryContainer : p.onSurface, rowAlpha),
+      'left',
+      ow - 40,
+    );
+    ctx.text.drawText(
+      spec.detail,
+      ox + 12,
+      oy + 24,
+      { family: 'mono', weight: 400, size: 10.5 },
+      withAlpha(selected ? p.onPrimaryContainer : p.onSurfaceVariant, (selected ? 0.88 : 0.8) * rowAlpha),
+      'left',
+      ow - 40,
+    );
+
+    if (selected) {
+      ctx.sdf.pushIcon(
+        SdfIconId.Check,
+        ox + ow - 18,
+        oy + opt.rect.h * 0.5,
+        13,
+        withAlpha(p.primary, rowAlpha),
+      );
+    }
+  }
+}
+
+/**
+ * Shared floating toast renderer used both over the main scene and over the Compose sandbox.
+ */
+export function renderToastNotification(
+  ctx: YasvaraRenderContext,
+  toastText: string,
+  toastSpringValue: number,
+  bottomOffset: number,
+  glassAmount = 0.18,
+): number {
+  if (toastSpringValue <= 0.02 || !toastText) return 0;
+  const p = ctx.palette;
+  const w = ctx.viewportW;
+  const h = ctx.viewportH;
+  const tv = clamp(toastSpringValue, 0, 1);
+  const tw = Math.min(w - 32, Math.max(240, ctx.text.measureWidth(toastText, FONT_MONO_SM) + 60));
+  const th = 42;
+  const tx = Math.round((w - tw) * 0.5);
+  const ty = h - bottomOffset - th * tv;
+
+  ctx.sdf.begin();
+  ctx.text.begin();
+  ctx.sdf.push({
+    x: tx,
+    y: ty,
+    w: tw,
+    h: th,
+    radius: th * 0.5,
+    borderWidth: glassAmount > 0 ? 1.0 : 0,
+    fill: withAlpha(p.inverseSurface, tv),
+    stroke: glassAmount > 0 ? withAlpha(p.inverseOnSurface, 0.16 * tv) : undefined,
+    glass: glassAmount,
+  });
+  ctx.sdf.pushIcon(SdfIconId.Check, tx + 22, ty + th * 0.5, 13, withAlpha(p.inversePrimary, tv), 0, undefined, false);
+  ctx.text.drawText(
+    toastText,
+    tx + 40,
+    ty + (th - 12) * 0.5,
+    FONT_MONO_SM,
+    withAlpha(p.inverseOnSurface, tv),
+    'left',
+    tw - 54,
+  );
+  return ctx.sdf.flush(w, h, ctx.elapsedSec) + ctx.text.flush(w, h);
+}

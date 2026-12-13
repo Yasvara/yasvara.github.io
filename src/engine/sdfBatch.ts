@@ -265,81 +265,108 @@ float sdYasvaraMark(vec2 p) {
   return smin(dArm, dStem, 0.105);
 }
 
+vec2 rot2dIcon(vec2 v, float a) {
+  float c = cos(a);
+  float s = sin(a);
+  return mat2(c, -s, s, c) * v;
+}
+
 float sdIcon(vec2 p, float s, float iconId, float param) {
   vec2 q = p / max(s, 1.0); // normalized to [-1, 1] (+y down in screen space)
   float stroke = 0.145;
+  float t = clamp(param, 0.0, 1.5);
+  float t01 = clamp(param, 0.0, 1.0);
 
   if (iconId < 0.5) {
-    // 0: Pure-Math Yasvara Y Brand Mark (flip y to +y-up canonical space)
-    return sdYasvaraMark(vec2(q.x, -q.y)) * s;
+    // 0: Pure-Math Yasvara Y Brand Mark (subtle celebratory tilt + arm lift on param)
+    vec2 eq = rot2dIcon(q, -0.06 * sin(t01 * 3.14159));
+    return sdYasvaraMark(vec2(eq.x, -eq.y)) * s;
   } else if (iconId < 1.5) {
-    // 1: Morphing Sun (param=0) <-> Moon (param=1)
-    float m = clamp(param, 0.0, 1.0);
+    // 1: Morphing Sun (param=0) <-> Moon (param=1) with smooth orbital rotation
+    float m = t01;
+    vec2 mq = rot2dIcon(q, m * 0.62);
     float coreR = mix(0.36, 0.62, m);
-    float sunCore = length(q) - coreR;
-    // Moon cutout moves in as m -> 1
+    float sunCore = length(mq) - coreR;
+    // Moon cutout glides in smoothly as m -> 1
     vec2 cutCenter = mix(vec2(1.45, -1.1), vec2(0.34, -0.26), m);
-    float moon = max(sunCore, -(length(q - cutCenter) - 0.50));
+    float moon = max(sunCore, -(length(mq - cutCenter) - 0.50));
 
-    // 8 crisp radial rays shrink out as m -> 1
+    // 8 crisp radial rays rotate & shrink out as m -> 1
     float rayScale = 1.0 - m;
     float d = moon;
     if (rayScale > 0.02) {
-      float ang = atan(q.y, q.x);
+      vec2 rq = rot2dIcon(q, m * 0.7854);
+      float ang = atan(rq.y, rq.x);
       float sector = mod(ang + 0.3927, 0.7854) - 0.3927;
-      vec2 rp = vec2(cos(sector), sin(sector)) * length(q);
+      vec2 rp = vec2(cos(sector), sin(sector)) * length(rq);
       float ray = sdSegment(rp, vec2(0.56, 0.0), vec2(0.56 + 0.26 * rayScale, 0.0)) - 0.075 * rayScale;
       d = min(d, ray);
     }
     return d * s;
   } else if (iconId < 2.5) {
-    // 2: Download arrow
-    float stem = sdSegment(q, vec2(0.0, -0.58), vec2(0.0, 0.28)) - stroke;
-    float lWing = sdSegment(q, vec2(-0.38, -0.06), vec2(0.0, 0.32)) - stroke;
-    float rWing = sdSegment(q, vec2(0.38, -0.06), vec2(0.0, 0.32)) - stroke;
-    float tray = sdSegment(q, vec2(-0.54, 0.64), vec2(0.54, 0.64)) - stroke;
+    // 2: Animated Download Arrow (arrow plunges toward tray while tray widens to catch it!)
+    float drop = 0.15 * t01 + 0.07 * sin(t * 3.14159);
+    float wingSpread = 0.05 * t01;
+    vec2 aq = q - vec2(0.0, drop);
+    float stem = sdSegment(aq, vec2(0.0, -0.64), vec2(0.0, 0.20)) - stroke;
+    float lWing = sdSegment(aq, vec2(-0.38 - wingSpread, -0.10), vec2(0.0, 0.24)) - stroke;
+    float rWing = sdSegment(aq, vec2(0.38 + wingSpread, -0.10), vec2(0.0, 0.24)) - stroke;
+    float trayHalf = 0.54 + 0.09 * t01;
+    float trayY = 0.64 + 0.04 * t01;
+    float tray = sdSegment(q, vec2(-trayHalf, trayY), vec2(trayHalf, trayY)) - stroke;
     return min(min(stem, tray), min(lWing, rWing)) * s;
   } else if (iconId < 3.5) {
-    // 3: External Arrow Up-Right
-    float diag = sdSegment(q, vec2(-0.46, 0.46), vec2(0.46, -0.46)) - stroke;
-    float topBar = sdSegment(q, vec2(-0.14, -0.46), vec2(0.46, -0.46)) - stroke;
-    float rightBar = sdSegment(q, vec2(0.46, -0.46), vec2(0.46, 0.14)) - stroke;
+    // 3: Animated External Arrow Up-Right (launches diagonally along its 45-deg vector)
+    vec2 eq = q - vec2(0.11 * t01, -0.11 * t01);
+    float diag = sdSegment(eq, vec2(-0.46, 0.46), vec2(0.46, -0.46)) - stroke;
+    float topBar = sdSegment(eq, vec2(-0.14, -0.46), vec2(0.46, -0.46)) - stroke;
+    float rightBar = sdSegment(eq, vec2(0.46, -0.46), vec2(0.46, 0.14)) - stroke;
     return min(diag, min(topBar, rightBar)) * s;
   } else if (iconId < 4.5) {
-    // 4: Copy (two overlapping rounded squares)
-    float backBox = abs(sdRoundedBox(q - vec2(-0.18, -0.18), vec2(0.36, 0.42), 0.12)) - 0.095;
-    float frontBox = abs(sdRoundedBox(q - vec2(0.18, 0.18), vec2(0.36, 0.42), 0.12)) - 0.095;
+    // 4: Animated Copy (overlapping document sheets peel apart diagonally with subtle tilt)
+    float sep = 0.085 * t;
+    vec2 bq = rot2dIcon(q - vec2(-0.18 - sep, -0.18 - sep), -0.07 * t01);
+    vec2 fq = rot2dIcon(q - vec2(0.18 + sep, 0.18 + sep), 0.07 * t01);
+    float backBox = abs(sdRoundedBox(bq, vec2(0.34, 0.40), 0.12)) - 0.092;
+    float frontBox = abs(sdRoundedBox(fq, vec2(0.34, 0.40), 0.12)) - 0.092;
     return min(backBox, frontBox) * s;
   } else if (iconId < 5.5) {
-    // 5: Checkmark
-    float a = sdSegment(q, vec2(-0.52, 0.04), vec2(-0.12, 0.44)) - stroke;
-    float b = sdSegment(q, vec2(-0.12, 0.44), vec2(0.56, -0.36)) - stroke;
+    // 5: Animated Checkmark (joyful elastic pop tilt + extended tail)
+    vec2 cq = rot2dIcon(q, -0.14 * sin(t01 * 3.14159));
+    float ext = 0.06 * t01;
+    float a = sdSegment(cq, vec2(-0.52, 0.04), vec2(-0.12, 0.44)) - stroke;
+    float b = sdSegment(cq, vec2(-0.12, 0.44), vec2(0.56 + ext, -0.36 - ext)) - stroke;
     return min(a, b) * s;
   } else if (iconId < 6.5) {
-    // 6: Close X
-    float a = sdSegment(q, vec2(-0.44, -0.44), vec2(0.44, 0.44)) - stroke;
-    float b = sdSegment(q, vec2(0.44, -0.44), vec2(-0.44, 0.44)) - stroke;
+    // 6: Animated Close X (crisp 90-degree spring spin on hover)
+    vec2 xq = rot2dIcon(q, t * 1.5707963);
+    float a = sdSegment(xq, vec2(-0.44, -0.44), vec2(0.44, 0.44)) - stroke;
+    float b = sdSegment(xq, vec2(0.44, -0.44), vec2(-0.44, 0.44)) - stroke;
     return min(a, b) * s;
   } else if (iconId < 7.5) {
-    // 7: Telemetry / Pulse wave
+    // 7: Animated Telemetry / Pulse wave (peaks breathe dynamically)
+    float amp = 1.0 + 0.18 * t01;
     float a = sdSegment(q, vec2(-0.72, 0.06), vec2(-0.34, 0.06)) - 0.11;
-    float b = sdSegment(q, vec2(-0.34, 0.06), vec2(-0.12, -0.46)) - 0.11;
-    float c = sdSegment(q, vec2(-0.12, -0.46), vec2(0.16, 0.48)) - 0.11;
-    float d2 = sdSegment(q, vec2(0.16, 0.48), vec2(0.38, 0.06)) - 0.11;
+    float b = sdSegment(q, vec2(-0.34, 0.06), vec2(-0.12, -0.46 * amp)) - 0.11;
+    float c = sdSegment(q, vec2(-0.12, -0.46 * amp), vec2(0.16, 0.48 * amp)) - 0.11;
+    float d2 = sdSegment(q, vec2(0.16, 0.48 * amp), vec2(0.38, 0.06)) - 0.11;
     float e = sdSegment(q, vec2(0.38, 0.06), vec2(0.72, 0.06)) - 0.11;
     return min(min(min(a, b), min(c, d2)), e) * s;
   } else if (iconId < 8.5) {
-    // 8: Chevron Right
-    float a = sdSegment(q, vec2(-0.22, -0.44), vec2(0.26, 0.0)) - stroke;
-    float b = sdSegment(q, vec2(0.26, 0.0), vec2(-0.22, 0.44)) - stroke;
+    // 8: Animated Chevron Right (kinetic forward nudge + subtle open flare)
+    vec2 cq = q - vec2(0.13 * t01, 0.0);
+    float flare = 0.05 * t01;
+    float a = sdSegment(cq, vec2(-0.22, -0.44 - flare), vec2(0.26 + flare, 0.0)) - stroke;
+    float b = sdSegment(cq, vec2(0.26 + flare, 0.0), vec2(-0.22, 0.44 + flare)) - stroke;
     return min(a, b) * s;
   } else if (iconId < 9.5) {
-    // 9: Filled rounded Play triangle (pointing right)
-    vec2 p0 = vec2(-0.34, -0.46);
-    vec2 p1 = vec2(-0.34, 0.46);
-    vec2 p2 = vec2(0.50, 0.0);
+    // 9: Animated Rounded Play Triangle (forward kinetic lunge + energetic tip stretch)
+    vec2 pq = rot2dIcon(q - vec2(0.08 * t01, 0.0), -0.04 * sin(t * 3.14159));
+    vec2 p0 = vec2(-0.34, -0.46 - 0.03 * t01);
+    vec2 p1 = vec2(-0.34, 0.46 + 0.03 * t01);
+    vec2 p2 = vec2(0.50 + 0.08 * t01, 0.0);
     vec2 e0 = p1 - p0, e1 = p2 - p1, e2 = p0 - p2;
-    vec2 v0 = q - p0, v1 = q - p1, v2 = q - p2;
+    vec2 v0 = pq - p0, v1 = pq - p1, v2 = pq - p2;
     vec2 pq0 = v0 - e0 * clamp(dot(v0, e0) / dot(e0, e0), 0.0, 1.0);
     vec2 pq1 = v1 - e1 * clamp(dot(v1, e1) / dot(e1, e1), 0.0, 1.0);
     vec2 pq2 = v2 - e2 * clamp(dot(v2, e2) / dot(e2, e2), 0.0, 1.0);
@@ -355,9 +382,7 @@ float sdIcon(vec2 p, float s, float iconId, float param) {
   } else if (iconId < 10.5) {
     // 10: Animated WebGL2 Rust Cog (param = rotation angle in radians)
     // Outer machined 12-tooth gear ring with 5 bolt holes + counter-rotating inner kinetic hub!
-    float ca = cos(param);
-    float sa = sin(param);
-    vec2 rq = mat2(ca, -sa, sa, ca) * q;
+    vec2 rq = rot2dIcon(q, param);
     float r = length(rq);
     float ang = atan(rq.y, rq.x);
 
@@ -376,9 +401,7 @@ float sdIcon(vec2 p, float s, float iconId, float param) {
     ring = max(ring, -boltHole);
 
     // Counter-rotating inner 3-spoke kinetic rotor (machined precision feel)
-    float cb = cos(-param * 1.5);
-    float sb = sin(-param * 1.5);
-    vec2 iq = mat2(cb, -sb, sb, cb) * q;
+    vec2 iq = rot2dIcon(q, -param * 1.5);
     float iAng = atan(iq.y, iq.x);
     float spokeSec = 6.2831853 / 3.0;
     float isa = mod(iAng + spokeSec * 0.5, spokeSec) - spokeSec * 0.5;
@@ -389,52 +412,74 @@ float sdIcon(vec2 p, float s, float iconId, float param) {
 
     return min(ring, innerRotor) * s;
   } else if (iconId < 11.5) {
-    // 11: Vulkan-inspired geometric V-prism frame glyph
-    float lLeg = sdSegment(q, vec2(-0.56, -0.44), vec2(0.0, 0.54)) - 0.125;
-    float rLeg = sdSegment(q, vec2(0.56, -0.44), vec2(0.0, 0.54)) - 0.125;
-    float arc = abs(length(q - vec2(0.0, -0.28)) - 0.50) - 0.075;
-    arc = max(arc, q.y + 0.18);
+    // 11: Animated Vulkan V-prism frame glyph (orbital arc tilts while V lifts dynamically)
+    vec2 vq = q - vec2(0.0, -0.05 * t01);
+    float lLeg = sdSegment(vq, vec2(-0.56, -0.44), vec2(0.0, 0.54)) - 0.125;
+    float rLeg = sdSegment(vq, vec2(0.56, -0.44), vec2(0.0, 0.54)) - 0.125;
+    vec2 aq = rot2dIcon(q - vec2(0.0, -0.28), 0.36 * sin(t * 2.2));
+    float arc = abs(length(aq) - (0.50 + 0.04 * t01)) - 0.075;
+    arc = max(arc, aq.y + 0.10);
     return min(min(lLeg, rLeg), arc) * s;
   } else if (iconId < 12.5) {
-    // 12: Clean Android dome head + antennae + eyes
-    float dome = max(length(q - vec2(0.0, 0.36)) - 0.68, q.y - 0.36);
-    float antL = sdSegment(q, vec2(-0.28, -0.24), vec2(-0.50, -0.58)) - 0.07;
-    float antR = sdSegment(q, vec2(0.28, -0.24), vec2(0.50, -0.58)) - 0.07;
-    float eyeL = length(q - vec2(-0.24, 0.08)) - 0.085;
-    float eyeR = length(q - vec2(0.24, 0.08)) - 0.085;
+    // 12: Animated Android dome head (playful head-tilt + perking antennae + lively eyes)
+    vec2 aq = rot2dIcon(q - vec2(0.0, 0.12), 0.16 * sin(t * 2.4)) + vec2(0.0, 0.12);
+    float dome = max(length(aq - vec2(0.0, 0.36)) - 0.68, aq.y - 0.36);
+    float antBoost = 0.06 * t01;
+    float antL = sdSegment(aq, vec2(-0.28, -0.24), vec2(-0.50 - antBoost, -0.58 - antBoost)) - 0.07;
+    float antR = sdSegment(aq, vec2(0.28, -0.24), vec2(0.50 + antBoost, -0.58 - antBoost)) - 0.07;
+    float eyeR0 = 0.085 + 0.018 * t01;
+    float eyeL = length(aq - vec2(-0.24, 0.08)) - eyeR0;
+    float eyeR = length(aq - vec2(0.24, 0.08)) - eyeR0;
     float head = min(dome, min(antL, antR));
     return max(head, -min(eyeL, eyeR)) * s;
   } else if (iconId < 13.5) {
-    // 13: Crisp Material Symbols Search magnifying glass
-    float ring = abs(length(q - vec2(-0.14, -0.14)) - 0.44) - 0.095;
-    float handle = sdSegment(q, vec2(0.18, 0.18), vec2(0.64, 0.64)) - 0.105;
+    // 13: Animated Material Symbols Search magnifying glass (pivots + zooms lens smoothly)
+    vec2 sq = rot2dIcon(q, -0.20 * t01);
+    float lensR = 0.44 + 0.045 * t01;
+    float ring = abs(length(sq - vec2(-0.14, -0.14)) - lensR) - 0.095;
+    float handle = sdSegment(sq, vec2(0.18, 0.18), vec2(0.64, 0.64)) - 0.105;
     return min(ring, handle) * s;
   } else if (iconId < 14.5) {
-    // 14: Pure-Math GitHub Invertocat Mark (circle badge with carved Octocat silhouette)
+    // 14: Animated Pure-Math GitHub Invertocat Mark (head tilts, ears perk, Bezier tail wags!)
     float outer = length(q) - 0.90;
-    vec2 hp = vec2(abs(q.x), q.y);
+    float tilt = 0.12 * sin(t * 2.6);
+    vec2 cq = rot2dIcon(q - vec2(0.0, 0.12), tilt) + vec2(0.0, 0.12);
+    vec2 hp = vec2(abs(cq.x), cq.y);
+    float earPerk = 0.055 * t01;
     float head = length(vec2(hp.x * 0.86, (hp.y + 0.04) * 1.15)) - 0.44;
-    float ear = sdSegment(hp, vec2(0.23, -0.32), vec2(0.39, -0.52)) - 0.092;
+    float ear = sdSegment(hp, vec2(0.23, -0.32), vec2(0.39 + earPerk * 0.4, -0.52 - earPerk)) - 0.092;
     float headEars = smin(head, ear, 0.085);
-    float torso = sdRoundedBox(vec2(q.x, q.y - 0.58), vec2(0.25, 0.46), 0.22);
+    float torso = sdRoundedBox(vec2(cq.x, cq.y - 0.58), vec2(0.25, 0.46), 0.22);
     float body = smin(headEars, torso, 0.075);
-    float tail = sdBezier(q, vec2(-0.18, 0.62), vec2(-0.48, 0.70), vec2(-0.62, 0.44)) - 0.072;
+    // Expressive tail wag via animated Bezier control & tip points!
+    float wag = 0.15 * sin(t * 4.2) * t01;
+    float tail = sdBezier(
+      q,
+      vec2(-0.18, 0.62),
+      vec2(-0.48, 0.68 - wag * 0.7),
+      vec2(-0.62 + wag * 0.35, 0.42 - wag)
+    ) - 0.072;
     float cat = min(body, tail);
     return max(outer, -cat) * s;
   } else if (iconId < 15.5) {
-    // 15: Minimal Smartphone Silhouette + Plus emblem (Open Maintainership)
-    float frame = abs(sdRoundedBox(q, vec2(0.46, 0.80), 0.16)) - 0.075;
-    float camDot = length(q - vec2(0.0, -0.60)) - 0.055;
-    float plusH = sdSegment(q, vec2(-0.18, 0.04), vec2(0.18, 0.04)) - 0.065;
-    float plusV = sdSegment(q, vec2(0.0, -0.14), vec2(0.0, 0.22)) - 0.065;
+    // 15: Animated Smartphone Silhouette + Rotating Plus emblem
+    vec2 pq = rot2dIcon(q, 0.08 * t01);
+    float frame = abs(sdRoundedBox(pq, vec2(0.46, 0.80), 0.16)) - 0.075;
+    float camDot = length(pq - vec2(0.0, -0.60)) - 0.055;
+    vec2 plQ = rot2dIcon(pq - vec2(0.0, 0.04), t * 1.5707963);
+    float plLen = 0.18 + 0.04 * t01;
+    float plusH = sdSegment(plQ, vec2(-plLen, 0.0), vec2(plLen, 0.0)) - 0.065;
+    float plusV = sdSegment(plQ, vec2(0.0, -plLen), vec2(0.0, plLen)) - 0.065;
     return min(min(frame, camDot), min(plusH, plusV)) * s;
   } else {
-    // 16: Kaca Optical Prism / Glass Lens Mark (beveled diamond + specular glint arc)
-    vec2 ap = abs(q);
-    float dDia = (ap.x * 0.78 + ap.y * 0.72) - 0.62;
+    // 16: Animated Kaca Optical Prism (45-deg diamond facet rotation + sweeping specular glint!)
+    vec2 gq = rot2dIcon(q, t01 * 0.785398);
+    vec2 ap = abs(gq);
+    float dDia = (ap.x * 0.78 + ap.y * 0.72) - (0.62 + 0.04 * t01);
     float outline = abs(dDia) - 0.085;
-    float glint = sdSegment(q, vec2(-0.22, -0.24), vec2(0.08, -0.44)) - 0.065;
-    float core = length(q - vec2(0.14, 0.16)) - 0.11;
+    vec2 glintOff = vec2(0.14 * t01, -0.06 * t01);
+    float glint = sdSegment(gq - glintOff, vec2(-0.22, -0.24), vec2(0.08, -0.44)) - 0.065;
+    float core = length(gq - vec2(0.14 * (1.0 - t01), 0.16 * (1.0 - t01))) - (0.11 + 0.045 * t01);
     return min(outline, min(glint, core)) * s;
   }
 }

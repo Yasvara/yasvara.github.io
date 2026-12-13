@@ -1,10 +1,13 @@
 import { HitTarget } from './layout';
+import { evaluateRippleCurve } from './motionPrimitives';
 
 export interface RippleState {
   targetId: string;
   originX: number;
   originY: number;
   radius: number;
+  maxRadius: number;
+  elapsed: number;
   alpha: number;
   active: boolean;
 }
@@ -13,8 +16,8 @@ export interface InputCallbacks {
   readonly hitTest: (x: number, y: number) => HitTarget | null;
   readonly onWheel: (deltaY: number) => void;
   readonly onTouchScrollStart: () => void;
-  readonly onTouchScrollMove: (deltaY: number) => void;
-  readonly onTouchScrollEnd: () => void;
+  readonly onTouchScrollMove: (deltaY: number, nowMs?: number) => void;
+  readonly onTouchScrollEnd: (nowMs?: number) => void;
   readonly onClick: (target: HitTarget, clientX: number, clientY: number) => void;
   readonly onPhoneDrag: (dx: number, dy: number) => void;
   readonly onSamarDrag: (normX: number, normY: number) => void;
@@ -40,6 +43,8 @@ export class InputController {
     originX: 0,
     originY: 0,
     radius: 0,
+    maxRadius: 210,
+    elapsed: 0,
     alpha: 0,
     active: false,
   };
@@ -127,10 +132,13 @@ export class InputController {
     }
 
     if (hit && hit.kind !== 'phone-drag' && hit.kind !== 'modal-backdrop' && hit.kind !== 'wp-slider') {
+      const diag = Math.hypot(hit.rect.w, hit.rect.h);
       this.ripple.targetId = hit.id;
       this.ripple.originX = x;
       this.ripple.originY = y;
-      this.ripple.radius = 6;
+      this.ripple.radius = 8;
+      this.ripple.maxRadius = Math.max(88, Math.min(280, diag * 0.72));
+      this.ripple.elapsed = 0;
       this.ripple.alpha = 0.28;
       this.ripple.active = true;
     }
@@ -138,7 +146,7 @@ export class InputController {
     this.cb.onAnyActivity();
   }
 
-  public handlePointerMove(pointerId: number, x: number, y: number): void {
+  public handlePointerMove(pointerId: number, x: number, y: number, nowMs?: number): void {
     const dx = x - this.lastX;
     const dy = y - this.lastY;
     this.pointerX = x;
@@ -154,7 +162,7 @@ export class InputController {
       ) {
         const totalDx = x - this.startX;
         const totalDy = y - this.startY;
-        if (Math.hypot(totalDx, totalDy) >= 7) {
+        if (Math.hypot(totalDx, totalDy) >= 6) {
           // Only lock to 3D spin / Samar / slider drag when swipe is decisively horizontal.
           if (Math.abs(totalDx) > Math.abs(totalDy) * 1.35) {
             if (this.dragMode === 'touch-pending-phone') {
@@ -178,8 +186,9 @@ export class InputController {
             }
           } else {
             this.dragMode = 'touch-scroll';
+            this.pressedTarget = null;
             this.cb.onTouchScrollStart();
-            this.cb.onTouchScrollMove(-totalDy);
+            this.cb.onTouchScrollMove(-totalDy, nowMs);
           }
           this.cb.onAnyActivity();
         }
@@ -204,7 +213,10 @@ export class InputController {
         this.cb.onWallpaperSliderDrag?.(this.pressedTarget.index ?? 0, nx);
         this.cb.onAnyActivity();
       } else if (this.dragMode === 'touch-scroll') {
-        this.cb.onTouchScrollMove(-dy);
+        if (this.movedDistance >= 8) {
+          this.pressedTarget = null;
+        }
+        this.cb.onTouchScrollMove(-dy, nowMs);
         this.cb.onAnyActivity();
       }
       this.lastX = x;
@@ -222,11 +234,11 @@ export class InputController {
     this.lastY = y;
   }
 
-  public handlePointerUp(pointerId: number, x: number, y: number): void {
+  public handlePointerUp(pointerId: number, x: number, y: number, nowMs?: number): void {
     if (this.activePointerId !== pointerId) return;
 
     if (this.dragMode === 'touch-scroll') {
-      this.cb.onTouchScrollEnd();
+      this.cb.onTouchScrollEnd(nowMs);
     }
 
     const wasClick = this.movedDistance < 12 && this.dragMode !== 'wp-slider';
@@ -239,12 +251,27 @@ export class InputController {
       this.cb.onWallpaperSliderDrag?.(this.pressedTarget.index ?? 0, nx);
     }
 
+    const wasTouch = this.activePointerType === 'touch';
     this.activePointerId = null;
     this.activePointerType = 'mouse';
     this.dragMode = 'none';
     this.pressedTarget = null;
-    this.hoveredTarget = hit;
-    this.setCursor(hit ? hit.cursor : 'default');
+    this.hoveredTarget = wasTouch ? null : hit;
+    this.setCursor(!wasTouch && hit ? hit.cursor : 'default');
+    this.cb.onAnyActivity();
+  }
+
+  public handlePointerCancel(pointerId: number, nowMs?: number): void {
+    if (this.activePointerId !== pointerId) return;
+    if (this.dragMode === 'touch-scroll') {
+      this.cb.onTouchScrollEnd(nowMs);
+    }
+    this.activePointerId = null;
+    this.activePointerType = 'mouse';
+    this.dragMode = 'none';
+    this.pressedTarget = null;
+    this.hoveredTarget = null;
+    this.setCursor('default');
     this.cb.onAnyActivity();
   }
 
@@ -264,13 +291,17 @@ export class InputController {
 
   public stepRipple(dt: number): boolean {
     if (!this.ripple.active) return false;
-    this.ripple.radius += dt * 420;
-    this.ripple.alpha -= dt * 0.62;
-    if (this.ripple.alpha <= 0.005) {
+    this.ripple.elapsed += dt;
+    const duration = 0.48;
+    const t = this.ripple.elapsed / duration;
+    if (t >= 1) {
       this.ripple.alpha = 0;
       this.ripple.active = false;
       return false;
     }
+    const curve = evaluateRippleCurve(t, this.ripple.maxRadius);
+    this.ripple.radius = curve.radius;
+    this.ripple.alpha = curve.alpha;
     return true;
   }
 
@@ -281,3 +312,4 @@ export class InputController {
     this.setCursor(hit ? hit.cursor : 'default');
   }
 }
+

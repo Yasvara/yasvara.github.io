@@ -2,9 +2,11 @@ import { YasvaraApp } from '../app/YasvaraApp';
 import type { SandboxAppId } from '../app/sandboxState';
 import { getNavItemByTab, PageTab, parseTabFromPathname } from '../data/content';
 import type { FeatureCategoryFilter } from '../data/featureSearch';
+import { resolveBrowserCompat } from './browserCompat';
 import type { KacaArchetype } from './kacaEngine';
 import { SeedId, ThemeMode } from './m3Color';
 import type { MainToWorkerMsg, WorkerToMainMsg } from './renderWorker';
+import { attachStartupOverlay } from './startupLoader';
 import type {
   WallpaperEngineId,
   WallpaperInspectorTab,
@@ -181,32 +183,59 @@ function applyRouteMeta(tab: PageTab, pushHistory: boolean): void {
 }
 
 /**
- * Boots Yasvara AOSP inside a Dedicated OffscreenCanvas Render Worker so WebGL2,
- * glyph atlas rasterization, and WAT SIMD physics take 0 ms on the main thread.
- * Automatically falls back to main-thread execution if OffscreenCanvas or Workers
- * are unavailable (or if ?thread=main is explicitly requested).
+ * Replaces a neutered `<canvas>` (after `transferControlToOffscreen()`) with a clean clone
+ * so main-thread WebGL2 fallback can always obtain a fresh context safely.
  */
-export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
+function replaceNeuteredCanvas(oldCanvas: HTMLCanvasElement): HTMLCanvasElement {
+  const fresh = oldCanvas.cloneNode(true) as HTMLCanvasElement;
+  oldCanvas.parentNode?.replaceChild(fresh, oldCanvas);
+  return fresh;
+}
+
+/**
+ * Boots Yasvara AOSP with cross-browser stability guards (Opera, Opera GX, Brave, Safari,
+ * Firefox, Chrome/Edge), real milestone startup progress, and automatic Worker -> Main fallback.
+ */
+export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
+  let activeCanvas = initialCanvas;
+  const loader = attachStartupOverlay(document);
   const params = new URLSearchParams(window.location.search);
   const forceMain = params.get('thread') === 'main';
+  const forceWorker = params.get('thread') === 'worker';
   const mq = window.matchMedia?.('(prefers-reduced-motion: reduce)');
   const reducedMotion = Boolean(mq?.matches);
   const autostart = params.get('autostart') === '1' || reducedMotion;
   const initialTab = parseTabFromPathname(window.location.pathname);
   applyRouteMeta(initialTab, false);
-  // Always resolve public assets (/assets/..., /data/...) from root even on /devices/ or /team/
+
   const viteBase = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
   const baseUrl = new URL(viteBase, window.location.origin).href;
 
-  const supportsWorker =
-    !forceMain &&
-    typeof Worker !== 'undefined' &&
-    typeof OffscreenCanvas !== 'undefined' &&
-    typeof canvas.transferControlToOffscreen === 'function';
+  const isBraveApi = Boolean(
+    (navigator as unknown as { brave?: { isBrave?: () => Promise<boolean> } }).brave,
+  );
+  const compat = resolveBrowserCompat({
+    userAgent: navigator.userAgent || '',
+    isBraveApi,
+    hasWorker: typeof Worker !== 'undefined',
+    hasOffscreenCanvas: typeof OffscreenCanvas !== 'undefined',
+    hasTransferControl: typeof activeCanvas.transferControlToOffscreen === 'function',
+    forceMain,
+    forceWorker,
+  });
+
+  const effectiveDpr = Math.min(window.devicePixelRatio || 1, compat.maxDpr);
 
   let worker: Worker | null = null;
   let mainApp: YasvaraApp | null = null;
-  let mirroredState: Record<string, unknown> = { thread: supportsWorker ? 'worker' : 'main' };
+  let mirroredState: Record<string, unknown> = {
+    thread: compat.useRenderWorker ? 'worker' : 'main',
+    browserFamily: compat.browserFamily,
+  };
+  let workerReady = false;
+  let workerWatchdog: number | null = null;
+  let transferredToOffscreen = false;
+  let disposed = false;
 
   const dispatch = (msg: MainToWorkerMsg): void => {
     if (worker) {
@@ -231,10 +260,13 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
         mainApp.onPointerDown(msg.pointerId, msg.x, msg.y, msg.pointerType);
         break;
       case 'pointermove':
-        mainApp.onPointerMove(msg.pointerId, msg.x, msg.y, msg.pointerType);
+        mainApp.onPointerMove(msg.pointerId, msg.x, msg.y, msg.pointerType, msg.ts);
         break;
       case 'pointerup':
-        mainApp.onPointerUp(msg.pointerId, msg.x, msg.y);
+        mainApp.onPointerUp(msg.pointerId, msg.x, msg.y, msg.ts);
+        break;
+      case 'pointercancel':
+        mainApp.onPointerCancel(msg.pointerId, msg.ts);
         break;
       case 'pointerleave':
         mainApp.onPointerLeave();
@@ -317,30 +349,223 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
     }
   };
 
-  // Declare fine-mouse cursor state BEFORE worker/mainApp callbacks to prevent TDZ ReferenceError
   let fineMouseActive = Boolean(window.matchMedia?.('(pointer: fine)')?.matches);
   let pointerInsideCanvas = false;
   let lastSemanticCursor = 'default';
-  let cachedRect = canvas.getBoundingClientRect();
+  let cachedRect = activeCanvas.getBoundingClientRect();
 
   const refreshCachedRect = (): void => {
-    cachedRect = canvas.getBoundingClientRect();
+    cachedRect = activeCanvas.getBoundingClientRect();
   };
 
   const syncCanvasCursor = (): void => {
-    canvas.style.cursor = fineMouseActive && pointerInsideCanvas ? 'none' : lastSemanticCursor;
+    activeCanvas.style.cursor = fineMouseActive && pointerInsideCanvas ? 'none' : lastSemanticCursor;
   };
 
-  if (supportsWorker) {
+  const onWheel = (e: WheelEvent): void => {
+    e.preventDefault();
+    const scale = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? window.innerHeight : 1;
+    dispatch({ type: 'wheel', deltaY: e.deltaY * scale });
+  };
+
+  const onPointerDown = (e: PointerEvent): void => {
     try {
-      const offscreen = canvas.transferControlToOffscreen();
+      activeCanvas.setPointerCapture?.(e.pointerId);
+    } catch {
+      // Synthetic or inactive pointer on mobile WebViews
+    }
+    fineMouseActive = e.pointerType === 'mouse';
+    pointerInsideCanvas = fineMouseActive;
+    syncCanvasCursor();
+    dispatch({
+      type: 'pointerdown',
+      pointerId: e.pointerId,
+      x: e.clientX - cachedRect.left,
+      y: e.clientY - cachedRect.top,
+      pointerType: e.pointerType,
+    });
+  };
+
+  // Coalesce high-frequency mouse moves to 1 dispatch per frame so Opera/Brave never flood queues
+  let pendingMove: MainToWorkerMsg | null = null;
+  let moveRafId: number | null = null;
+
+  const flushPendingMove = (): void => {
+    moveRafId = null;
+    if (pendingMove) {
+      const msg = pendingMove;
+      pendingMove = null;
+      dispatch(msg);
+    }
+  };
+
+  const onPointerMove = (e: PointerEvent): void => {
+    const isMouse = e.pointerType === 'mouse' || e.pointerType === '';
+    fineMouseActive = isMouse;
+    const localX = e.clientX - cachedRect.left;
+    const localY = e.clientY - cachedRect.top;
+    const inside =
+      localX >= 0 &&
+      localY >= 0 &&
+      localX <= cachedRect.width &&
+      localY <= cachedRect.height;
+    if (inside !== pointerInsideCanvas) {
+      pointerInsideCanvas = inside;
+      syncCanvasCursor();
+    }
+    const msg: MainToWorkerMsg = {
+      type: 'pointermove',
+      pointerId: e.pointerId,
+      x: localX,
+      y: localY,
+      pointerType: e.pointerType || 'mouse',
+      ts: e.timeStamp || performance.now(),
+    };
+    if (!isMouse) {
+      // Touch drags dispatch immediately for crisp 1:1 finger tracking
+      dispatch(msg);
+      return;
+    }
+    pendingMove = msg;
+    if (moveRafId === null) {
+      moveRafId = window.requestAnimationFrame(flushPendingMove);
+    }
+  };
+
+  const onTouchMovePrevent = (e: TouchEvent): void => {
+    if (e.cancelable) {
+      e.preventDefault();
+    }
+  };
+
+  const onPointerUp = (e: PointerEvent): void => {
+    if (pendingMove) {
+      if (moveRafId !== null) {
+        window.cancelAnimationFrame(moveRafId);
+        moveRafId = null;
+      }
+      flushPendingMove();
+    }
+    dispatch({
+      type: 'pointerup',
+      pointerId: e.pointerId,
+      x: e.clientX - cachedRect.left,
+      y: e.clientY - cachedRect.top,
+      ts: e.timeStamp || performance.now(),
+    });
+  };
+
+  const onPointerCancel = (e: PointerEvent): void => {
+    dispatch({
+      type: 'pointercancel',
+      pointerId: e.pointerId,
+      ts: e.timeStamp || performance.now(),
+    });
+  };
+
+  const onPointerLeave = (): void => {
+    pointerInsideCanvas = false;
+    syncCanvasCursor();
+    dispatch({ type: 'pointerleave' });
+  };
+
+  const attachCanvasListeners = (el: HTMLCanvasElement): void => {
+    el.addEventListener('wheel', onWheel, { passive: false });
+    el.addEventListener('touchmove', onTouchMovePrevent, { passive: false });
+    el.addEventListener('pointerdown', onPointerDown);
+    el.addEventListener('pointerleave', onPointerLeave);
+  };
+
+  const detachCanvasListeners = (el: HTMLCanvasElement): void => {
+    el.removeEventListener('wheel', onWheel);
+    el.removeEventListener('touchmove', onTouchMovePrevent);
+    el.removeEventListener('pointerdown', onPointerDown);
+    el.removeEventListener('pointerleave', onPointerLeave);
+  };
+
+  const bootMainThread = (needsCanvasReplacement: boolean): void => {
+    if (disposed || mainApp) return;
+    if (workerWatchdog !== null) {
+      window.clearTimeout(workerWatchdog);
+      workerWatchdog = null;
+    }
+    if (worker) {
+      worker.terminate();
+      worker = null;
+    }
+    if (needsCanvasReplacement) {
+      detachCanvasListeners(activeCanvas);
+      activeCanvas = replaceNeuteredCanvas(activeCanvas);
+      attachCanvasListeners(activeCanvas);
+      refreshCachedRect();
+    }
+    try {
+      mainApp = new YasvaraApp({
+        canvas: activeCanvas,
+        viewportW: window.innerWidth,
+        viewportH: window.innerHeight,
+        dpr: Math.min(window.devicePixelRatio || 1, compat.maxDpr),
+        reducedMotion,
+        autostart,
+        baseUrl,
+        initialTab,
+        initialWallpaper: readPersistedWallpaper(),
+        thread: 'main',
+        onStartupStage: (stage) => loader.advance(stage),
+        onCursor: (cursor) => {
+          lastSemanticCursor = cursor;
+          syncCanvasCursor();
+        },
+        onOpenUrl: openExternalUrl,
+        onCopyText: copyToClipboard,
+        onThemeColor: applyThemeColor,
+        onRouteChange: (tab) => applyRouteMeta(tab, true),
+        onPersistWallpaper: savePersistedWallpaper,
+        onDownloadPng: triggerPngDownload,
+        onStateSync: (dataset, state) => {
+          mirroredState = state;
+          applyDataset(activeCanvas, dataset);
+          if (dataset.ready === 'true') {
+            loader.advance('ready');
+          }
+        },
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'WebGL2 is unavailable. Enable hardware acceleration and reload.';
+      loader.fail(message);
+    }
+  };
+
+  attachCanvasListeners(activeCanvas);
+
+  if (compat.useRenderWorker) {
+    try {
+      const offscreen = activeCanvas.transferControlToOffscreen();
+      transferredToOffscreen = true;
       worker = new Worker(new URL('./renderWorker.ts', import.meta.url), { type: 'module' });
-      worker.onerror = (err) => {
-        console.error('[Yasvara Worker Error]', err.message || err);
+      const recoverFromWorkerFailure = (): void => {
+        if (!workerReady && !mainApp && !disposed) {
+          bootMainThread(true);
+        }
       };
+      worker.onerror = () => recoverFromWorkerFailure();
+      worker.onmessageerror = () => recoverFromWorkerFailure();
       worker.onmessage = (e: MessageEvent<WorkerToMainMsg>) => {
         const msg = e.data;
         switch (msg.type) {
+          case 'startupStage':
+            loader.advance(msg.stage);
+            if (msg.stage === 'ready') {
+              workerReady = true;
+              if (workerWatchdog !== null) {
+                window.clearTimeout(workerWatchdog);
+                workerWatchdog = null;
+              }
+            }
+            break;
           case 'cursor':
             lastSemanticCursor = msg.cursor;
             syncCanvasCursor();
@@ -359,7 +584,15 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
             break;
           case 'state':
             mirroredState = msg.state;
-            applyDataset(canvas, msg.dataset);
+            applyDataset(activeCanvas, msg.dataset);
+            if (msg.dataset.ready === 'true') {
+              workerReady = true;
+              loader.advance('ready');
+              if (workerWatchdog !== null) {
+                window.clearTimeout(workerWatchdog);
+                workerWatchdog = null;
+              }
+            }
             break;
           case 'persistPrefs':
             savePersistedVmPrefs(msg.appId, msg.entries);
@@ -371,17 +604,22 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
             triggerPngDownload(msg.filename, msg.width, msg.height, new Uint8Array(msg.buffer));
             break;
           case 'error':
-            console.error('[Yasvara Worker]', msg.message);
+            recoverFromWorkerFailure();
             break;
         }
       };
+      workerWatchdog = window.setTimeout(() => {
+        if (!workerReady && !mainApp && !disposed) {
+          bootMainThread(true);
+        }
+      }, 6500);
       worker.postMessage(
         {
           type: 'init',
           canvas: offscreen,
           viewportW: window.innerWidth,
           viewportH: window.innerHeight,
-          dpr: window.devicePixelRatio || 1,
+          dpr: effectiveDpr,
           reducedMotion,
           autostart,
           baseUrl,
@@ -392,117 +630,15 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
         [offscreen],
       );
     } catch {
-      worker?.terminate();
-      worker = null;
+      bootMainThread(transferredToOffscreen);
     }
+  } else {
+    bootMainThread(false);
   }
-
-  if (!worker) {
-    mainApp = new YasvaraApp({
-      canvas,
-      viewportW: window.innerWidth,
-      viewportH: window.innerHeight,
-      dpr: window.devicePixelRatio || 1,
-      reducedMotion,
-      autostart,
-      baseUrl,
-      initialTab,
-      initialWallpaper: readPersistedWallpaper(),
-      thread: 'main',
-      onCursor: (cursor) => {
-        lastSemanticCursor = cursor;
-        syncCanvasCursor();
-      },
-      onOpenUrl: openExternalUrl,
-      onCopyText: copyToClipboard,
-      onThemeColor: applyThemeColor,
-      onRouteChange: (tab) => applyRouteMeta(tab, true),
-      onPersistWallpaper: savePersistedWallpaper,
-      onDownloadPng: triggerPngDownload,
-      onStateSync: (dataset, state) => {
-        mirroredState = state;
-        applyDataset(canvas, dataset);
-      },
-    });
-  }
-
-  // ---- Thin Main-Thread Input Forwarders (Zero Physics/Render Cost) ----
-  const onWheel = (e: WheelEvent): void => {
-    e.preventDefault();
-    const scale = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? window.innerHeight : 1;
-    dispatch({ type: 'wheel', deltaY: e.deltaY * scale });
-  };
-
-  const onPointerDown = (e: PointerEvent): void => {
-    try {
-      canvas.setPointerCapture?.(e.pointerId);
-    } catch {
-      // Pointer may be synthetic or already inactive on mobile WebViews
-    }
-    fineMouseActive = e.pointerType === 'mouse';
-    pointerInsideCanvas = fineMouseActive;
-    syncCanvasCursor();
-    dispatch({
-      type: 'pointerdown',
-      pointerId: e.pointerId,
-      x: e.clientX - cachedRect.left,
-      y: e.clientY - cachedRect.top,
-      pointerType: e.pointerType,
-    });
-  };
-
-  const dispatchPointerSample = (e: PointerEvent): void => {
-    const isMouse = e.pointerType === 'mouse' || e.pointerType === '';
-    if (isMouse) {
-      fineMouseActive = true;
-    } else {
-      fineMouseActive = false;
-    }
-    const localX = e.clientX - cachedRect.left;
-    const localY = e.clientY - cachedRect.top;
-    const inside =
-      localX >= 0 &&
-      localY >= 0 &&
-      localX <= cachedRect.width &&
-      localY <= cachedRect.height;
-    if (inside !== pointerInsideCanvas) {
-      pointerInsideCanvas = inside;
-      syncCanvasCursor();
-    }
-    dispatch({
-      type: 'pointermove',
-      pointerId: e.pointerId,
-      x: localX,
-      y: localY,
-      pointerType: e.pointerType || 'mouse',
-    });
-  };
-
-  const onPointerMove = (e: PointerEvent): void => {
-    // Use latest coalesced sub-frame hardware sample when available for 0ms latency
-    const coalesced = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : null;
-    const latest = coalesced && coalesced.length > 0 ? coalesced[coalesced.length - 1] : e;
-    dispatchPointerSample(latest);
-  };
-
-  const onPointerUp = (e: PointerEvent): void => {
-    dispatch({
-      type: 'pointerup',
-      pointerId: e.pointerId,
-      x: e.clientX - cachedRect.left,
-      y: e.clientY - cachedRect.top,
-    });
-  };
-
-  const onPointerLeave = (): void => {
-    pointerInsideCanvas = false;
-    syncCanvasCursor();
-    dispatch({ type: 'pointerleave' });
-  };
 
   const onKeyDown = (e: KeyboardEvent): void => {
     const typingInput =
-      canvas.dataset.searchFocused === '1' || canvas.dataset.wallpaperInput === '1';
+      activeCanvas.dataset.searchFocused === '1' || activeCanvas.dataset.wallpaperInput === '1';
     if (typingInput) {
       if (e.key === 'Backspace' || e.key === ' ' || e.key === 'Escape' || e.key === 'Enter') {
         e.preventDefault();
@@ -510,7 +646,7 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
       dispatch({ type: 'keydown', key: e.key, shiftKey: e.shiftKey });
       return;
     }
-    if (SCROLL_KEYS.has(e.key) || (e.key === 'Backspace' && canvas.dataset.sandbox === 'open')) {
+    if (SCROLL_KEYS.has(e.key) || (e.key === 'Backspace' && activeCanvas.dataset.sandbox === 'open')) {
       e.preventDefault();
     }
     dispatch({ type: 'keydown', key: e.key, shiftKey: e.shiftKey });
@@ -522,7 +658,7 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
       type: 'resize',
       viewportW: window.innerWidth,
       viewportH: window.innerHeight,
-      dpr: window.devicePixelRatio || 1,
+      dpr: Math.min(window.devicePixelRatio || 1, compat.maxDpr),
     });
   };
 
@@ -536,18 +672,9 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
     dispatch({ type: 'setTab', tab: nextTab, notifyHost: false });
   };
 
-  const hasRawPointer = 'onpointerrawupdate' in window;
-  canvas.addEventListener('wheel', onWheel, { passive: false });
-  canvas.addEventListener('pointerdown', onPointerDown);
   window.addEventListener('pointermove', onPointerMove, { passive: true });
-  if (hasRawPointer) {
-    window.addEventListener('pointerrawupdate' as keyof WindowEventMap, onPointerMove as EventListener, {
-      passive: true,
-    });
-  }
   window.addEventListener('pointerup', onPointerUp);
-  window.addEventListener('pointercancel', onPointerUp);
-  canvas.addEventListener('pointerleave', onPointerLeave);
+  window.addEventListener('pointercancel', onPointerCancel);
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('resize', onResize);
   window.addEventListener('scroll', refreshCachedRect, { passive: true });
@@ -596,21 +723,26 @@ export function bootYasvara(canvas: HTMLCanvasElement): BootedYasvara {
   return {
     thread: worker ? 'worker' : 'main',
     dispose: () => {
-      canvas.removeEventListener('wheel', onWheel);
-      canvas.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('pointermove', onPointerMove);
-      if (hasRawPointer) {
-        window.removeEventListener('pointerrawupdate' as keyof WindowEventMap, onPointerMove as EventListener);
+      disposed = true;
+      loader.dispose();
+      if (workerWatchdog !== null) {
+        window.clearTimeout(workerWatchdog);
+        workerWatchdog = null;
       }
+      if (moveRafId !== null) {
+        window.cancelAnimationFrame(moveRafId);
+        moveRafId = null;
+      }
+      detachCanvasListeners(activeCanvas);
+      window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
-      window.removeEventListener('pointercancel', onPointerUp);
-      canvas.removeEventListener('pointerleave', onPointerLeave);
+      window.removeEventListener('pointercancel', onPointerCancel);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('scroll', refreshCachedRect);
       window.removeEventListener('popstate', onPopState);
       document.removeEventListener('visibilitychange', onVisibility);
-      canvas.style.cursor = 'default';
+      activeCanvas.style.cursor = 'default';
       dispatch({ type: 'dispose' });
       worker?.terminate();
     },

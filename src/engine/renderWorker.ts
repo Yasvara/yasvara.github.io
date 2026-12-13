@@ -34,8 +34,9 @@ export type MainToWorkerMsg =
   | { type: 'reducedMotion'; reduced: boolean }
   | { type: 'wheel'; deltaY: number }
   | { type: 'pointerdown'; pointerId: number; x: number; y: number; pointerType: string }
-  | { type: 'pointermove'; pointerId: number; x: number; y: number; pointerType?: string }
-  | { type: 'pointerup'; pointerId: number; x: number; y: number }
+  | { type: 'pointermove'; pointerId: number; x: number; y: number; pointerType?: string; ts?: number }
+  | { type: 'pointerup'; pointerId: number; x: number; y: number; ts?: number }
+  | { type: 'pointercancel'; pointerId: number; ts?: number }
   | { type: 'pointerleave' }
   | { type: 'keydown'; key: string; shiftKey: boolean }
   | { type: 'scrollTo'; y: number; immediate: boolean }
@@ -69,6 +70,7 @@ export type WorkerToMainMsg =
   | { type: 'copyText'; text: string }
   | { type: 'themeColor'; rgb: string }
   | { type: 'routeChange'; tab: PageTab }
+  | { type: 'startupStage'; stage: 'kernel' | 'webgl' | 'fonts' | 'ready' }
   | { type: 'state'; dataset: Record<string, string>; state: Record<string, unknown> }
   | { type: 'persistPrefs'; appId: string; entries: Record<string, unknown> }
   | { type: 'persistWallpaper'; serialized: string }
@@ -112,6 +114,7 @@ self.onmessage = (e: MessageEvent<MainToWorkerMsg>) => {
           initialTab: msg.initialTab,
           initialWallpaper: msg.initialWallpaper,
           thread: 'worker',
+          onStartupStage: (stage) => post({ type: 'startupStage', stage }),
           onCursor: (cursor) => post({ type: 'cursor', cursor }),
           onOpenUrl: (url) => post({ type: 'openUrl', url }),
           onCopyText: (text) => post({ type: 'copyText', text }),
@@ -127,7 +130,7 @@ self.onmessage = (e: MessageEvent<MainToWorkerMsg>) => {
           },
           onStateSync: (dataset, state) => {
             const now = performance.now();
-            const sig = `${dataset.ready}|${dataset.tab}|${dataset.glass}|${dataset.glassMenu}|${dataset.searchFocused}|${dataset.searchQuery}|${dataset.wallpaperInput}|${dataset.wallpaperEngine}|${dataset.wallpaperVariant}|${dataset.wallpaperPalette}|${dataset.wallpaperInspectorTab}|${dataset.wallpaperOverlay}|${dataset.wallpaperSeed}|${dataset.wallpaperApplied}|${dataset.seed}|${dataset.mode}|${dataset.act}|${dataset.scroll}|${dataset.modal}|${dataset.sandbox}|${dataset.sandboxRoute}|${dataset.toast}|${dataset.telemetry}|${dataset.webgpu}|${dataset.drawCalls}`;
+            const sig = `${dataset.ready}|${dataset.tab}|${dataset.archChapter}|${dataset.privacyChapter}|${dataset.glass}|${dataset.glassMenu}|${dataset.searchFocused}|${dataset.searchQuery}|${dataset.wallpaperInput}|${dataset.wallpaperEngine}|${dataset.wallpaperVariant}|${dataset.wallpaperPalette}|${dataset.wallpaperInspectorTab}|${dataset.wallpaperOverlay}|${dataset.wallpaperSeed}|${dataset.wallpaperApplied}|${dataset.seed}|${dataset.mode}|${dataset.act}|${dataset.scroll}|${dataset.modal}|${dataset.sandbox}|${dataset.sandboxRoute}|${dataset.toast}|${dataset.telemetry}|${dataset.webgpu}|${dataset.drawCalls}`;
             if (sig !== lastDatasetSig || now - lastStatePostMs > 180) {
               lastDatasetSig = sig;
               lastStatePostMs = now;
@@ -153,10 +156,13 @@ self.onmessage = (e: MessageEvent<MainToWorkerMsg>) => {
         app?.onPointerDown(msg.pointerId, msg.x, msg.y, msg.pointerType);
         break;
       case 'pointermove':
-        app?.onPointerMove(msg.pointerId, msg.x, msg.y, msg.pointerType);
+        app?.onPointerMove(msg.pointerId, msg.x, msg.y, msg.pointerType, msg.ts);
         break;
       case 'pointerup':
-        app?.onPointerUp(msg.pointerId, msg.x, msg.y);
+        app?.onPointerUp(msg.pointerId, msg.x, msg.y, msg.ts);
+        break;
+      case 'pointercancel':
+        app?.onPointerCancel(msg.pointerId, msg.ts);
         break;
       case 'pointerleave':
         app?.onPointerLeave();

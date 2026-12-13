@@ -1,3 +1,8 @@
+import {
+  InertialFlingState,
+  stepInertialFling,
+  TouchVelocityTracker,
+} from './motionPrimitives';
 import { clamp } from './spring';
 import { getYasvaraWasmKernel } from './wasmKernel';
 
@@ -99,19 +104,31 @@ export class ScrollController {
   public maxScroll = 1000;
   private isTouchDragging = false;
   private programmaticTarget: number | null = null;
+  private readonly velocityTracker = new TouchVelocityTracker();
+  private readonly fling: InertialFlingState = {
+    y: 0,
+    velocity: 0,
+    overshoot: 0,
+    active: false,
+  };
 
   public setBounds(totalHeight: number, viewportH: number): void {
     this.maxScroll = Math.max(0, totalHeight - viewportH);
     this.y = clamp(this.y, 0, this.maxScroll);
     this.targetY = clamp(this.targetY, 0, this.maxScroll);
+    this.fling.y = this.y;
     if (this.maxScroll <= 0) {
       this.overshoot = 0;
       this.velocity = 0;
+      this.fling.active = false;
+      this.fling.velocity = 0;
+      this.fling.overshoot = 0;
     }
   }
 
   public addWheelDelta(deltaY: number): void {
     this.programmaticTarget = null;
+    this.fling.active = false;
     if (this.maxScroll <= 0) {
       this.y = 0;
       this.targetY = 0;
@@ -136,10 +153,14 @@ export class ScrollController {
   public beginTouchDrag(): void {
     this.isTouchDragging = true;
     this.programmaticTarget = null;
+    this.fling.active = false;
+    this.fling.velocity = 0;
     this.velocity = 0;
+    this.targetY = this.y;
+    this.velocityTracker.reset();
   }
 
-  public moveTouchDrag(deltaY: number): void {
+  public moveTouchDrag(deltaY: number, nowMs = performance.now()): void {
     if (this.maxScroll <= 0) {
       this.y = 0;
       this.targetY = 0;
@@ -147,30 +168,67 @@ export class ScrollController {
       this.velocity = 0;
       return;
     }
+
+    // Smoothly absorb rubber-band overshoot before scrolling in-bounds again
+    if (this.overshoot !== 0) {
+      const nextOver = this.overshoot + deltaY * 0.36;
+      if (Math.sign(nextOver) === Math.sign(this.overshoot) && Math.abs(nextOver) > 0.25) {
+        this.overshoot = clamp(nextOver, -48, 48);
+        this.velocityTracker.push(deltaY, nowMs);
+        return;
+      }
+      this.overshoot = 0;
+    }
+
     const next = this.y + deltaY;
     if (next < 0) {
       this.y = 0;
       this.targetY = 0;
-      this.overshoot = clamp(this.overshoot + deltaY * 0.25, -36, 0);
+      this.overshoot = clamp(this.overshoot + next * 0.36, -48, 0);
     } else if (next > this.maxScroll) {
       this.y = this.maxScroll;
       this.targetY = this.maxScroll;
-      this.overshoot = clamp(this.overshoot + deltaY * 0.25, 0, 36);
+      this.overshoot = clamp(this.overshoot + (next - this.maxScroll) * 0.36, 0, 48);
     } else {
       this.y = next;
       this.targetY = next;
       this.overshoot = 0;
     }
-    this.velocity = deltaY * 52;
+
+    this.velocityTracker.push(deltaY, nowMs);
   }
 
-  public endTouchDrag(): void {
+  public endTouchDrag(nowMs = performance.now()): void {
     this.isTouchDragging = false;
-    this.targetY = clamp(this.y + this.velocity * 0.22, 0, this.maxScroll);
+    if (this.maxScroll <= 0) {
+      this.fling.active = false;
+      this.velocity = 0;
+      return;
+    }
+
+    const flingVel = this.velocityTracker.computeVelocity(nowMs);
+    this.velocity = flingVel;
+
+    // If released while already pulled past top/bottom edge, let elastic spring bounce back
+    const pullingFurtherOut =
+      (this.overshoot < -0.5 && flingVel < 0) ||
+      (this.overshoot > 0.5 && flingVel > 0);
+
+    if (Math.abs(flingVel) > 42 && !pullingFurtherOut) {
+      this.fling.y = this.y;
+      this.fling.velocity = flingVel;
+      this.fling.overshoot = this.overshoot;
+      this.fling.active = true;
+      this.targetY = this.y;
+    } else {
+      this.fling.active = false;
+      this.targetY = clamp(this.y, 0, this.maxScroll);
+    }
   }
 
   public scrollTo(y: number, immediate = false): void {
     const clamped = clamp(y, 0, this.maxScroll);
+    this.fling.active = false;
     if (immediate) {
       this.y = clamped;
       this.targetY = clamped;
@@ -213,6 +271,24 @@ export class ScrollController {
 
   public step(rawDt: number, reducedMotion = false): boolean {
     if (this.isTouchDragging) return true;
+
+    if (this.fling.active) {
+      if (reducedMotion) {
+        this.fling.active = false;
+        this.velocity = 0;
+        this.targetY = clamp(this.y, 0, this.maxScroll);
+      } else {
+        const stillFlinging = stepInertialFling(this.fling, rawDt, this.maxScroll);
+        this.y = this.fling.y;
+        this.targetY = this.fling.y;
+        this.velocity = this.fling.velocity;
+        this.overshoot = this.fling.overshoot;
+        if (stillFlinging) {
+          return true;
+        }
+      }
+    }
+
     const kernel = getYasvaraWasmKernel();
     const stiffness = this.programmaticTarget !== null ? 9.5 : 13.5;
 
@@ -249,3 +325,4 @@ export class ScrollController {
     return this.y + this.overshoot;
   }
 }
+

@@ -39,17 +39,62 @@ export function createProgram(
   return program;
 }
 
+export function createSafeWebGL2Context(
+  canvas: HTMLCanvasElement | OffscreenCanvas,
+): WebGL2RenderingContext | null {
+  const attempts: WebGLContextAttributes[] = [
+    {
+      alpha: false,
+      antialias: false,
+      depth: false,
+      stencil: false,
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: false,
+    },
+    {
+      alpha: false,
+      antialias: false,
+      depth: false,
+      stencil: false,
+      powerPreference: 'default',
+      preserveDrawingBuffer: false,
+    },
+    {
+      alpha: false,
+      antialias: false,
+    },
+    {},
+  ];
+
+  for (const attrs of attempts) {
+    try {
+      const ctx = canvas.getContext('webgl2', attrs) as WebGL2RenderingContext | null;
+      if (ctx && !ctx.isContextLost()) {
+        return ctx;
+      }
+    } catch {
+      // Try next fallback attribute set
+    }
+  }
+  return null;
+}
+
 export function detectSoftwareWebGL(gl: WebGL2RenderingContext): {
   isSoftware: boolean;
   rendererName: string;
 } {
-  let rendererName = String(gl.getParameter(gl.RENDERER) ?? 'WebGL2');
-  const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-  if (dbg) {
-    const unmasked = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
-    if (typeof unmasked === 'string' && unmasked.length > 0) {
-      rendererName = unmasked;
+  let rendererName = 'WebGL2';
+  try {
+    rendererName = String(gl.getParameter(gl.RENDERER) ?? 'WebGL2');
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    if (dbg) {
+      const unmasked = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
+      if (typeof unmasked === 'string' && unmasked.length > 0) {
+        rendererName = unmasked;
+      }
     }
+  } catch {
+    // Brave Strict Shields or privacy extensions may guard debug renderer parameters
   }
   const isSoftware = /SwiftShader|llvmpipe|Software|Mesa OffScreen|Basic Render/i.test(rendererName);
   return { isSoftware, rendererName };
