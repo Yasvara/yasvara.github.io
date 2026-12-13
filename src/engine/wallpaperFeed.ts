@@ -80,18 +80,28 @@ export const WALLPAPER_FEED_AUTO_SCROLL_MAX = 400;
  * immediately spotlights Indonesian heritage alongside diverse generative families.
  */
 const SHOWCASE_ALL_ORDER: readonly string[] = [
+  'gen-infinite-dna',
   'btk-parang-rusak',
+  'gen-csg-sculpture',
   'atl-domain-alchemy',
+  'gen-turing-coral',
   'sur-dream-portal',
   'arc-raja-ampat',
+  'gen-fluid-vortex',
+  'gen-nusantara-dna',
   'cel-solar-eclipse',
+  'gen-volumetric-world',
   'atl-monolith-cinema',
   'btk-mega-mendung',
+  'gen-wave-caustics',
   'sur-dune-mirage',
+  'gen-fractal-manifold',
   'atl-chromatic-silk',
   'arc-bromo-caldera',
+  'gen-cinema-monolith',
   'sur-coral-reef',
   'cel-planetary-rings',
+  'gen-quantum-prism',
   'atl-fractal-cathedral',
   'sur-liquid-mercury',
   'btk-songket-palembang',
@@ -239,15 +249,20 @@ export function appendWallpaperFeedBatch(
   const next: WallpaperFeedItem[] = [...existing];
   const offset = sessionSeed === 0 ? 0 : Math.abs(sessionSeed) % pool.length;
 
+  const dnaThemes = filter === 'all' ? getThemesForEngine('genesis').filter((t) => t.variant === 0 || t.variant === 3 || t.variant === 7) : [];
+
   for (let i = 0; i < safeBatch; i++) {
     const slotIndex = startIdx + i;
     const pass = Math.floor(slotIndex / pool.length);
-    const themeIdx = (slotIndex + offset + pass * 3) % pool.length;
-    const theme = pool[themeIdx];
+    let theme = pool[(slotIndex + offset + pass * 3) % pool.length];
+    // On deep endless scroll waves in All mode, continually inject fresh Runtime-Compiled DNA topologies
+    if (filter === 'all' && pass >= 1 && dnaThemes.length > 0 && slotIndex % 4 === 0) {
+      theme = dnaThemes[(slotIndex + pass) % dnaThemes.length];
+    }
     const item = buildFeedItem(
       theme,
       slotIndex,
-      sessionSeed + pass * 0x1357,
+      sessionSeed + pass * 0x1357 + (filter === 'all' && pass >= 1 ? slotIndex * 0x9e3 : 0),
       pass === 0,
       paletteFilter,
       toneOverride,

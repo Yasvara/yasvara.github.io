@@ -8,11 +8,13 @@ import type { TextStyle } from '../../engine/textEngine';
 import {
   buildThemePreviewConfig,
   computePreviewFrameRect,
+  decodeDnaChromosome,
   encodeSeedCode,
   formatAspectRatio,
   getThemesForEngine,
   getWallpaperEngineSpec,
   hexToRgba,
+  isRuntimeDnaStyle,
   serializeWallpaperConfig,
   WALLPAPER_ENGINES,
   WALLPAPER_INSPECTOR_TABS,
@@ -108,10 +110,13 @@ export function pushWallpaperStudioUI(
 
   const metaY = wp.metaRowY + offY;
   const motionTag = cfg.motionMode === 'loop' ? ` · ${cfg.loopDuration}s Loop` : '';
+  const dnaTag = isRuntimeDnaStyle(cfg.engine, cfg.variant)
+    ? ` · ${decodeDnaChromosome(cfg.seed, cfg.variant).dnaSignatureLabel}`
+    : '';
   const metaText =
     bp === 'mobile'
-      ? `${exp.width}×${exp.height} · ${ratioStr} · ${seedCode}${motionTag}`
-      : `${exp.width} × ${exp.height} · ${ratioStr} · ${seedCode}${motionTag}`;
+      ? `${exp.width}×${exp.height} · ${seedCode}${dnaTag}${motionTag}`
+      : `${exp.width} × ${exp.height} · ${ratioStr} · ${seedCode}${dnaTag}${motionTag}`;
   const metaRightLimit =
     bp === 'mobile'
       ? stageRect.x + stageRect.w - 4

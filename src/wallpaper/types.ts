@@ -10,9 +10,10 @@ export type WallpaperEngineId =
   | 'architectural'
   | 'kinetic'
   | 'sculpture'
-  | 'celestial';
+  | 'celestial'
+  | 'genesis';
 
-export type WallpaperCodeChar = 'B' | 'A' | 'X' | 'M' | 'E' | 'P' | 'G' | 'C' | 'R' | 'K' | 'S' | 'L';
+export type WallpaperCodeChar = 'B' | 'A' | 'X' | 'M' | 'E' | 'P' | 'G' | 'C' | 'R' | 'K' | 'S' | 'L' | 'Z';
 
 export type WallpaperPaletteId =
   | 'site'
@@ -103,6 +104,7 @@ export interface WallpaperThemeSpec {
 
 export interface WallpaperStyleModule {
   readonly spec: WallpaperThemeSpec;
+  readonly programKey?: string;
   readonly chunks: readonly GlslChunkId[];
   readonly glslBody: string;
 }

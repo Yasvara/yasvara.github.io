@@ -28,10 +28,11 @@ export interface WallpaperProgramEntry {
     readonly uTertiary: WebGLUniformLocation | null;
     readonly uTertiaryCont: WebGLUniformLocation | null;
     readonly uOutlineVar: WebGLUniformLocation | null;
+    readonly uSimTex: WebGLUniformLocation | null;
   };
 }
 
-const DEFAULT_PROGRAM_CACHE_MAX = 36;
+const DEFAULT_PROGRAM_CACHE_MAX = 64;
 
 export class WallpaperProgramCache {
   private readonly gl: WebGL2RenderingContext;
@@ -44,7 +45,7 @@ export class WallpaperProgramCache {
   }
 
   getOrCompile(style: WallpaperStyleModule): WallpaperProgramEntry {
-    const id = style.spec.id;
+    const id = style.programKey ?? style.spec.id;
     const hit = this.cache.get(id);
     if (hit) {
       this.cache.delete(id);
@@ -92,6 +93,7 @@ export class WallpaperProgramCache {
         uTertiary: gl.getUniformLocation(program, 'uTertiary'),
         uTertiaryCont: gl.getUniformLocation(program, 'uTertiaryCont'),
         uOutlineVar: gl.getUniformLocation(program, 'uOutlineVar'),
+        uSimTex: gl.getUniformLocation(program, 'uSimTex'),
       },
     };
     this.cache.set(id, entry);

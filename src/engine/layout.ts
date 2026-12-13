@@ -1182,10 +1182,10 @@ export function computePageLayout(
     wpToneBar = { x: wpShuffleBtn.x - 10 - toneW, y: wpSectionTop, w: toneW, h: wpModeBarH };
     wpToneTabs = buildSegmentedInBar(wpToneBar, WALLPAPER_TONE_MODES.length, 3);
 
-    const filterCols = 7;
-    const filterGap = bp === 'desktop' ? 7 : 5;
-    const filterRowGap = 7;
-    const filterH = 34;
+    const filterCols = bp === 'desktop' ? 8 : 5;
+    const filterGap = bp === 'desktop' ? 6 : 5;
+    const filterRowGap = bp === 'desktop' ? 7 : 5;
+    const filterH = bp === 'desktop' ? 34 : 31;
     const filterStartY = wpSectionTop + wpModeBarH + 12;
     const filterW = Math.floor((contentW - filterGap * (filterCols - 1)) / filterCols);
     wpFilterChips = WALLPAPER_FEED_FILTERS.map((_, idx) => {
@@ -1279,7 +1279,7 @@ export function computePageLayout(
     wpDockW = contentW - colGap - leftW;
     wpDockX = contentX + leftW + colGap;
     wpDockY = wpTop;
-    wpPreviewStage = { x: contentX, y: wpTop, w: leftW, h: 576 };
+    wpPreviewStage = { x: contentX, y: wpTop, w: leftW, h: 542 };
     wpMetaRowY = wpPreviewStage.y + wpPreviewStage.h + 10;
     const ovTotalW = 164;
     const motTotalW = 114;
@@ -1312,12 +1312,12 @@ export function computePageLayout(
   const wpInnerW = wpDockW - wpDockPad * 2;
   let wpCy = wpDockY + wpDockPad;
 
-  // 1. 12-Family Engine Selector Grid (2 rows × 6 cols desktop/tablet, 3 rows × 4 cols mobile)
-  const wpEngCols = bp === 'mobile' ? 4 : 6;
+  // 1. 13-Family Engine Selector Grid (3 compact rows × 5 cols desktop/tablet, 4 cols mobile)
+  const wpEngCols = bp === 'mobile' ? 4 : 5;
   const wpEngRows = Math.ceil(WALLPAPER_ENGINES.length / wpEngCols);
-  const wpEngH = bp === 'mobile' ? 34 : 31;
+  const wpEngH = bp === 'mobile' ? 32 : 25;
   const wpEngGapX = 4;
-  const wpEngGapY = 4;
+  const wpEngGapY = 3;
   const wpEngW = Math.floor((wpInnerW - wpEngGapX * (wpEngCols - 1)) / wpEngCols);
   const wpEngineTabs: Rect[] = WALLPAPER_ENGINES.map((_, idx) => {
     const col = idx % wpEngCols;
@@ -1373,7 +1373,7 @@ export function computePageLayout(
 
   // 4. Fixed-Height Inspector Body Region (prevents dock jump when switching tabs!)
   const wpBodyTopY = wpCy;
-  const wpBodyHeight = bp === 'mobile' ? 416 : 362;
+  const wpBodyHeight = bp === 'mobile' ? 416 : 352;
 
   // --- TAB A: THEMES (Paginated 10-Style Grid + Tone Override + 12 Colorways) ---
   const wpThemeHeaderY = wpBodyTopY;
@@ -1402,7 +1402,7 @@ export function computePageLayout(
   const wpThemeGridY = wpBodyTopY + 24;
   const wpThemeCols = 2;
   const wpThemeGap = 7;
-  const wpThemeCardH = bp === 'mobile' ? 58 : 58;
+  const wpThemeCardH = bp === 'mobile' ? 58 : 55;
   const wpThemeCardW = Math.floor((wpInnerW - wpThemeGap) / wpThemeCols);
   const wpThemeCards: Rect[] = Array.from({ length: visibleThemeCount }, (_, idx) => {
     const col = idx % wpThemeCols;
@@ -1489,7 +1489,7 @@ export function computePageLayout(
   const wpSizeCols = 2;
   const wpSizeRows = Math.ceil(WALLPAPER_SIZE_PRESETS.length / wpSizeCols);
   const wpSizeGap = 7;
-  const wpSizeCardH = bp === 'mobile' ? 52 : 50;
+  const wpSizeCardH = bp === 'mobile' ? 52 : 47;
   const wpSizeCardW = Math.floor((wpInnerW - wpSizeGap) / wpSizeCols);
   const wpSizePresets: Rect[] = WALLPAPER_SIZE_PRESETS.map((_, idx) => {
     const col = idx % wpSizeCols;
@@ -1558,9 +1558,9 @@ export function computePageLayout(
 
   // Align desktop preview stage bottom cleanly with dock bottom
   if (bp === 'desktop') {
-    const targetStageH = Math.max(580, wpDockH - 46);
+    const targetStageH = Math.max(524, wpDockH - 46);
     wpPreviewStage = { x: wpPreviewStage.x, y: wpPreviewStage.y, w: wpPreviewStage.w, h: targetStageH };
-    wpMetaRowY = wpPreviewStage.y + wpPreviewStage.h + 12;
+    wpMetaRowY = wpPreviewStage.y + wpPreviewStage.h + 10;
     const ovTotalW = 164;
     const motTotalW = 114;
     wpOverlayToggleTabs = buildHorizontalGroup(wpPreviewStage.x + wpPreviewStage.w - ovTotalW, wpMetaRowY, ovTotalW, 34, WALLPAPER_OVERLAY_MODES.length);

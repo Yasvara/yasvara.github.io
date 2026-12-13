@@ -5,16 +5,21 @@ import {
   buildThemePreviewConfig,
   buildWallpaperFilename,
   clampExportDimensions,
+  compileDnaStyleModule,
   computePreviewFrameRect,
   computeSeamlessLoopState,
   createConfigForTheme,
+  decodeDnaChromosome,
   decodeSeedCode,
   DEFAULT_WALLPAPER_CONFIG,
   deriveWallpaperShaderParams,
   deserializeWallpaperConfig,
+  DNA_TOTAL_GRAPH_TOPOLOGIES,
   encodeSeedCode,
   formatAspectRatio,
+  getStyleModule,
   getThemesForEngine,
+  isRuntimeDnaStyle,
   matchSizePreset,
   nextRandomWallpaperSeed,
   resolveWallpaperPalette,
@@ -27,9 +32,9 @@ import {
 import { composeStyleFragmentShader } from '../wallpaper/gl/shaderComposer';
 import { WALLPAPER_STYLE_MODULES } from '../wallpaper/registry';
 
-test('v3 modular shader catalog exposes 12 families, 120 distinct shaders (10 per family), 12 colorways, and 6 sliders', () => {
-  assert.equal(WALLPAPER_ENGINES.length, 12);
-  assert.equal(WALLPAPER_THEMES.length, 120);
+test('v4 modular shader catalog exposes 13 families, 130 distinct shaders (10 per family), 12 colorways, and 6 sliders', () => {
+  assert.equal(WALLPAPER_ENGINES.length, 13);
+  assert.equal(WALLPAPER_THEMES.length, 130);
   assert.equal(WALLPAPER_PALETTES.length, 12);
   assert.equal(WALLPAPER_SLIDERS.length, 6);
 
@@ -43,21 +48,50 @@ test('v3 modular shader catalog exposes 12 families, 120 distinct shaders (10 pe
       ids.add(familyThemes[v].id);
     }
   }
-  assert.equal(ids.size, 120);
+  assert.equal(ids.size, 130);
 
   // Every single modular shader must compose into a complete GLSL ES 3.00 fragment shader
-  assert.equal(WALLPAPER_STYLE_MODULES.length, 120);
+  assert.equal(WALLPAPER_STYLE_MODULES.length, 130);
   for (const s of WALLPAPER_STYLE_MODULES) {
     const src = composeStyleFragmentShader(s);
     assert.ok(src.startsWith('#version 300 es'), `${s.spec.id} missing GLSL 300 es header`);
     assert.ok(src.includes('uniform vec4 uLoop;'), `${s.spec.id} missing uLoop seamless loop uniform`);
     assert.ok(src.includes('uniform vec4 uGenomeA;'), `${s.spec.id} missing uGenomeA codec genome uniform`);
     assert.ok(src.includes('uniform vec4 uGenomeB;'), `${s.spec.id} missing uGenomeB codec genome uniform`);
+    assert.ok(src.includes('uniform sampler2D uSimTex;'), `${s.spec.id} missing uSimTex GPU physics uniform`);
     assert.ok(src.includes('void main()'), `${s.spec.id} missing main()`);
   }
 });
 
-test('v3 seed code encode/decode round-trips across all 10 families and supports v1/v2 legacy codes', () => {
+test('Runtime GLSL DNA Compiler deterministically synthesizes diverse valid GLSL ES 3.00 shader graphs across 82,944 topologies', () => {
+  assert.equal(DNA_TOTAL_GRAPH_TOPOLOGIES, 82944);
+  assert.equal(isRuntimeDnaStyle('genesis', 0), true);
+  assert.equal(isRuntimeDnaStyle('genesis', 3), true);
+  assert.equal(isRuntimeDnaStyle('genesis', 7), true);
+  assert.equal(isRuntimeDnaStyle('genesis', 1), false);
+  assert.equal(isRuntimeDnaStyle('batik', 0), false);
+
+  const baseSpec = getStyleModule('genesis', 0).spec;
+  const cA = decodeDnaChromosome(0x7c3aed, 0);
+  const cB = decodeDnaChromosome(0x7c3aed, 0);
+  assert.deepEqual(cA, cB, 'DNA chromosome decoding must be strictly deterministic');
+
+  const graphKeys = new Set<string>();
+  for (let i = 0; i < 20; i++) {
+    const seed = (0x104291 + i * 0x1a7f3d) & 0xffffff;
+    const compiled = compileDnaStyleModule(seed, 0, baseSpec);
+    graphKeys.add(compiled.chromosome.graphKey);
+    const glsl = composeStyleFragmentShader(compiled.module);
+    assert.ok(glsl.startsWith('#version 300 es'));
+    assert.ok(glsl.includes(compiled.chromosome.graphKey));
+    assert.ok(glsl.includes('vec2 mp ='));
+    assert.ok(glsl.includes('float fieldVal ='));
+    assert.ok(glsl.includes('return clamp(col, 0.0, 1.0);'));
+  }
+  assert.ok(graphKeys.size >= 18, `expected diverse DNA graph topologies across 20 seeds, got ${graphKeys.size}`);
+});
+
+test('v4 seed code encode/decode round-trips across all 13 families (including Genesis Z) and supports v1/v2 legacy codes', () => {
   const codeBatik = encodeSeedCode('batik', 0x4db6ac, 2);
   assert.equal(codeBatik, 'YSV-B2-4DB6AC');
   assert.deepEqual(decodeSeedCode(codeBatik), { engine: 'batik', variant: 2, seed: 0x4db6ac });
@@ -65,6 +99,11 @@ test('v3 seed code encode/decode round-trips across all 10 families and supports
   const codeArchipelago = encodeSeedCode('archipelago', 0x1a9888, 9);
   assert.equal(codeArchipelago, 'YSV-A9-1A9888');
   assert.deepEqual(decodeSeedCode(codeArchipelago), { engine: 'archipelago', variant: 9, seed: 0x1a9888 });
+
+  const codeGenesis = encodeSeedCode('genesis', 0x7c3aed, 0);
+  assert.equal(codeGenesis, 'YSV-Z0-7C3AED');
+  assert.deepEqual(decodeSeedCode(codeGenesis), { engine: 'genesis', variant: 0, seed: 0x7c3aed });
+  assert.deepEqual(decodeSeedCode('YSV-Z7-D97706'), { engine: 'genesis', variant: 7, seed: 0xd97706 });
 
   assert.deepEqual(decodeSeedCode('  ysv-g4-00ff12 '), { engine: 'glass', variant: 4, seed: 0x00ff12 });
   assert.deepEqual(decodeSeedCode('YSV-S5-E66834'), { engine: 'sculpture', variant: 5, seed: 0xe66834 });

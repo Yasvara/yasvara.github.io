@@ -5,6 +5,7 @@ import { BATIK_FAMILY } from './styles/batik';
 import { CAUSTIC_FAMILY } from './styles/caustic';
 import { CELESTIAL_FAMILY } from './styles/celestial';
 import { EXPRESSIVE_FAMILY } from './styles/expressive';
+import { GENESIS_FAMILY } from './styles/genesis';
 import { GLASS_FAMILY } from './styles/glass';
 import { KINETIC_FAMILY } from './styles/kinetic';
 import { PAPER_FAMILY } from './styles/paper';
@@ -21,6 +22,7 @@ import {
 export const WALLPAPER_FAMILY_PACKS: readonly WallpaperFamilyPack[] = [
   BATIK_FAMILY,
   ARCHIPELAGO_FAMILY,
+  GENESIS_FAMILY,
   ATELIER_FAMILY,
   SURREAL_FAMILY,
   EXPRESSIVE_FAMILY,

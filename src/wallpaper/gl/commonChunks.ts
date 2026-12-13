@@ -23,6 +23,9 @@ uniform vec4 uSecondaryCont;
 uniform vec4 uTertiary;
 uniform vec4 uTertiaryCont;
 uniform vec4 uOutlineVar;
+uniform sampler2D uSimTex;
+uniform sampler2D uSimTex;
+uniform sampler2D uSimTex;
 
 const float TAU = 6.28318530718;
 const float PI  = 3.14159265359;

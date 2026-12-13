@@ -13,6 +13,7 @@ export const ENGINE_ORDER: readonly WallpaperEngineId[] = [
   'kinetic',
   'sculpture',
   'celestial',
+  'genesis',
 ] as const;
 
 const ENGINE_TO_CODE: Record<WallpaperEngineId, WallpaperCodeChar> = {
@@ -28,6 +29,7 @@ const ENGINE_TO_CODE: Record<WallpaperEngineId, WallpaperCodeChar> = {
   kinetic: 'K',
   sculpture: 'S',
   celestial: 'L',
+  genesis: 'Z',
 };
 
 const CODE_TO_ENGINE: Record<string, WallpaperEngineId> = {
@@ -43,6 +45,7 @@ const CODE_TO_ENGINE: Record<string, WallpaperEngineId> = {
   K: 'kinetic',
   S: 'sculpture',
   L: 'celestial',
+  Z: 'genesis',
 };
 
 export function normalizeWallpaperSeed(seed: number): number {
@@ -88,7 +91,7 @@ export function decodeSeedCode(
   const cleaned = input.trim().toUpperCase();
   if (!cleaned) return null;
 
-  const v3 = /^(?:YSV-)?([BAXMEPGCRKSL])(\d)-([0-9A-F]{1,8})$/.exec(cleaned);
+  const v3 = /^(?:YSV-)?([BAXMEPGCRKSLZ])(\d)-([0-9A-F]{1,8})$/.exec(cleaned);
   if (v3) {
     const eng = codeCharToEngine(v3[1]);
     if (!eng) return null;
@@ -98,7 +101,7 @@ export function decodeSeedCode(
     return { engine: eng, variant, seed };
   }
 
-  const v1 = /^(?:YSV-)?([BAXMEPGCRKSL])-([0-9A-F]{1,8})$/.exec(cleaned);
+  const v1 = /^(?:YSV-)?([BAXMEPGCRKSLZ])-([0-9A-F]{1,8})$/.exec(cleaned);
   if (v1) {
     const eng = codeCharToEngine(v1[1]);
     if (!eng) return null;

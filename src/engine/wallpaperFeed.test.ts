@@ -12,21 +12,24 @@ import {
   WALLPAPER_VIEW_MODES,
 } from './wallpaperFeed';
 
-test('default Explore feed curates Nusantara & Atelier showcase spanning diverse families across 14 filters & 13 colorways', () => {
+test('default Explore feed curates Genesis, Nusantara & Atelier showcase spanning diverse families across 15 filters & 13 colorways', () => {
   assert.deepEqual(
     WALLPAPER_VIEW_MODES.map((m) => m.id),
     ['explore', 'studio'],
   );
-  assert.equal(WALLPAPER_FEED_FILTERS.length, 14);
+  assert.equal(WALLPAPER_FEED_FILTERS.length, 15);
   assert.equal(WALLPAPER_EXPLORE_PALETTES.length, 13);
-  assert.equal(getStyleCountForFilter('all'), 120);
-  assert.ok(getStyleCountForFilter('nusantara') >= 32);
+  assert.equal(getStyleCountForFilter('all'), 130);
+  assert.ok(getStyleCountForFilter('nusantara') >= 33);
 
   const feed = createInitialWallpaperFeed('all', 0, WALLPAPER_FEED_INITIAL_COUNT);
   assert.equal(feed.length, 12);
 
   const themeIds = new Set(feed.map((item) => item.themeId));
   assert.equal(themeIds.size, 12, 'first 12 wallpapers should all be distinct styles');
+  assert.ok(themeIds.has('gen-infinite-dna'));
+  assert.ok(themeIds.has('gen-csg-sculpture'));
+  assert.ok(themeIds.has('gen-turing-coral'));
   assert.ok(themeIds.has('btk-parang-rusak'));
   assert.ok(themeIds.has('atl-domain-alchemy'));
   assert.ok(themeIds.has('sur-dream-portal'));

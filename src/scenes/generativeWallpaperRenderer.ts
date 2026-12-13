@@ -1,26 +1,20 @@
-import { createProgram, FULLSCREEN_QUAD_VS, RECT_QUAD_VS } from '../engine/glUtils';
+import { createProgram, RECT_QUAD_VS } from '../engine/glUtils';
 import { Rect } from '../engine/layout';
 import { M3Palette } from '../engine/m3Color';
 import {
   clampExportDimensions,
+  compileDnaStyleModule,
   computeSeamlessLoopState,
   deriveWallpaperShaderParams,
   getStyleModule,
+  isRuntimeDnaStyle,
   resolveWallpaperPalette,
   WALLPAPER_STYLE_MODULES,
   WallpaperConfig,
 } from '../engine/wallpaperEngine';
+import { WallpaperOpticalPostPipeline } from '../wallpaper/gl/opticalPostPipeline';
 import { WallpaperProgramCache, WallpaperProgramEntry } from '../wallpaper/gl/programCache';
-
-const BLIT_FS = `#version 300 es
-precision mediump float;
-in vec2 vUv;
-out vec4 outColor;
-uniform sampler2D uTex;
-void main() {
-  outColor = texture(uTex, vUv);
-}
-`;
+import { getSimModeForStyle, WallpaperSimPipeline } from '../wallpaper/gl/simPipeline';
 
 const ROUNDED_BLIT_FS = `#version 300 es
 precision highp float;
@@ -63,8 +57,8 @@ export class GenerativeWallpaperRenderer {
   private readonly gl: WebGL2RenderingContext;
   private readonly vao: WebGLVertexArrayObject;
   private readonly programCache: WallpaperProgramCache;
-  private readonly blitProgram: WebGLProgram;
-  private readonly blitTexLoc: WebGLUniformLocation | null;
+  private readonly simPipeline: WallpaperSimPipeline;
+  private readonly postPipeline: WallpaperOpticalPostPipeline;
   private readonly roundedBlitProgram: WebGLProgram;
   private readonly roundedBlitLocs: {
     uViewport: WebGLUniformLocation | null;
@@ -84,6 +78,12 @@ export class GenerativeWallpaperRenderer {
   private previewFbo: WebGLFramebuffer | null = null;
   private previewW = 0;
   private previewH = 0;
+  private previewContentKey = '';
+
+  private postSrcTex: WebGLTexture | null = null;
+  private postSrcFbo: WebGLFramebuffer | null = null;
+  private postSrcW = 0;
+  private postSrcH = 0;
 
   private thumbFbo: WebGLFramebuffer | null = null;
   private readonly thumbCache = new Map<string, CachedTexEntry>();
@@ -98,9 +98,9 @@ export class GenerativeWallpaperRenderer {
     const rendererStr = String(gl.getParameter(gl.RENDERER) ?? '');
     this.isSoftwareRenderer = /swiftshader|llvmpipe|software|angle.*warp/i.test(rendererStr);
 
-    this.programCache = new WallpaperProgramCache(gl, 36);
-    this.blitProgram = createProgram(gl, FULLSCREEN_QUAD_VS, BLIT_FS, 'wallpaper-blit');
-    this.blitTexLoc = gl.getUniformLocation(this.blitProgram, 'uTex');
+    this.programCache = new WallpaperProgramCache(gl, 64);
+    this.simPipeline = new WallpaperSimPipeline(gl, this.vao, this.isSoftwareRenderer);
+    this.postPipeline = new WallpaperOpticalPostPipeline(gl, this.vao);
 
     this.roundedBlitProgram = createProgram(gl, RECT_QUAD_VS, ROUNDED_BLIT_FS, 'wallpaper-rounded-blit');
     this.roundedBlitLocs = {
@@ -113,17 +113,17 @@ export class GenerativeWallpaperRenderer {
   }
 
   private ensureTarget(
-    kind: 'sw' | 'preview',
+    kind: 'sw' | 'preview' | 'postSrc',
     targetW: number,
     targetH: number,
   ): { fbo: WebGLFramebuffer; tex: WebGLTexture; w: number; h: number } | null {
     const gl = this.gl;
     const w = Math.max(64, Math.round(targetW));
     const h = Math.max(64, Math.round(targetH));
-    const existingFbo = kind === 'sw' ? this.swFbo : this.previewFbo;
-    const existingTex = kind === 'sw' ? this.swTex : this.previewTex;
-    const existingW = kind === 'sw' ? this.swW : this.previewW;
-    const existingH = kind === 'sw' ? this.swH : this.previewH;
+    const existingFbo = kind === 'sw' ? this.swFbo : kind === 'preview' ? this.previewFbo : this.postSrcFbo;
+    const existingTex = kind === 'sw' ? this.swTex : kind === 'preview' ? this.previewTex : this.postSrcTex;
+    const existingW = kind === 'sw' ? this.swW : kind === 'preview' ? this.previewW : this.postSrcW;
+    const existingH = kind === 'sw' ? this.swH : kind === 'preview' ? this.previewH : this.postSrcH;
 
     if (existingFbo && existingTex && existingW === w && existingH === h) {
       return { fbo: existingFbo, tex: existingTex, w, h };
@@ -152,11 +152,17 @@ export class GenerativeWallpaperRenderer {
       this.swFbo = fbo;
       this.swW = w;
       this.swH = h;
-    } else {
+    } else if (kind === 'preview') {
       this.previewTex = tex;
       this.previewFbo = fbo;
       this.previewW = w;
       this.previewH = h;
+      this.previewContentKey = '';
+    } else {
+      this.postSrcTex = tex;
+      this.postSrcFbo = fbo;
+      this.postSrcW = w;
+      this.postSrcH = h;
     }
     return { fbo, tex, w, h };
   }
@@ -173,11 +179,25 @@ export class GenerativeWallpaperRenderer {
     explicitPhase01?: number,
   ): void {
     const gl = this.gl;
-    const style = getStyleModule(config.engine, config.variant);
+    const baseStyle = getStyleModule(config.engine, config.variant);
+    const style = isRuntimeDnaStyle(config.engine, config.variant)
+      ? compileDnaStyleModule(config.seed, config.variant, baseStyle.spec).module
+      : baseStyle;
     const entry: WallpaperProgramEntry = this.programCache.getOrCompile(style);
     const locs = entry.locs;
-    const params = deriveWallpaperShaderParams(config, style.spec.defaultSeed);
+    const params = deriveWallpaperShaderParams(config, baseStyle.spec.defaultSeed);
     const palette = resolveWallpaperPalette(config.paletteId, sitePalette, config.toneOverride);
+
+    const simMode = getSimModeForStyle(config.engine, config.variant);
+    const simTex = simMode
+      ? this.simPipeline.ensureSimulation(
+          simMode,
+          config.seed,
+          config.complexity,
+          config.refraction,
+          this.isSoftwareRenderer,
+        )
+      : this.simPipeline.getFallbackTexture();
 
     let phase01: number;
     let angleRad: number;
@@ -228,7 +248,17 @@ export class GenerativeWallpaperRenderer {
     gl.uniform4fv(locs.uTertiary, palette.tertiary);
     gl.uniform4fv(locs.uTertiaryCont, palette.tertiaryContainer);
     gl.uniform4fv(locs.uOutlineVar, palette.outlineVariant);
+    if (locs.uSimTex) {
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, simTex);
+      gl.uniform1i(locs.uSimTex, 1);
+    }
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    if (locs.uSimTex) {
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.activeTexture(gl.TEXTURE0);
+    }
     gl.bindVertexArray(null);
   }
 
@@ -271,30 +301,34 @@ export class GenerativeWallpaperRenderer {
     gl.disable(gl.BLEND);
     const useSw = isSoftwareGl || this.isSoftwareRenderer;
     const prevVp = gl.getParameter(gl.VIEWPORT) as Int32Array;
+    const prevFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
     const targetW = Math.max(2, prevVp[2] || width);
     const targetH = Math.max(2, prevVp[3] || height);
+    const resolvedPal = resolveWallpaperPalette(config.paletteId, palette, config.toneOverride);
 
-    if (useSw && targetW * targetH > 240_000) {
-      const target = this.ensureTarget('sw', targetW * 0.5, targetH * 0.5);
-      if (target) {
-        const prevFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
-        gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
-        gl.viewport(0, 0, target.w, target.h);
-        this.drawStylePass(target.w, target.h, timeSec, parallaxX, parallaxY, config, palette, 0.0);
+    const srcScale = useSw && targetW * targetH > 240_000 ? 0.5 : 1.0;
+    const srcTarget = this.ensureTarget('sw', targetW * srcScale, targetH * srcScale);
+    if (srcTarget) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, srcTarget.fbo);
+      gl.viewport(0, 0, srcTarget.w, srcTarget.h);
+      this.drawStylePass(srcTarget.w, srcTarget.h, timeSec, parallaxX, parallaxY, config, palette, useSw ? 0.0 : 1.0);
 
-        gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo);
-        gl.viewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3]);
-        gl.useProgram(this.blitProgram);
-        gl.bindVertexArray(this.vao);
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, target.tex);
-        gl.uniform1i(this.blitTexLoc, 0);
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-        gl.bindTexture(gl.TEXTURE_2D, null);
-        gl.bindVertexArray(null);
-        if (prevBlend) gl.enable(gl.BLEND);
-        return 2;
-      }
+      // Apply 3-Pass Cinema Optical Post (Dual-Kawase Bloom + Anamorphic Glare + Optical CA + ACES Filmic)
+      this.postPipeline.applyCinemaPost(
+        srcTarget.tex,
+        srcTarget.w,
+        srcTarget.h,
+        prevFbo,
+        targetW,
+        targetH,
+        config.refraction,
+        resolvedPal.mode === 'dark',
+        config.grain,
+      );
+      gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo);
+      gl.viewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3]);
+      if (prevBlend) gl.enable(gl.BLEND);
+      return 5;
     }
 
     this.drawStylePass(width, height, timeSec, parallaxX, parallaxY, config, palette, useSw ? 0.0 : 1.0);
@@ -329,24 +363,40 @@ export class GenerativeWallpaperRenderer {
       targetH = Math.max(96, Math.round(targetH * k));
     }
 
+    const srcTarget = this.ensureTarget('postSrc', targetW, targetH);
     const target = this.ensureTarget('preview', targetW, targetH);
-    if (!target) return 0;
+    if (!target || !srcTarget) return 0;
 
     const prevFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
     const prevVp = gl.getParameter(gl.VIEWPORT) as Int32Array;
     const prevBlend = gl.isEnabled(gl.BLEND);
+    const resolvedPal = resolveWallpaperPalette(config.paletteId, palette, config.toneOverride);
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+    // Pass 1: Render generative artwork / Runtime DNA / GPU Ping-Pong physics into srcTarget
+    gl.bindFramebuffer(gl.FRAMEBUFFER, srcTarget.fbo);
     gl.disable(gl.BLEND);
-    gl.viewport(0, 0, target.w, target.h);
-    this.drawStylePass(target.w, target.h, timeSec, parallaxX, parallaxY, config, palette, useSw ? 0.0 : 1.0);
+    gl.viewport(0, 0, srcTarget.w, srcTarget.h);
+    this.drawStylePass(srcTarget.w, srcTarget.h, timeSec, parallaxX, parallaxY, config, palette, useSw ? 0.0 : 1.0);
+
+    // Pass 2..4: 3-Pass Cinema Optical Post (Bright-Pass -> Dual-Kawase Anamorphic Bloom -> ACES Filmic Composite)
+    this.postPipeline.applyCinemaPost(
+      srcTarget.tex,
+      srcTarget.w,
+      srcTarget.h,
+      target.fbo,
+      target.w,
+      target.h,
+      config.refraction,
+      resolvedPal.mode === 'dark',
+      config.grain,
+    );
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo);
     gl.viewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3]);
     if (prevBlend) gl.enable(gl.BLEND);
 
     this.blitRoundedTexture(viewportW, viewportH, rect, cornerRadius, target.tex);
-    return 2;
+    return 5;
   }
 
   private renderCachedCard(
@@ -534,9 +584,13 @@ export class GenerativeWallpaperRenderer {
     const w = Math.min(width, maxTex);
     const h = Math.min(height, maxTex);
 
+    const srcTex = gl.createTexture();
+    const srcFbo = gl.createFramebuffer();
     const tex = gl.createTexture();
     const fbo = gl.createFramebuffer();
-    if (!tex || !fbo) {
+    if (!srcTex || !srcFbo || !tex || !fbo) {
+      if (srcTex) gl.deleteTexture(srcTex);
+      if (srcFbo) gl.deleteFramebuffer(srcFbo);
       if (tex) gl.deleteTexture(tex);
       if (fbo) gl.deleteFramebuffer(fbo);
       return null;
@@ -545,23 +599,43 @@ export class GenerativeWallpaperRenderer {
     const prevFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
     const prevVp = gl.getParameter(gl.VIEWPORT) as Int32Array;
     const prevBlend = gl.isEnabled(gl.BLEND);
+    const resolvedPal = resolveWallpaperPalette(config.paletteId, palette, config.toneOverride);
 
     try {
-      gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      const initTexFbo = (t: WebGLTexture, f: WebGLFramebuffer): boolean => {
+        gl.bindTexture(gl.TEXTURE_2D, t);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+        return gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+      };
 
-      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+      if (!initTexFbo(srcTex, srcFbo) || !initTexFbo(tex, fbo)) {
         return null;
       }
 
+      gl.bindFramebuffer(gl.FRAMEBUFFER, srcFbo);
       gl.disable(gl.BLEND);
       gl.viewport(0, 0, w, h);
       this.drawStylePass(w, h, timeSec, 0, 0, config, palette, 1.0, explicitPhase01);
 
+      this.postPipeline.applyCinemaPost(
+        srcTex,
+        w,
+        h,
+        fbo,
+        w,
+        h,
+        config.refraction,
+        resolvedPal.mode === 'dark',
+        config.grain,
+      );
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
       const bottomUp = new Uint8Array(w * h * 4);
       gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, bottomUp);
 
@@ -578,6 +652,8 @@ export class GenerativeWallpaperRenderer {
       gl.viewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3]);
       if (prevBlend) gl.enable(gl.BLEND);
       gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.deleteFramebuffer(srcFbo);
+      gl.deleteTexture(srcTex);
       gl.deleteFramebuffer(fbo);
       gl.deleteTexture(tex);
     }
@@ -588,7 +664,17 @@ export class GenerativeWallpaperRenderer {
     compiled: number;
     failed: { id: string; error: string }[];
   } {
-    return this.programCache.verifyStyles(WALLPAPER_STYLE_MODULES);
+    const baseResult = this.programCache.verifyStyles(WALLPAPER_STYLE_MODULES);
+    // Also verify 6 diverse Runtime DNA Compiler chromosomes compile cleanly in WebGL2
+    const dnaBaseSpec = getStyleModule('genesis', 0).spec;
+    const sampleSeeds = [0x112233, 0x445566, 0x778899, 0xaabbcc, 0xddeeff, 0x314159];
+    const dnaModules = sampleSeeds.map((s) => compileDnaStyleModule(s, 0, dnaBaseSpec).module);
+    const dnaResult = this.programCache.verifyStyles(dnaModules);
+    return {
+      total: baseResult.total,
+      compiled: baseResult.compiled,
+      failed: [...baseResult.failed, ...dnaResult.failed],
+    };
   }
 
   dispose(): void {
@@ -597,13 +683,16 @@ export class GenerativeWallpaperRenderer {
     if (this.swFbo) gl.deleteFramebuffer(this.swFbo);
     if (this.previewTex) gl.deleteTexture(this.previewTex);
     if (this.previewFbo) gl.deleteFramebuffer(this.previewFbo);
+    if (this.postSrcTex) gl.deleteTexture(this.postSrcTex);
+    if (this.postSrcFbo) gl.deleteFramebuffer(this.postSrcFbo);
     if (this.thumbFbo) gl.deleteFramebuffer(this.thumbFbo);
     for (const entry of this.thumbCache.values()) gl.deleteTexture(entry.tex);
     this.thumbCache.clear();
     for (const entry of this.feedCache.values()) gl.deleteTexture(entry.tex);
     this.feedCache.clear();
+    this.simPipeline.dispose();
+    this.postPipeline.dispose();
     this.programCache.dispose();
-    gl.deleteProgram(this.blitProgram);
     gl.deleteProgram(this.roundedBlitProgram);
     gl.deleteVertexArray(this.vao);
   }

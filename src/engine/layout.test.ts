@@ -565,7 +565,7 @@ test('Wallpapers tab defaults to Explore endless grid (4/3/2 cols, no Load More 
     assert.equal(we.columns, cols, `${w}x${h} explore grid column count`);
     assert.equal(we.modeTabs.length, 2, `${w}x${h} Explore | Studio mode tabs`);
     assert.equal(we.toneTabs.length, 3, `${w}x${h} Auto | Dark | Light tone tabs`);
-    assert.equal(we.filterChips.length, 14, `${w}x${h} 14 family filter chips`);
+    assert.equal(we.filterChips.length, 15, `${w}x${h} 15 family filter chips`);
     assert.equal(we.paletteDots.length, 13, `${w}x${h} 13 Explore colorway swatch dots`);
     assert.equal(we.cards.length, 12, `${w}x${h} 12 initial endless cards`);
     assert.ok(we.autoScrollHintY > we.cards[11].y + we.cards[11].h, `${w}x${h} seamless footer hint sits below cards`);
@@ -592,10 +592,10 @@ test('Wallpapers tab defaults to Explore endless grid (4/3/2 cols, no Load More 
     assert.equal(modeHit?.kind, 'wp-view-mode');
     assert.equal(modeHit?.index, 1);
 
-    // Studio mode exposes 12 families, 2-page pagination (6 on page 0, 4 on page 1), 12 colorways, and Static/Live loop controls
+    // Studio mode exposes 13 families, 2-page pagination (6 on page 0, 4 on page 1), 12 colorways, and Static/Live loop controls
     const studioPage0 = computePageLayout(w, h, FALLBACK_REPOS.length, 'wallpapers', false, 0, 'batik', 'studio', 12, 0);
     const wp0 = studioPage0.wallpaperStudio;
-    assert.equal(wp0.engineTabs.length, 12, `${w}x${h} 12 family tabs`);
+    assert.equal(wp0.engineTabs.length, 13, `${w}x${h} 13 family tabs`);
     assert.equal(wp0.themePageCount, 2, `${w}x${h} 2 theme pages for 10 styles`);
     assert.equal(wp0.themeCards.length, 6, `${w}x${h} page 0 shows 6 style cards`);
     assert.equal(wp0.paletteChips.length, 12, `${w}x${h} 12 colorway chips`);

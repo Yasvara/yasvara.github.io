@@ -22,7 +22,13 @@ export * from '../wallpaper/palettes';
 export * from '../wallpaper/seedCodec';
 export * from '../wallpaper/uniformParams';
 export * from '../wallpaper/genome';
+export * from '../wallpaper/dna/types';
+export * from '../wallpaper/dna/dnaCompiler';
 export * from '../wallpaper/registry';
+export * from '../wallpaper/dna/types';
+export * from '../wallpaper/dna/dnaCompiler';
+export * from '../wallpaper/dna/types';
+export * from '../wallpaper/dna/dnaCompiler';
 
 function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
