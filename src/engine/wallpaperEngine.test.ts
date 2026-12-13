@@ -84,8 +84,8 @@ test('Runtime GLSL DNA Compiler deterministically synthesizes diverse valid GLSL
     const glsl = composeStyleFragmentShader(compiled.module);
     assert.ok(glsl.startsWith('#version 300 es'));
     assert.ok(glsl.includes(compiled.chromosome.graphKey));
-    assert.ok(glsl.includes('vec2 mp ='));
-    assert.ok(glsl.includes('float fieldVal ='));
+    assert.ok(glsl.includes('vec2 dp ='));
+    assert.ok(glsl.includes('float fVal ='));
     assert.ok(glsl.includes('return clamp(col, 0.0, 1.0);'));
   }
   assert.ok(graphKeys.size >= 18, `expected diverse DNA graph topologies across 20 seeds, got ${graphKeys.size}`);
