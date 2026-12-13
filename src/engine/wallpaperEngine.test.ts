@@ -58,7 +58,18 @@ test('v4 modular shader catalog exposes 13 families, 130 distinct shaders (10 pe
     assert.ok(src.includes('uniform vec4 uLoop;'), `${s.spec.id} missing uLoop seamless loop uniform`);
     assert.ok(src.includes('uniform vec4 uGenomeA;'), `${s.spec.id} missing uGenomeA codec genome uniform`);
     assert.ok(src.includes('uniform vec4 uGenomeB;'), `${s.spec.id} missing uGenomeB codec genome uniform`);
-    assert.ok(src.includes('uniform sampler2D uSimTex;'), `${s.spec.id} missing uSimTex GPU physics uniform`);
+    assert.equal(
+      src.match(/uniform\s+sampler2D\s+uSimTex\s*;/g)?.length ?? 0,
+      1,
+      `${s.spec.id} must declare uniform sampler2D uSimTex exactly once`,
+    );
+    assert.equal(
+      /^\s*(?:float|int|vec[234])\s+(?:t|p|surf|surfLow|surfCont|priCol|priCont|secCont|terCol|terCont|outVar|isD)\b/m.test(
+        s.glslBody,
+      ),
+      false,
+      `${s.spec.id} must not redeclare renderWallpaperStyle parameter names in glslBody`,
+    );
     assert.ok(src.includes('void main()'), `${s.spec.id} missing main()`);
   }
 });

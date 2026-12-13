@@ -87,7 +87,7 @@ export const DNA_FIELD_BLOCKS: Record<DnaFieldId, string> = {
   {
     vec3 ro = vec3(0.0, 0.0, -3.1);
     vec3 rd = normalize(vec3(dp * 1.15, 1.65));
-    float t = 0.0;
+    float rayT = 0.0;
     float hit = 0.0;
     vec3 hp = ro;
     float rotA = uSeedA.x * 1.8 + loopSin(1.0, 0.0) * 0.28;
@@ -95,7 +95,7 @@ export const DNA_FIELD_BLOCKS: Record<DnaFieldId, string> = {
     int maxSteps = uQuality > 0.5 ? 36 : 20;
     for (int i = 0; i < 36; i++) {
       if (i >= maxSteps) break;
-      vec3 q = ro + rd * t;
+      vec3 q = ro + rd * rayT;
       q.xz = rot2(rotA) * q.xz;
       q.xy = rot2(rotB) * q.xy;
       float s1 = sdTorus3(q, vec2(0.66, 0.22 + 0.08 * uControls.x));
@@ -103,11 +103,11 @@ export const DNA_FIELD_BLOCKS: Record<DnaFieldId, string> = {
       float s3 = sdSphere3(q, 0.58 + 0.14 * sin(q.x * 4.5 + q.y * 4.5));
       float d = smin(s1, max(-s2, s3), 0.24);
       if (d < 0.004) { hit = 1.0; hp = q; break; }
-      t += d * 0.85;
-      if (t > 6.5) break;
+      rayT += d * 0.85;
+      if (rayT > 6.5) break;
     }
     if (hit > 0.5) {
-      fVal = clamp(1.0 - t * 0.18, 0.0, 1.0);
+      fVal = clamp(1.0 - rayT * 0.18, 0.0, 1.0);
       fNormal = normalize(hp + vec3(0.0, 0.0, 0.25));
       fEdge = pow(1.0 - abs(dot(fNormal, -rd)), 2.5);
     } else {

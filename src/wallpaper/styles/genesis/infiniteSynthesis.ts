@@ -60,13 +60,13 @@ export const GENESIS_SYNTHESIS_STYLES: readonly WallpaperStyleModule[] = [
   float yaw = uSeedA.x * 2.4 + loopSin(1.0, 0.0) * 0.25;
   float pitch = uSeedA.y * 1.4 + loopCos(1.0, 0.5) * 0.18;
 
-  float t = 0.0;
+  float rayT = 0.0;
   float hit = 0.0;
   vec3 hp = ro;
   int maxSteps = uQuality > 0.5 ? 48 : 26;
   for (int i = 0; i < 48; i++) {
     if (i >= maxSteps) break;
-    vec3 q = ro + rd * t;
+    vec3 q = ro + rd * rayT;
     q.xz = rot2(yaw) * q.xz;
     q.yz = rot2(pitch) * q.yz;
     float outer = sdTorus3(q, vec2(0.72, 0.24 + 0.08 * comp));
@@ -76,8 +76,8 @@ export const GENESIS_SYNTHESIS_STYLES: readonly WallpaperStyleModule[] = [
     float rib = sin(q.x * (7.0 + comp * 5.0) + q.y * 5.0) * 0.025;
     float d = shell + rib;
     if (d < 0.0035) { hit = 1.0; hp = q; break; }
-    t += d * 0.82;
-    if (t > 6.5) break;
+    rayT += d * 0.82;
+    if (rayT > 6.5) break;
   }
 
   vec3 bg = studioEnv(rd, isD > 0.5 ? surfLow * 0.34 : surf, priCol, terCol, isD);
