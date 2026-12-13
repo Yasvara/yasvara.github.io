@@ -6,6 +6,7 @@ import { SdfIconId } from '../../engine/sdfBatch';
 import { clamp } from '../../engine/spring';
 import type { TextStyle } from '../../engine/textEngine';
 import {
+  buildThemePreviewConfig,
   computePreviewFrameRect,
   encodeSeedCode,
   formatAspectRatio,
@@ -37,10 +38,21 @@ export interface WallpaperStudioRenderState {
   readonly editBuffer: string;
 }
 
+export interface WallpaperThemeThumbnail {
+  readonly rect: Rect;
+  readonly radius: number;
+  readonly config: WallpaperConfig;
+}
+
+export interface WallpaperStudioRenderResult {
+  readonly previewFrame: Rect;
+  readonly themeThumbnails: readonly WallpaperThemeThumbnail[];
+}
+
 export function pushWallpaperStudioUI(
   ctx: YasvaraRenderContext,
   state: WallpaperStudioRenderState,
-): Rect | null {
+): WallpaperStudioRenderResult | null {
   const wp = ctx.layout.wallpaperStudio;
   const sy = ctx.scrollY;
   const viewportH = ctx.viewportH;
@@ -221,6 +233,7 @@ export function pushWallpaperStudioUI(
 
   // 4. Dynamic Inspector Body
   const insBodyOffY = offY + ctx.getSwap('wp-inspector').getTransform(16, 6).offsetY;
+  const themeThumbnails: WallpaperThemeThumbnail[] = [];
   if (state.inspectorTab === 'themes') {
     const engSpec = getWallpaperEngineSpec(cfg.engine);
     const engineThemes = getThemesForEngine(cfg.engine);
@@ -228,6 +241,8 @@ export function pushWallpaperStudioUI(
     ctx.text.drawText(`${engSpec.label.toUpperCase()} THEMES`, wp.dock.x + (bp === 'mobile' ? 16 : 20), thHdrY + 2, secLabelStyle, p.onSurfaceVariant);
     ctx.text.drawText(`${engineThemes.length} styles`, wp.inspectorTabBar.x + wp.inspectorTabBar.w, thHdrY + 2, { family: 'mono', weight: 500, size: 11 }, withAlpha(p.onSurfaceVariant, 0.8), 'right');
 
+    const thumbPad = 6;
+    const thumbRadius = 8; // Exact concentric inner radius: 14px card - 6px pad
     for (let i = 0; i < Math.min(engineThemes.length, wp.themeCards.length); i++) {
       const theme = engineThemes[i];
       const r = wp.themeCards[i];
@@ -236,15 +251,58 @@ export function pushWallpaperStudioUI(
       const hov = ctx.getHover(`wp-theme-${i}`);
       ctx.pushInteractivePill(`wp-theme-${i}`, r.x, ry, r.w, r.h, 14, active ? p.primaryContainer : lerpRgba(controlFill, controlHoverFill, hov), active ? withAlpha(p.primary, isLight ? 0.78 : 0.72) : strokeIdle, active ? 1.6 : 1, active ? 0.36 : 0.72);
 
-      const swY = ry + (r.h > 68 ? 18 : 13);
-      const swStartX = r.x + 12;
-      for (let s = 0; s < 3; s++) {
-        ctx.sdf.push({ x: swStartX + s * 9, y: swY, w: 11, h: 11, radius: 5.5, borderWidth: 1, fill: hexToRgba(theme.swatches[s], 1), stroke: isLight ? [1, 1, 1, 0.88] : [0.06, 0.08, 0.08, 0.82], glass: 0 });
+      const thumbH = Math.max(36, r.h - thumbPad * 2);
+      const thumbW = bp === 'mobile' ? 40 : Math.min(54, Math.max(46, Math.round(thumbH * 0.96)));
+      const thumbRect: Rect = {
+        x: r.x + thumbPad,
+        y: ry + thumbPad,
+        w: thumbW,
+        h: thumbH,
+      };
+      // Crisp 1px framed bezel sitting just behind the live WebGL2 procedural thumbnail
+      ctx.sdf.push({
+        x: thumbRect.x - 1,
+        y: thumbRect.y - 1,
+        w: thumbRect.w + 2,
+        h: thumbRect.h + 2,
+        radius: thumbRadius + 1,
+        borderWidth: 1,
+        fill: isLight ? withAlpha(p.surfaceContainerLow, 0.65) : withAlpha(p.surfaceContainerHighest, 0.75),
+        stroke: active ? withAlpha(p.primary, 0.55) : withAlpha(p.outlineVariant, isLight ? 0.62 : 0.45),
+        glass: 0,
+      });
+      if (thumbRect.y + thumbRect.h > -20 && thumbRect.y < viewportH + 20) {
+        themeThumbnails.push({
+          rect: thumbRect,
+          radius: thumbRadius,
+          config: buildThemePreviewConfig(theme, cfg),
+        });
       }
-      const titleY = ry + (r.h > 68 ? 14 : 10);
-      const titleX = swStartX + 36;
-      ctx.text.drawText(theme.label, titleX, titleY, { family: 'sans', weight: active ? 700 : 600, size: bp === 'mobile' ? 12.5 : 13 }, active ? p.onPrimaryContainer : p.onSurface, 'left', Math.max(50, r.x + r.w - titleX - 10));
-      ctx.text.drawText(theme.subtitle, r.x + 12, ry + (r.h > 68 ? 44 : 36), { family: 'sans', weight: 400, size: bp === 'mobile' ? 10.5 : 11 }, active ? withAlpha(p.onPrimaryContainer, 0.85) : p.onSurfaceVariant, 'left', r.w - 24);
+
+      const textX = thumbRect.x + thumbRect.w + (bp === 'mobile' ? 8 : 10);
+      const textW = Math.max(48, r.x + r.w - textX - 8);
+      const tallCard = r.h > 68;
+      const titleY = ry + (tallCard ? 16 : 10);
+      const subY = ry + (tallCard ? 36 : 29);
+      ctx.text.drawText(
+        theme.label,
+        textX,
+        titleY,
+        { family: 'sans', weight: active ? 700 : 600, size: bp === 'mobile' ? 12 : 12.8 },
+        active ? p.onPrimaryContainer : p.onSurface,
+        'left',
+        textW,
+      );
+      ctx.text.drawWrappedText(
+        theme.subtitle,
+        textX,
+        subY,
+        textW,
+        { family: 'sans', weight: 400, size: bp === 'mobile' ? 10 : 10.5 },
+        active ? withAlpha(p.onPrimaryContainer, 0.85) : p.onSurfaceVariant,
+        1.25,
+        2,
+      );
     }
 
     const palHdrY = wp.paletteHeaderY + offY;
@@ -262,8 +320,8 @@ export function pushWallpaperStudioUI(
       const hov = ctx.getHover(`wp-palette-${i}`);
       ctx.pushInteractivePill(`wp-palette-${i}`, r.x, ry, r.w, r.h, 10, active ? p.primaryContainer : lerpRgba(controlFill, controlHoverFill, hov), active ? withAlpha(p.primary, isLight ? 0.78 : 0.72) : strokeIdle, active ? 1.5 : 1, active ? 0.36 : 0.72);
       const dotColor = pal.id === 'site' ? p.primary : hexToRgba(pal.swatchHex, 1);
-      ctx.sdf.push({ x: r.x + 9, y: ry + (r.h - 11) * 0.5, w: 11, h: 11, radius: 5.5, borderWidth: 1, fill: dotColor, stroke: isLight ? [1, 1, 1, 0.82] : [0.05, 0.07, 0.06, 0.8], glass: 0 });
-      ctx.text.drawText(pal.label, r.x + 25, ry + (r.h - 11.5) * 0.5, { family: 'sans', weight: active ? 700 : 500, size: 11.5 }, active ? p.onPrimaryContainer : p.onSurface, 'left', r.w - 30);
+      ctx.sdf.push({ x: r.x + 7, y: ry + (r.h - 9) * 0.5, w: 9, h: 9, radius: 4.5, borderWidth: 1, fill: dotColor, stroke: isLight ? [1, 1, 1, 0.82] : [0.05, 0.07, 0.06, 0.8], glass: 0 });
+      ctx.text.drawText(pal.label, r.x + 20, ry + (r.h - 11) * 0.5, { family: 'sans', weight: active ? 700 : 500, size: 11 }, active ? p.onPrimaryContainer : p.onSurface, 'left', r.w - 23);
     }
   } else if (state.inspectorTab === 'tune') {
     const tuneHdrY = wp.tuneHeaderY + offY;
@@ -408,7 +466,7 @@ export function pushWallpaperStudioUI(
 
   ctx.text.drawText('Reset', rs.x + rs.w * 0.5, rsY + (rs.h - 13) * 0.5, { family: 'sans', weight: 600, size: 13 }, hasAppliedAny ? p.onSurface : withAlpha(p.onSurfaceVariant, 0.65), 'center');
 
-  return previewFrame;
+  return { previewFrame, themeThumbnails };
 }
 
 export function renderWallpaperFrameOverlay(

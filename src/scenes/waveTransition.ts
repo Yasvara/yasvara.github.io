@@ -7,7 +7,22 @@ import {
   resizeRenderTarget,
 } from '../engine/glUtils';
 import { RGBA } from '../engine/m3Color';
+import {
+  createWorldWaveState,
+  evaluateWorldWaveMetrics,
+  stepWorldWave,
+  WorldWaveState,
+} from '../engine/worldTransition';
 
+/**
+ * Complex Optical "World Change" Portal Shader:
+ * Seamlessly morphs the live captured Before World (`uPrevTex`) into the live
+ * After World (`uCurrTex`) through an organic liquid wavefront with:
+ * - Multi-harmonic fluid frontier ripple
+ * - Gravitational outward lens compression on the retreating Before World
+ * - Elastic inward lens magnification + curved-meniscus RGB dispersion on the emerging After World
+ * - Dual-layer caustic glass rim tinted by the new theme's OKLab accent
+ */
 const WAVE_FS = `#version 300 es
 precision highp float;
 
@@ -16,23 +31,81 @@ in vec2 vUv;
 uniform sampler2D uPrevTex;
 uniform sampler2D uCurrTex;
 uniform vec2 uViewport;
-uniform vec2 uOrigin;   // CSS pixels from top-left
-uniform float uRadius;  // CSS pixels
+uniform vec2 uOrigin;     // CSS pixels from top-left
+uniform float uRadius;    // CSS pixels
+uniform float uTime;      // Elapsed transition seconds
+uniform vec4 uWaveParams; // (rippleAmpPx, bandWidthPx, refractionStrength, chromaStrength)
+uniform float uCaustic;   // Caustic rim intensity [0..1]
 uniform vec4 uAccent;
 
 out vec4 fragColor;
 
 void main() {
   vec2 px = vec2(vUv.x * uViewport.x, (1.0 - vUv.y) * uViewport.y);
-  float dist = length(px - uOrigin);
-  float mask = 1.0 - smoothstep(uRadius - 2.0, uRadius + 2.0, dist);
+  vec2 delta = px - uOrigin;
+  float dist = length(delta);
+  vec2 dir = dist > 0.001 ? delta / dist : vec2(1.0, 0.0);
+  float angle = atan(delta.y, delta.x);
 
-  vec4 prevCol = texture(uPrevTex, vUv);
-  vec4 currCol = texture(uCurrTex, vUv);
+  // Organic multi-harmonic fluid shockwave perimeter (settles to 0 at start & finish)
+  float rippleAmp = uWaveParams.x;
+  float bandW = max(14.0, uWaveParams.y);
+  float refractStr = uWaveParams.z;
+  float chromaStr = uWaveParams.w;
 
-  // Clean flat Material 3 circular wipe (zero sci-fi glow ring)
-  vec3 mixed = mix(prevCol.rgb, currCol.rgb, mask);
-  fragColor = vec4(mixed, 1.0);
+  float harmonic =
+    sin(angle * 5.0 + uTime * 5.2) * 0.52 +
+    sin(angle * 9.0 - uTime * 7.6 + 1.1) * 0.31 +
+    cos(angle * 13.0 + uTime * 3.8 - 0.7) * 0.17;
+  float waveR = uRadius + harmonic * rippleAmp;
+
+  // Signed distance from world boundary: negative = After World (inside), positive = Before World (outside)
+  float sd = dist - waveR;
+
+  // Convert radial CSS-pixel direction to WebGL UV direction (Y flipped)
+  vec2 uvPerPx = vec2(1.0 / max(uViewport.x, 1.0), -1.0 / max(uViewport.y, 1.0));
+  vec2 dirUv = dir * uvPerPx;
+
+  // Localized optical lens zones strictly around the moving boundary so interior text stays crisp
+  float frontZone = exp(-pow(max(sd, 0.0) / (bandW * 0.85), 2.0));
+  float wakeZone = exp(-pow(min(sd, 0.0) / (bandW * 1.15), 2.0));
+  float meniscus = exp(-pow(sd / (bandW * 0.34), 2.0));
+
+  // 1. Before World (retreating): gentle outward gravitational compression & subtle atmospheric veil
+  float prevShiftPx = frontZone * refractStr * 10.5 * smoothstep(bandW * 1.8, 0.0, max(sd, 0.0));
+  vec2 prevUv = clamp(vUv - dirUv * prevShiftPx, vec2(0.001), vec2(0.999));
+  vec3 prevCol = texture(uPrevTex, prevUv).rgb;
+  // Subtle cool/contrast pressure right ahead of the encroaching world wall
+  float prevLuma = dot(prevCol, vec3(0.2126, 0.7152, 0.0722));
+  prevCol = mix(prevCol, vec3(prevLuma) * 0.94, frontZone * 0.22 * uCaustic);
+
+  // 2. After World (emerging): elastic lens bloom + curved-meniscus RGB chromatic dispersion
+  float currShiftPx = wakeZone * refractStr * 11.5 * sin(clamp(-sd / max(bandW, 1.0), 0.0, 1.0) * 3.14159);
+  float dispPx = meniscus * chromaStr * 2.7;
+  vec2 currBaseUv = vUv + dirUv * currShiftPx;
+  vec2 uvR = clamp(currBaseUv + dirUv * dispPx, vec2(0.001), vec2(0.999));
+  vec2 uvG = clamp(currBaseUv, vec2(0.001), vec2(0.999));
+  vec2 uvB = clamp(currBaseUv - dirUv * dispPx, vec2(0.001), vec2(0.999));
+  vec3 currCol = vec3(
+    texture(uCurrTex, uvR).r,
+    texture(uCurrTex, uvG).g,
+    texture(uCurrTex, uvB).b
+  );
+
+  // Soft refractive transition blend across the curved liquid frontier
+  float edgeSoft = 2.5 + uCaustic * 4.5;
+  float mask = 1.0 - smoothstep(-edgeSoft, edgeSoft, sd);
+  vec3 mixed = mix(prevCol, currCol, mask);
+
+  // 3. Dual-layer glass caustic meniscus sheen (accent-tinted refractive ring + crisp specular crest)
+  float crestLine = exp(-pow(sd / 4.2, 2.0));
+  float innerGlow = exp(-pow((sd + 9.0) / 14.0, 2.0)) * mask;
+  float sheenAngle = 0.55 + 0.45 * sin(angle * 2.0 - uTime * 3.5 + 0.8);
+  vec3 tintRim = mix(uAccent.rgb, vec3(1.0), 0.54);
+  mixed += tintRim * innerGlow * 0.18 * uCaustic;
+  mixed = mix(mixed, mix(mixed, tintRim, 0.5) + vec3(0.26) * sheenAngle, crestLine * 0.58 * uCaustic);
+
+  fragColor = vec4(clamp(mixed, 0.0, 1.0), 1.0);
 }
 `;
 
@@ -45,17 +118,36 @@ export class RadialWaveTransition {
   private readonly uViewport: WebGLUniformLocation | null;
   private readonly uOrigin: WebGLUniformLocation | null;
   private readonly uRadius: WebGLUniformLocation | null;
+  private readonly uTime: WebGLUniformLocation | null;
+  private readonly uWaveParams: WebGLUniformLocation | null;
+  private readonly uCaustic: WebGLUniformLocation | null;
   private readonly uAccent: WebGLUniformLocation | null;
 
   private prevRt: RenderTarget | null = null;
   private currRt: RenderTarget | null = null;
 
-  public active = false;
-  public originX = 0;
-  public originY = 0;
-  public radius = 0;
-  public maxRadius = 1;
-  private velocity = 0;
+  private state: WorldWaveState = {
+    active: false,
+    originX: 0,
+    originY: 0,
+    radius: 0,
+    maxRadius: 1,
+    velocity: 0,
+    progress: 0,
+    elapsed: 0,
+  };
+
+  public get active(): boolean {
+    return this.state.active;
+  }
+
+  public get progress(): number {
+    return this.state.progress;
+  }
+
+  public get radius(): number {
+    return this.state.radius;
+  }
 
   constructor(gl: WebGL2RenderingContext) {
     this.gl = gl;
@@ -69,6 +161,9 @@ export class RadialWaveTransition {
     this.uViewport = gl.getUniformLocation(this.program, 'uViewport');
     this.uOrigin = gl.getUniformLocation(this.program, 'uOrigin');
     this.uRadius = gl.getUniformLocation(this.program, 'uRadius');
+    this.uTime = gl.getUniformLocation(this.program, 'uTime');
+    this.uWaveParams = gl.getUniformLocation(this.program, 'uWaveParams');
+    this.uCaustic = gl.getUniformLocation(this.program, 'uCaustic');
     this.uAccent = gl.getUniformLocation(this.program, 'uAccent');
   }
 
@@ -89,47 +184,29 @@ export class RadialWaveTransition {
     viewportH: number,
     pixelW: number,
     pixelH: number,
-    renderPrevSceneIntoBoundFbo: () => void,
+    renderPrevSceneIntoFbo: (prevFbo: WebGLFramebuffer) => void,
     reducedMotion: boolean,
   ): void {
     if (reducedMotion) {
-      this.active = false;
+      this.state.active = false;
       return;
     }
     this.ensureTargets(pixelW, pixelH);
     const gl = this.gl;
+    const prevFbo = this.prevRt!.fbo;
 
-    // Render snapshot of previous palette into prevRt
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.prevRt!.fbo);
+    // Render complete snapshot of the "Before World" directly into prevFbo
+    // (passing prevFbo ensures inner FBO passes like Kaca blur & 3D phone restore prevFbo!)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo);
     gl.viewport(0, 0, pixelW, pixelH);
-    renderPrevSceneIntoBoundFbo();
+    renderPrevSceneIntoFbo(prevFbo);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
-    this.originX = originX;
-    this.originY = originY;
-    this.radius = 8;
-    this.velocity = 950;
-    const d1 = Math.hypot(originX, originY);
-    const d2 = Math.hypot(viewportW - originX, originY);
-    const d3 = Math.hypot(originX, viewportH - originY);
-    const d4 = Math.hypot(viewportW - originX, viewportH - originY);
-    this.maxRadius = Math.max(d1, d2, d3, d4) + 64;
-    this.active = true;
+    this.state = createWorldWaveState(originX, originY, viewportW, viewportH);
   }
 
   public step(dt: number): boolean {
-    if (!this.active) return false;
-    const clampedDt = Math.min(0.05, Math.max(0.001, dt));
-    // Spring-accelerated smooth expansion
-    const remaining = this.maxRadius - this.radius;
-    const accel = remaining * 26.0 - this.velocity * 5.2;
-    this.velocity = Math.max(420, this.velocity + accel * clampedDt);
-    this.radius += this.velocity * clampedDt;
-    if (this.radius >= this.maxRadius) {
-      this.active = false;
-      return false;
-    }
-    return true;
+    return stepWorldWave(this.state, dt);
   }
 
   public get currentFbo(): WebGLFramebuffer | null {
@@ -151,6 +228,8 @@ export class RadialWaveTransition {
   ): number {
     if (!this.prevRt || !this.currRt) return 0;
     const gl = this.gl;
+    const metrics = evaluateWorldWaveMetrics(this.state.progress);
+
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, pixelW, pixelH);
     gl.disable(gl.BLEND);
@@ -165,8 +244,17 @@ export class RadialWaveTransition {
     gl.uniform1i(this.uCurrTex, 1);
 
     gl.uniform2f(this.uViewport, viewportW, viewportH);
-    gl.uniform2f(this.uOrigin, this.originX, this.originY);
-    gl.uniform1f(this.uRadius, this.radius);
+    gl.uniform2f(this.uOrigin, this.state.originX, this.state.originY);
+    gl.uniform1f(this.uRadius, this.state.radius);
+    gl.uniform1f(this.uTime, this.state.elapsed);
+    gl.uniform4f(
+      this.uWaveParams,
+      metrics.rippleAmpPx,
+      metrics.bandWidthPx,
+      metrics.refractionStrength,
+      metrics.chromaStrength,
+    );
+    gl.uniform1f(this.uCaustic, metrics.causticAlpha);
     gl.uniform4fv(this.uAccent, accent);
 
     gl.bindVertexArray(this.vao);

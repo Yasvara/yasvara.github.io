@@ -1,8 +1,9 @@
 import type { PageTab } from '../data/content';
-import type { RGBA } from '../engine/m3Color';
+import type { KacaArchetype } from '../engine/kacaEngine';
+import type { RGBA, SeedId, ThemeMode } from '../engine/m3Color';
 import type { TextStyle } from '../engine/textEngine';
 
-export type YasvaraStartupStage = 'kernel' | 'webgl' | 'fonts' | 'ready';
+export type YasvaraStartupStage = 'kernel' | 'webgl' | 'shaders' | 'fonts' | 'ready';
 
 export interface YasvaraHost {
   readonly canvas: HTMLCanvasElement | OffscreenCanvas;
@@ -13,12 +14,16 @@ export interface YasvaraHost {
   readonly autostart: boolean;
   readonly baseUrl: string;
   readonly initialTab?: PageTab;
+  readonly initialSeed?: SeedId;
+  readonly initialMode?: ThemeMode;
+  readonly initialGlass?: KacaArchetype;
   readonly initialWallpaper?: string;
   readonly thread: 'worker' | 'main';
   readonly onCursor: (cursor: string) => void;
   readonly onOpenUrl: (url: string) => void;
   readonly onCopyText: (text: string) => void;
   readonly onThemeColor: (rgb: string) => void;
+  readonly onPersistTheme?: (seed: SeedId, mode: ThemeMode, glass: KacaArchetype) => void;
   readonly onRouteChange?: (tab: PageTab) => void;
   readonly onPersistWallpaper?: (serialized: string) => void;
   readonly onDownloadPng?: (filename: string, width: number, height: number, pixels: Uint8Array) => void;

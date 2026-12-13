@@ -1,6 +1,6 @@
 import type { DevicePartitionImage, DeviceZipArtifact } from '../engine/deviceDownloads';
 
-export type PageTab = 'home' | 'features' | 'devices' | 'wallpapers' | 'team';
+export type PageTab = 'home' | 'features' | 'devices' | 'wallpapers' | 'docs' | 'team';
 
 export interface NavItemSpec {
   readonly id: PageTab;
@@ -88,13 +88,88 @@ export const FOUNDER_PROFILE: TeamMemberSpec = {
   login: 'IRedDragonICY',
   name: 'Mohammad Farid Hendianto',
   role: 'Founder & Maintainer',
-  summary: 'Building Yasvara AOSP, framefx Vulkan graphics, and Rust Android system tooling in the open.',
+  summary: 'Architecting Yasvara AOSP, framefx Vulkan graphics, and Rust Android core.',
   profileUrl: 'https://github.com/IRedDragonICY',
   avatarUrl: 'https://avatars.githubusercontent.com/IRedDragonICY?size=256',
 } as const;
 
+export type BrandIconKey =
+  | 'saweria'
+  | 'github-sponsors'
+  | 'kofi'
+  | 'paypal'
+  | 'android'
+  | 'clo'
+  | 'lineage'
+  | 'kernelsu'
+  | 'magisk'
+  | 'lsposed'
+  | 'vector'
+  | 'trickystore'
+  | 'teesimulator'
+  | 'duck'
+  | 'keybox';
+
+export interface DonateLinkSpec {
+  readonly id: string;
+  readonly name: string;
+  readonly iconKey: BrandIconKey;
+  readonly region: string;
+  readonly methods: string;
+  readonly shortTag: string;
+  readonly handle: string;
+  readonly url: string;
+}
+
+export const TEAM_DONATE_LINKS: readonly DonateLinkSpec[] = [
+  {
+    id: 'saweria',
+    name: 'Saweria',
+    iconKey: 'saweria',
+    region: 'Indonesia',
+    methods: 'QRIS · E-Wallet',
+    shortTag: 'QRIS · ID',
+    handle: 'saweria.co/IRedDragonICY',
+    url: 'https://saweria.co/IRedDragonICY',
+  },
+  {
+    id: 'github-sponsors',
+    name: 'GitHub Sponsors',
+    iconKey: 'github-sponsors',
+    region: 'Global',
+    methods: 'Monthly · One-time',
+    shortTag: 'Monthly',
+    handle: 'github.com/sponsors/IRedDragonICY',
+    url: 'https://github.com/sponsors/IRedDragonICY',
+  },
+  {
+    id: 'kofi',
+    name: 'Ko-fi',
+    iconKey: 'kofi',
+    region: 'Global',
+    methods: 'Tip · Monthly',
+    shortTag: 'Coffee',
+    handle: 'ko-fi.com/ireddragonicy',
+    url: 'https://ko-fi.com/ireddragonicy',
+  },
+  {
+    id: 'paypal',
+    name: 'PayPal',
+    iconKey: 'paypal',
+    region: 'Global',
+    methods: 'Direct transfer',
+    shortTag: 'Direct',
+    handle: 'paypal.me/IRedDragonICY',
+    url: 'https://paypal.me/IRedDragonICY',
+  },
+] as const;
+
+export type CreditGroupId = 'upstream' | 'root-hooking' | 'integrity' | 'keybox';
+
 export interface CreditSpec {
   readonly id: string;
+  readonly group: CreditGroupId;
+  readonly iconKey: BrandIconKey;
   readonly name: string;
   readonly role: string;
   readonly summary: string;
@@ -102,72 +177,175 @@ export interface CreditSpec {
   readonly url: string;
 }
 
-export const TEAM_CREDITS: readonly CreditSpec[] = [
+export interface CreditGroupSpec {
+  readonly id: CreditGroupId;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly items: readonly CreditSpec[];
+}
+
+export const TEAM_CREDIT_GROUPS: readonly CreditGroupSpec[] = [
   {
-    id: 'aosp',
-    name: 'Android Open Source Project',
-    role: 'Upstream Source',
-    summary: 'Original Android 17 platform source tree, core frameworks, and runtime foundation.',
-    handle: 'source.android.com',
-    url: 'https://source.android.com',
+    id: 'upstream',
+    title: 'Upstream',
+    subtitle: 'Android 17 · CLO QSSI',
+    items: [
+      {
+        id: 'aosp',
+        group: 'upstream',
+        iconKey: 'android',
+        name: 'AOSP',
+        role: 'Android 17 Base',
+        summary: 'Android 17 platform foundation.',
+        handle: 'source.android.com',
+        url: 'https://source.android.com',
+      },
+      {
+        id: 'clo',
+        group: 'upstream',
+        iconKey: 'clo',
+        name: 'CodeLinaro',
+        role: 'QSSI 17.0 BSP',
+        summary: 'Qualcomm QSSI 17.0 platform base.',
+        handle: 'codelinaro.org',
+        url: 'https://www.codelinaro.org',
+      },
+      {
+        id: 'lineageos',
+        group: 'upstream',
+        iconKey: 'lineage',
+        name: 'LineageOS',
+        role: 'Device Bringup',
+        summary: 'Hardware tree conventions.',
+        handle: 'lineageos.org',
+        url: 'https://lineageos.org',
+      },
+    ],
   },
   {
-    id: 'clo',
-    name: 'CodeLinaro (CLO)',
-    role: 'Upstream Base',
-    summary: 'Qualcomm QSSI 17.0 upstream manifest, Snapdragon platform trees, and vendor BSP.',
-    handle: 'codelinaro.org',
-    url: 'https://www.codelinaro.org',
+    id: 'root-hooking',
+    title: 'Root & Hooking',
+    subtitle: 'Akar · Zygisk · Kait',
+    items: [
+      {
+        id: 'kernelsu',
+        group: 'root-hooking',
+        iconKey: 'kernelsu',
+        name: 'KernelSU',
+        role: 'Root · Akar',
+        summary: 'Kernel root architecture.',
+        handle: 'tiann/KernelSU',
+        url: 'https://github.com/tiann/KernelSU',
+      },
+      {
+        id: 'magisk',
+        group: 'root-hooking',
+        iconKey: 'magisk',
+        name: 'Magisk',
+        role: 'Zygisk ABI',
+        summary: 'Zygisk C-ABI reference.',
+        handle: 'topjohnwu/Magisk',
+        url: 'https://github.com/topjohnwu/Magisk',
+      },
+      {
+        id: 'lsposed',
+        group: 'root-hooking',
+        iconKey: 'lsposed',
+        name: 'LSPosed',
+        role: 'ART Hooking',
+        summary: 'Modern Xposed API reference.',
+        handle: 'LSPosed/LSPosed',
+        url: 'https://github.com/LSPosed/LSPosed',
+      },
+      {
+        id: 'vector',
+        group: 'root-hooking',
+        iconKey: 'vector',
+        name: 'Vector',
+        role: 'Android 17 Kait',
+        summary: 'Android 15–17 ART hooking.',
+        handle: 'JingMatrix/Vector',
+        url: 'https://github.com/JingMatrix/Vector',
+      },
+    ],
   },
   {
-    id: 'lineageos',
-    name: 'LineageOS',
-    role: 'Device Bringup',
-    summary: 'Device bring-up reference, hardware trees, and SEPolicy bring-up conventions.',
-    handle: 'lineageos.org',
-    url: 'https://lineageos.org',
+    id: 'integrity',
+    title: 'Integrity & Hardening',
+    subtitle: 'Attestation · sw_tee · RKP',
+    items: [
+      {
+        id: 'trickystore',
+        group: 'integrity',
+        iconKey: 'trickystore',
+        name: 'TrickyStore',
+        role: 'Attestation',
+        summary: 'Keystore2 attestation reference.',
+        handle: '5ec1cff/TrickyStore',
+        url: 'https://github.com/5ec1cff/TrickyStore',
+      },
+      {
+        id: 'teesimulator',
+        group: 'integrity',
+        iconKey: 'teesimulator',
+        name: 'TEESimulator',
+        role: 'Software TEE',
+        summary: 'Software TEE attestation reference.',
+        handle: 'JingMatrix/TEESimulator',
+        url: 'https://github.com/JingMatrix/TEESimulator',
+      },
+      {
+        id: 'duck-toolbox',
+        group: 'integrity',
+        iconKey: 'duck',
+        name: 'Duck-ToolBox',
+        role: 'RKP · Keybox',
+        summary: 'RKP provisioning reference.',
+        handle: 'eltavine/Duck-ToolBox',
+        url: 'https://github.com/eltavine/Duck-ToolBox',
+      },
+      {
+        id: 'duck-detector',
+        group: 'integrity',
+        iconKey: 'duck',
+        name: 'Duck-Detector',
+        role: 'Hardening',
+        summary: 'Detection hardening reference.',
+        handle: 'eltavine/Duck-Detector-Refactoring',
+        url: 'https://github.com/eltavine/Duck-Detector-Refactoring',
+      },
+    ],
   },
   {
-    id: 'kernelsu',
-    name: 'KernelSU',
-    role: 'Root Reference (Akar)',
-    summary: 'Kernel-based root architecture reference for Yasvara Akar Rust capability broker.',
-    handle: 'tiann/KernelSU',
-    url: 'https://github.com/tiann/KernelSU',
-  },
-  {
-    id: 'duck-toolbox',
-    name: 'Duck-ToolBox (Duck-RKP)',
-    role: 'RKP & Keybox Reference',
-    summary: 'RKP workbench, device RKP issuer, and keybox provisioning reference by @eltavine.',
-    handle: 'eltavine/Duck-ToolBox',
-    url: 'https://github.com/eltavine/Duck-ToolBox',
-  },
-  {
-    id: 'duck-detector',
-    name: 'Duck-Detector-Refactoring',
-    role: 'Hardening',
-    summary: 'Environment hardening & detection resistance reference by @eltavine.',
-    handle: 'eltavine/Duck-Detector-Refactoring',
-    url: 'https://github.com/eltavine/Duck-Detector-Refactoring',
-  },
-  {
-    id: 'evoker',
-    name: 'AlwaysStrong (Evoker)',
-    role: 'Keybox Provider',
-    summary: 'Opt-in direct one-tap HTTPS keybox provider integrated into Laras integrity.',
-    handle: 'evoker.qzz.io',
-    url: 'https://evoker.qzz.io/',
-  },
-  {
-    id: 'kowx712',
-    name: 'KOWX712',
-    role: 'Keybox Provider',
-    summary: 'Opt-in verified keybox provider integrated into Laras integrity attestation.',
-    handle: 'keybox.kowx712.cc',
-    url: 'https://keybox.kowx712.cc/',
+    id: 'keybox',
+    title: 'Keybox Providers',
+    subtitle: 'Opt-in HTTPS endpoints',
+    items: [
+      {
+        id: 'evoker',
+        group: 'keybox',
+        iconKey: 'keybox',
+        name: 'AlwaysStrong',
+        role: 'Evoker HTTPS',
+        summary: 'Opt-in keybox endpoint.',
+        handle: 'evoker.qzz.io',
+        url: 'https://evoker.qzz.io/',
+      },
+      {
+        id: 'kowx712',
+        group: 'keybox',
+        iconKey: 'keybox',
+        name: 'KOWX712',
+        role: 'Verified Keybox',
+        summary: 'Opt-in keybox endpoint.',
+        handle: 'keybox.kowx712.cc',
+        url: 'https://keybox.kowx712.cc/',
+      },
+    ],
   },
 ] as const;
+
+export const TEAM_CREDITS: readonly CreditSpec[] = TEAM_CREDIT_GROUPS.flatMap((group) => group.items);
 
 export const NAV_ITEMS: readonly NavItemSpec[] = [
   {
@@ -197,7 +375,7 @@ export const NAV_ITEMS: readonly NavItemSpec[] = [
     path: '/devices/',
     title: 'Devices & Manifest — Yasvara AOSP',
     description:
-      'Official Yasvara AOSP yasvara-17.0 source manifest, supported devices including POCO F7 (onyx), and verified Lepas 120 FPS supported games.',
+      'Official Yasvara AOSP yasvara-17.0 source manifest and supported devices including POCO F7 (onyx).',
     act: 6,
   },
   {
@@ -211,13 +389,23 @@ export const NAV_ITEMS: readonly NavItemSpec[] = [
     act: 6,
   },
   {
+    id: 'docs',
+    label: 'Docs',
+    shortLabel: 'Docs',
+    path: '/docs/',
+    title: 'Yasvara AOSP Docs — Architecture, POCO F7, Pentas, Laras & Vendor Core',
+    description:
+      'Complete technical documentation for Yasvara AOSP: QSSI 17.0 flashing & build guide, yv & kawal Rust CLIs, Pentas GameSpace, framefx, Lepas 120 FPS, Laras Studio, and vendor/yasvara Rust subsystems.',
+    act: 6,
+  },
+  {
     id: 'team',
     label: 'Team',
     shortLabel: 'Team',
     path: '/team/',
     title: 'Team & Credits — Yasvara AOSP (@IRedDragonICY)',
     description:
-      'Independent maintainer Mohammad Farid Hendianto (@IRedDragonICY), upstream credits (AOSP, CodeLinaro CLO, LineageOS bringup, KernelSU, Duck-ToolBox / Duck-RKP, Duck-Detector-Refactoring, AlwaysStrong Evoker, KOWX712), and official repositories.',
+      'Independent maintainer Mohammad Farid Hendianto (@IRedDragonICY), community support, ecosystem credits, and official repositories.',
     act: 7,
   },
 ] as const;
@@ -227,6 +415,7 @@ export function parseTabFromPathname(pathname: string): PageTab {
   if (clean.endsWith('/features')) return 'features';
   if (clean.endsWith('/devices')) return 'devices';
   if (clean.endsWith('/wallpapers')) return 'wallpapers';
+  if (clean === '/docs' || clean.startsWith('/docs/') || clean.includes('/docs/')) return 'docs';
   if (clean.endsWith('/team')) return 'team';
   return 'home';
 }
@@ -244,7 +433,7 @@ export const HERO_SPEC = {
   kicker: '',
   headline: 'Yasvara AOSP',
   subline:
-    'Yasvara AOSP is a CodeLinaro QSSI 17.0 custom ROM built with Rust system services, in-process framefx Vulkan frame generation, and Lepas 120 FPS unlocking.',
+    'CodeLinaro QSSI 17.0 custom ROM crafted with Rust system services, framefx Vulkan frame generation, and native 120 FPS unlocking.',
   primaryCta: 'Get Yasvara AOSP',
   secondaryCta: 'GitHub',
 } as const;
@@ -253,45 +442,41 @@ export const ARCH_CHAPTERS: readonly ChapterSpec[] = [
   {
     tab: 'Lapis',
     title: 'Lapis Render Graph',
-    summary:
-      'Learns a game\'s Vulkan render graph at runtime without per-game offset tables, separating world geometry from HUD passes.',
-    demoHint: 'Interactive demo · Click or drag to probe pass split',
+    summary: 'Learns each game’s Vulkan pass graph at runtime, isolating 3D world geometry cleanly before HUD composition.',
+    demoHint: 'Interactive · Drag to probe pass split',
     tableRows: [
       { key: 'Library', value: 'libframefx.so' },
-      { key: 'Buffers', value: 'Scene (S) · Depth (D) · Velocity (V)' },
-      { key: 'Boundary', value: 'Splits world passes before UI' },
+      { key: 'Buffers', value: 'Scene · Depth · Velocity' },
+      { key: 'Split', value: 'World passes before UI' },
     ],
   },
   {
     tab: 'Luwes',
     title: 'Luwes Frame Gen',
-    summary:
-      'Generates intermediate frames via Qualcomm AFME or compute optical flow with SGSR upscaling on the HUD-less scene, compositing native UI cleanly on top.',
-    demoHint: 'Interactive demo · Click stage to pulse frame cadence',
+    summary: 'Synthesizes HUD-less intermediate frames via Qualcomm AFME or optical flow, compositing crisp native UI on top.',
+    demoHint: 'Interactive · Click to pulse cadence',
     tableRows: [
       { key: 'Pipeline', value: 'Qualcomm AFME · Optical Flow' },
       { key: 'Upscaler', value: 'Snapdragon GSR 1 & 2' },
-      { key: 'Output', value: 'HUD-clean ANativeWindow pacing' },
+      { key: 'Output', value: 'HUD-clean ANativeWindow' },
     ],
   },
   {
     tab: 'Kelir',
     title: 'Kelir Depth Passes',
-    summary:
-      'Runs multi-node post-processing, 3D LUT baking, and depth-aware effects strictly beneath the HUD so interface text stays razor sharp.',
-    demoHint: 'Interactive demo · Click to trigger depth pass sweep',
+    summary: 'Applies 3D LUTs and depth-aware post-processing strictly beneath the interface so text stays razor sharp.',
+    demoHint: 'Interactive · Click to sweep depth pass',
     tableRows: [
       { key: 'Stage A', value: 'CAS · GTAO · DoF · ACES LUT' },
-      { key: 'Stage B', value: 'Native UI composite on top' },
+      { key: 'Stage B', value: 'Native UI composite' },
       { key: 'Module', value: 'framefx/kelir' },
     ],
   },
   {
     tab: 'Lepas',
-    title: 'Lepas 120 FPS Unlocker',
-    summary:
-      'Engine-agnostic FPS cap unlocker using structural heap fingerprinting to hold native panel refresh without per-game offset tables.',
-    demoHint: 'Interactive demo · Live 60 Hz -> 120 Hz cadence',
+    title: 'Lepas 120 FPS',
+    summary: 'Engine-agnostic refresh unlocking via structural heap fingerprinting — full game matrix in Docs.',
+    demoHint: 'Interactive · 60 Hz -> 120 Hz cadence',
     tableRows: [
       { key: 'Daemon', value: 'lepasd (Rust)' },
       { key: 'Method', value: 'Structural heap fingerprint' },
@@ -350,37 +535,34 @@ export const PRIVACY_CHAPTERS: readonly ChapterSpec[] = [
   {
     tab: 'Akar',
     title: 'Akar & Kait',
-    summary:
-      'no_std Rust root capability broker with Ed25519 signature verification and mount-namespace isolation, paired with native Zygote ART routing.',
-    demoHint: 'Interactive demo · Click to test capability boundary',
+    summary: 'no_std Rust capability broker with Ed25519 verification, mount isolation, and native Zygote ART routing.',
+    demoHint: 'Interactive · Click to test boundary',
     tableRows: [
-      { key: 'Broker', value: 'yasvara-rootd (no_std Rust)' },
-      { key: 'Signing', value: 'Ed25519 + mount namespace' },
-      { key: 'Runtime', value: 'libkait_art · system_core' },
+      { key: 'Broker', value: 'yasvara-rootd (no_std)' },
+      { key: 'Signing', value: 'Ed25519 · Mount NS' },
+      { key: 'Runtime', value: 'libkait_art' },
     ],
   },
   {
     tab: 'Saring',
     title: 'Saring & Padat',
-    summary:
-      'Lock-free Rust DNS sinkhole inside netd using shared-memory hashing, paired with BBRv2/BPF gaming QoS and adaptive F2FS ZSTD storage.',
-    demoHint: 'Interactive demo · Click to test filter lookup',
+    summary: 'Lock-free Rust DNS sinkhole inside netd paired with BBRv2 gaming QoS and adaptive F2FS ZSTD storage.',
+    demoHint: 'Interactive · Click to probe filter',
     tableRows: [
-      { key: 'Lookup', value: 'mphf-mmap + XOR-8 filter' },
-      { key: 'Network', value: 'BBRv2 · BPF gaming DSCP EF' },
-      { key: 'Storage', value: 'Adaptive F2FS ZSTD (vold)' },
+      { key: 'Lookup', value: 'mphf-mmap · XOR-8' },
+      { key: 'Network', value: 'BBRv2 · BPF DSCP EF' },
+      { key: 'Storage', value: 'Adaptive F2FS ZSTD' },
     ],
   },
   {
     tab: 'Laras',
     title: 'Laras & Tabir',
-    summary:
-      'On-demand Material 3 Expressive OKLab studio with location permissions stripped at build time, alongside Tabir identity spoof and sensor shield.',
-    demoHint: 'Interactive demo · Drag pin to test Tabir coordinates',
+    summary: 'Material 3 Expressive OKLab studio with build-stripped location permissions, Tabir identity spoof, and sensor shield.',
+    demoHint: 'Interactive · Drag pin to test shield',
     tableRows: [
       { key: 'Package', value: 'org.yasvara.laras' },
-      { key: 'Manifest', value: 'Location stripped at build' },
-      { key: 'Shield', value: 'Tabir spoof · sensor isolation' },
+      { key: 'Manifest', value: 'Location stripped' },
+      { key: 'Shield', value: 'Tabir spoof · Sensors' },
     ],
   },
 ] as const;
@@ -390,78 +572,69 @@ export const BENTO_SUBSYSTEMS: readonly BentoSubsystemSpec[] = [
     id: 'nada',
     shaderIndex: 0,
     title: 'Nada',
-    shortSpec: 'Inline FastMixer Rust audio DSP with zero frame latency.',
-    detailSummary:
-      'Multi-band biquad EQ, Haas crossfeed, and brick-wall limiter running inline inside FastMixer via libyasvara_dsp with no added audio buffer delay.',
-    service: 'libyasvara_dsp  ·  android_frameworks_native',
-    permission: 'Rust inline FastMixer · disabled path bypassed',
+    shortSpec: 'Inline FastMixer Rust audio DSP.',
+    detailSummary: 'Multi-band biquad EQ, Haas crossfeed, and brick-wall limiter inline inside FastMixer with zero added buffer delay.',
+    service: 'libyasvara_dsp',
+    permission: 'Inline FastMixer · Zero idle cost',
   },
   {
     id: 'hentak',
     shaderIndex: 1,
     title: 'Hentak',
-    shortSpec: 'Hexagon CDSP NPU directional audio-to-haptics.',
-    detailSummary:
-      'Extracts real-time game audio transients on Qualcomm Hexagon CDSP to synthesize directional QTI haptics.',
-    service: 'android_vendor_qcom_opensource_vibrator',
-    permission: 'Hexagon CDSP NPU offload',
+    shortSpec: 'Hexagon CDSP audio-to-haptics.',
+    detailSummary: 'Synthesizes directional QTI haptics from real-time game audio transients on Qualcomm Hexagon CDSP.',
+    service: 'qcom_opensource_vibrator',
+    permission: 'Hexagon CDSP NPU',
   },
   {
     id: 'pentas',
     shaderIndex: 2,
     title: 'Pentas',
-    shortSpec: 'In-game sidebar & NEON Pantau overlay HUD.',
-    detailSummary:
-      'Live per-game controls for Luwes, Kelir, and Lepas paired with lock-free NEON seqlock telemetry. Runs no background sidebar when idle.',
-    service: 'android_packages_apps_Pentas  ·  libyasvara_telemetry',
-    permission: 'On-demand in-game sidebar',
+    shortSpec: 'In-game sidebar & Pantau HUD.',
+    detailSummary: 'On-demand controls for Luwes, Kelir, and Lepas with lock-free NEON seqlock telemetry.',
+    service: 'packages_apps_Pentas',
+    permission: 'On-demand overlay',
   },
   {
     id: 'thermal',
     shaderIndex: 3,
     title: 'MiThermalEngine',
-    shortSpec: 'Open-source Rust thermal & charging daemon.',
-    detailSummary:
-      'Replaces proprietary Xiaomi thermal blobs with a transparent, dependency-free Rust thermal and charging policy engine.',
-    service: 'android_hardware_xiaomi_thermal',
-    permission: 'Built in Rust (LTO release)',
+    shortSpec: 'Open-source Rust thermal daemon.',
+    detailSummary: 'Replaces proprietary Xiaomi thermal blobs with a clean, dependency-free Rust thermal and charging engine.',
+    service: 'hardware_xiaomi_thermal',
+    permission: 'Rust LTO release',
   },
   {
     id: 'rekam',
     shaderIndex: 4,
     title: 'Rekam',
-    shortSpec: 'Hardware recorder & internal scene streamer.',
-    detailSummary:
-      'Low-overhead hardware screen capture and internal game-scene audio/video streaming designed for smooth gameplay.',
-    service: 'android_packages_apps_Rekam',
-    permission: 'Direct hardware encoder path',
+    shortSpec: 'Hardware recorder & scene streamer.',
+    detailSummary: 'Direct hardware-encoded screen capture and internal game-scene audio/video streaming.',
+    service: 'packages_apps_Rekam',
+    permission: 'Direct HW encoder',
   },
 ] as const;
 
 export const SECURITY_ROWS: readonly SecurityRowSpec[] = [
   {
-    domain: 'Rule 0 architecture',
-    enforcement: 'Relaxed atomic guard',
-    detail:
-      'AOSP C/C++ call sites take minimal extern "C" shims into Rust; disabled paths perform no heap allocations and spawn no idle daemons.',
+    domain: 'Rule 0',
+    enforcement: 'Atomic zero-cost guard',
+    detail: 'Disabled Rust paths perform zero heap allocations and spawn no background daemons.',
   },
   {
-    domain: 'Capability & signing',
-    enforcement: 'Ed25519 · signature',
-    detail:
-      'yasvara-rootd verifies Ed25519 signatures with mount-namespace isolation; platform permissions cannot be granted via pm grant.',
+    domain: 'Capabilities',
+    enforcement: 'Ed25519 · Mount NS',
+    detail: 'Signature-verified root brokering; privileged permissions cannot be granted via pm grant.',
   },
   {
-    domain: 'Compiler & PGO',
+    domain: 'Optimization',
     enforcement: 'AutoFDO ETM · Full R8',
-    detail:
-      'CoreSight ETM hardware branch-trace profiles optimize libart, libhwui, and surfaceflinger alongside whole-program R8 Java optimization.',
+    detail: 'CoreSight ETM profiles accelerate libart, libhwui, and surfaceflinger alongside full R8.',
   },
   {
-    domain: 'Maintainer tooling',
+    domain: 'Tooling',
     enforcement: 'yv · kawal (Rust CLI)',
-    detail:
-      'yv performs CoW in-OS super kernel flashing with ELF DT_NEEDED guards; kawal audits kernel merges, DTB, KABI, and rawdump forensics.',
+    detail: 'CoW super flashing with ELF guards plus automated kernel KABI and rawdump audits.',
   },
 ] as const;
 
@@ -586,51 +759,51 @@ export const FALLBACK_DEVICES: readonly DeviceRelease[] = [
 
 export const FALLBACK_REPOS: readonly RepoEntry[] = [
   {
-    name: 'Yasvara/android_frameworks_libs_framefx',
+    name: 'framefx',
     branch: 'yasvara-17.0',
-    role: 'Vulkan/GLES hook: Lapis, Luwes, Kelir, Lepas',
+    role: 'Lapis · Luwes · Kelir · Lepas',
     detail: '',
     url: 'https://github.com/Yasvara/android_frameworks_libs_framefx',
   },
   {
-    name: 'Yasvara/android_packages_apps_Pentas',
+    name: 'Pentas',
     branch: 'yasvara-17.0',
-    role: 'In-game sidebar & Pantau NEON HUD',
+    role: 'Game sidebar & Pantau HUD',
     detail: '',
     url: 'https://github.com/Yasvara/android_packages_apps_Pentas',
   },
   {
-    name: 'Yasvara/android_packages_apps_Laras',
+    name: 'Laras',
     branch: 'yasvara-17.0',
-    role: 'Material 3 Expressive OKLab studio',
+    role: 'Material 3 OKLab studio',
     detail: '',
     url: 'https://github.com/Yasvara/android_packages_apps_Laras',
   },
   {
-    name: 'Yasvara/android_vendor_yasvara',
+    name: 'vendor_yasvara',
     branch: 'yasvara-17.0',
-    role: 'Rust core, AutoFDO ETM & R8 build infra',
+    role: 'Rust core · AutoFDO · R8',
     detail: '',
     url: 'https://github.com/Yasvara/android_vendor_yasvara',
   },
   {
-    name: 'Yasvara/android_hardware_xiaomi_thermal',
+    name: 'xiaomi_thermal',
     branch: 'yasvara-17.0',
-    role: 'MiThermalEngine Rust thermal & charging',
+    role: 'MiThermalEngine in Rust',
     detail: '',
     url: 'https://github.com/Yasvara/android_hardware_xiaomi_thermal',
   },
   {
-    name: 'Yasvara/yv',
+    name: 'yv',
     branch: 'main',
-    role: 'Rust ROM build, overlayfs & CoW flash CLI',
+    role: 'Build & CoW flash CLI',
     detail: '',
     url: 'https://github.com/Yasvara/yv',
   },
   {
-    name: 'Yasvara/kawal',
+    name: 'kawal',
     branch: 'main',
-    role: 'Rust kernel merge, KABI & rawdump audit CLI',
+    role: 'Kernel & KABI audit CLI',
     detail: '',
     url: 'https://github.com/Yasvara/kawal',
   },

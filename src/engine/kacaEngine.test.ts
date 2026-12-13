@@ -49,8 +49,9 @@ test('solveKacaUniforms produces distinct optical paths across all Kaca archetyp
   const liquid = solveKacaUniforms(KacaArchetype.LiquidRegular, light);
   assert.equal(liquid.shaderPath, KacaShaderPath.LiquidGlass);
   assert.equal(liquid.cornerExponent, 4.0);
-  assert.ok(liquid.refractionPx > 15);
-  assert.ok(liquid.rimIntensity > 0.7);
+  assert.ok(liquid.refractionPx >= 42);
+  assert.ok(liquid.blurRadiusPx >= 12 && liquid.blurRadiusPx <= 18);
+  assert.ok(liquid.rimIntensity >= 0.95);
 
   const prismatic = solveKacaUniforms(KacaArchetype.PrismaticCrown, light);
   assert.equal(prismatic.shaderPath, KacaShaderPath.LiquidGlass);
@@ -58,6 +59,8 @@ test('solveKacaUniforms produces distinct optical paths across all Kaca archetyp
 
   const clear = solveKacaUniforms(KacaArchetype.LiquidClear, light);
   assert.ok(clear.tintAlpha < liquid.tintAlpha);
+  assert.ok(clear.blurRadiusPx < liquid.blurRadiusPx);
+  assert.ok(clear.rimSharpMix > liquid.rimSharpMix);
   assert.ok(clear.rimIntensity >= liquid.rimIntensity);
 
   assert.equal(KACA_ARCHETYPE_SPECS.length, 7);

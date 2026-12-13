@@ -1,6 +1,8 @@
 import { defineConfig, Plugin } from 'vite';
 import fs from 'node:fs';
 import path from 'node:path';
+import { DOC_PAGES, DocPage } from './src/data/docsContent';
+import { buildDocSeoJsonLd, renderDocArticleInnerHtml } from './src/data/docsEngine';
 
 interface StaticRouteMeta {
   readonly slug: string;
@@ -80,6 +82,64 @@ function patchRouteHtml(baseHtml: string, route: StaticRouteMeta): string {
     );
 }
 
+function patchDocRouteHtml(baseHtml: string, page: DocPage, canonicalPath: string): string {
+  let html = patchRouteHtml(baseHtml, {
+    slug: `docs/${page.slug}`,
+    path: canonicalPath,
+    title: page.seoTitle,
+    description: page.description,
+  });
+
+  const keywordsAttr = escapeHtmlAttr(page.keywords.join(', '));
+  html = html.replace(
+    /(<meta\s+name="keywords"\s+content=")[^"]*(")/i,
+    `$1${keywordsAttr}$2`,
+  );
+
+  const jsonLd = JSON.stringify(buildDocSeoJsonLd(page));
+  const jsonLdTag = `<script id="yasvara-doc-jsonld" type="application/ld+json">${jsonLd}</script>`;
+  html = html.replace('</head>', `    ${jsonLdTag}\n  </head>`);
+
+  const articleHtml = renderDocArticleInnerHtml(page);
+  const ssrMarkup = `<div id="yasvara-docs" data-open="1" data-ssr="1"><div class="yv-docs-shell"><main class="yv-docs-main">${articleHtml}</main></div></div>`;
+  if (html.includes('<!-- DOCS_SSR_SLOT -->')) {
+    html = html.replace('<!-- DOCS_SSR_SLOT -->', ssrMarkup);
+  } else {
+    html = html.replace('</body>', `${ssrMarkup}\n  </body>`);
+  }
+  return html;
+}
+
+function buildSitemapXml(): string {
+  const today = '2026-12-13';
+  const entries: Array<{ loc: string; changefreq: string; priority: string }> = [
+    { loc: 'https://yasvara.github.io/', changefreq: 'weekly', priority: '1.0' },
+    { loc: 'https://yasvara.github.io/features/', changefreq: 'weekly', priority: '0.9' },
+    { loc: 'https://yasvara.github.io/devices/', changefreq: 'weekly', priority: '0.9' },
+    { loc: 'https://yasvara.github.io/wallpapers/', changefreq: 'weekly', priority: '0.8' },
+    { loc: 'https://yasvara.github.io/docs/', changefreq: 'weekly', priority: '0.95' },
+    ...DOC_PAGES.map((page) => ({
+      loc: `https://yasvara.github.io/docs/${page.slug}/`,
+      changefreq: 'weekly',
+      priority: '0.9',
+    })),
+    { loc: 'https://yasvara.github.io/team/', changefreq: 'monthly', priority: '0.7' },
+  ];
+
+  const urls = entries
+    .map(
+      (e) => `  <url>
+    <loc>${e.loc}</loc>
+    <lastmod>${today}</lastmod>
+    <changefreq>${e.changefreq}</changefreq>
+    <priority>${e.priority}</priority>
+  </url>`,
+    )
+    .join('\n');
+
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
+}
+
 function yasvaraStaticRoutes(): Plugin {
   let outDir = 'dist';
   return {
@@ -91,7 +151,14 @@ function yasvaraStaticRoutes(): Plugin {
       server.middlewares.use((req, _res, next) => {
         if (req.url) {
           const clean = req.url.split('?')[0].replace(/\/+$/, '').toLowerCase();
-          if (clean === '/features' || clean === '/devices' || clean === '/wallpapers' || clean === '/team') {
+          if (
+            clean === '/features' ||
+            clean === '/devices' ||
+            clean === '/wallpapers' ||
+            clean === '/team' ||
+            clean === '/docs' ||
+            clean.startsWith('/docs/')
+          ) {
             const qs = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
             req.url = `/index.html${qs}`;
           }
@@ -109,6 +176,31 @@ function yasvaraStaticRoutes(): Plugin {
         fs.mkdirSync(dir, { recursive: true });
         fs.writeFileSync(path.join(dir, 'index.html'), patchRouteHtml(baseHtml, route), 'utf8');
       }
+
+      // Static SEO pre-rendered HTML for /docs/ and every /docs/<slug>/
+      const docsRootDir = path.join(distRoot, 'docs');
+      fs.mkdirSync(docsRootDir, { recursive: true });
+      const defaultDoc = DOC_PAGES[0];
+      if (defaultDoc) {
+        fs.writeFileSync(
+          path.join(docsRootDir, 'index.html'),
+          patchDocRouteHtml(baseHtml, defaultDoc, '/docs/'),
+          'utf8',
+        );
+      }
+      for (const page of DOC_PAGES) {
+        const pageDir = path.join(docsRootDir, page.slug);
+        fs.mkdirSync(pageDir, { recursive: true });
+        fs.writeFileSync(
+          path.join(pageDir, 'index.html'),
+          patchDocRouteHtml(baseHtml, page, `/docs/${page.slug}/`),
+          'utf8',
+        );
+      }
+
+      // Emit up-to-date sitemap.xml covering all routes and documentation guides
+      fs.writeFileSync(path.join(distRoot, 'sitemap.xml'), buildSitemapXml(), 'utf8');
+
       // GitHub Pages SPA safety net for any unknown subpath
       fs.writeFileSync(path.join(distRoot, '404.html'), baseHtml, 'utf8');
     },

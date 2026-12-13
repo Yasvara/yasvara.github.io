@@ -2,24 +2,28 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildHitTargets, computePageLayout, hitTestLayout } from './layout';
 import { computeScrollChoreography, ScrollController } from './scroll';
-import { FALLBACK_REPOS, PageTab, parseTabFromPathname, TEAM_CREDITS } from '../data/content';
+import { FALLBACK_REPOS, PageTab, parseTabFromPathname, TEAM_CREDITS, TEAM_DONATE_LINKS } from '../data/content';
 
-test('parseTabFromPathname resolves Home, Features, Devices, and Team routes cleanly', () => {
+test('parseTabFromPathname resolves Home, Features, Devices, Wallpapers, Docs, and Team routes cleanly', () => {
   assert.equal(parseTabFromPathname('/'), 'home');
   assert.equal(parseTabFromPathname('/features'), 'features');
   assert.equal(parseTabFromPathname('/features/'), 'features');
   assert.equal(parseTabFromPathname('/devices/'), 'devices');
+  assert.equal(parseTabFromPathname('/wallpapers/'), 'wallpapers');
+  assert.equal(parseTabFromPathname('/docs'), 'docs');
+  assert.equal(parseTabFromPathname('/docs/'), 'docs');
+  assert.equal(parseTabFromPathname('/docs/pentas-gamespace/'), 'docs');
   assert.equal(parseTabFromPathname('/team/'), 'team');
   assert.equal(parseTabFromPathname('/unknown'), 'home');
 });
 
-test('computePageLayout produces strictly ordered non-overlapping layouts across all 4 tabs and viewports', () => {
+test('computePageLayout produces strictly ordered non-overlapping layouts across all tabs and viewports', () => {
   const viewports: readonly [number, number][] = [
     [1440, 900],
     [834, 1194],
     [390, 844],
   ];
-  const tabs: readonly PageTab[] = ['home', 'features', 'devices', 'team'];
+  const tabs: readonly PageTab[] = ['home', 'features', 'devices', 'docs', 'team'];
 
   for (const [w, h] of viewports) {
     for (const tab of tabs) {
@@ -27,9 +31,9 @@ test('computePageLayout produces strictly ordered non-overlapping layouts across
       const b = layout.bounds;
 
       assert.equal(layout.activeTab, tab);
-      if (tab === 'home') {
-        assert.equal(b.totalHeight, h, `${w}x${h} home fits cleanly in 1 full page`);
-        assert.ok(b.heroEnd === h, `${w}x${h} hero fills single viewport`);
+      if (tab === 'home' || tab === 'docs') {
+        assert.equal(b.totalHeight, h, `${w}x${h} ${tab} fits cleanly in 1 full page`);
+        assert.ok(b.heroEnd === h, `${w}x${h} ${tab} viewport span`);
       } else if (tab === 'features') {
         assert.ok(layout.featureSearch.searchBar.y > layout.pageHeader.endY, `${w}x${h} search after header`);
         assert.ok(b.archEnd > b.archStart, `${w}x${h} framefx stage range on features`);
@@ -38,15 +42,16 @@ test('computePageLayout produces strictly ordered non-overlapping layouts across
         assert.ok(b.securityStart > b.bentoEnd, `${w}x${h} security after bento`);
         assert.ok(b.footerStart >= b.securityEnd, `${w}x${h} features footer after security`);
       } else if (tab === 'devices') {
-        assert.equal(layout.lepasGames.rows.length, 7, `${w}x${h} all 7 Lepas 120 FPS table rows`);
+        assert.equal(layout.lepasGames.rows.length, 0, `${w}x${h} Lepas 120 FPS table lives in Docs, not Devices`);
         assert.ok(layout.releases.releaseCard.y > layout.pageHeader.endY, `${w}x${h} manifest card after header`);
         assert.ok(layout.releases.deviceCard.y > layout.releases.releaseCard.y + layout.releases.releaseCard.h, `${w}x${h} device cards after manifest`);
-        assert.ok(layout.lepasGames.headerY > layout.releases.deviceCard.y + layout.releases.deviceCard.h);
-        assert.ok(b.footerStart >= layout.lepasGames.endY, `${w}x${h} devices footer after lepas table`);
+        assert.ok(b.footerStart >= layout.releases.deviceCard.y + layout.releases.deviceCard.h, `${w}x${h} devices footer after supported devices`);
       } else if (tab === 'team') {
         assert.ok(layout.team.headerY > layout.pageHeader.endY, `${w}x${h} team after header`);
+        assert.equal(layout.team.donateCards.length, TEAM_DONATE_LINKS.length, `${w}x${h} all 4 donate cards rendered`);
+        assert.ok(layout.team.donateHeaderY > layout.team.card.y + layout.team.card.h, `${w}x${h} donate after maintainer`);
+        assert.ok(layout.team.creditsHeaderY > layout.team.donateEndY, `${w}x${h} credits after donate`);
         assert.equal(layout.team.creditRows.length, TEAM_CREDITS.length, `${w}x${h} all credits rendered`);
-        assert.ok(layout.team.creditsHeaderY > layout.team.card.y + layout.team.card.h, `${w}x${h} credits after maintainer`);
         assert.ok(layout.releases.reposHeaderY > layout.team.creditsEndY, `${w}x${h} repos after credits`);
         assert.ok(b.footerStart >= b.releasesEnd, `${w}x${h} team footer after repos`);
       }
@@ -205,64 +210,98 @@ test('hitTestLayout resolves nav tabs, feature search/chips, seed dots, and tab-
   );
   assert.equal(teamHit?.kind, 'team-github');
 
+  const checkDonateHit = (donateId: string, expectedUrl: string) => {
+    const idx = TEAM_DONATE_LINKS.findIndex((d) => d.id === donateId);
+    assert.ok(idx >= 0, `donate link ${donateId} should exist`);
+    const card = teamLayout.team.donateCards[idx];
+    const hit = hitTestLayout(
+      card.x + 36,
+      card.y + 36,
+      0,
+      teamLayout,
+      teamTargets,
+      false,
+      0,
+      false,
+      0,
+      false,
+      0,
+    );
+    assert.equal(hit?.kind, 'donate-card');
+    assert.equal(hit?.url, expectedUrl);
+  };
+
+  checkDonateHit('saweria', 'https://saweria.co/IRedDragonICY');
+  checkDonateHit('github-sponsors', 'https://github.com/sponsors/IRedDragonICY');
+  checkDonateHit('kofi', 'https://ko-fi.com/ireddragonicy');
+  checkDonateHit('paypal', 'https://paypal.me/IRedDragonICY');
+
+  assert.deepEqual(
+    teamLayout.team.creditGroups.map((g) => g.id),
+    ['upstream', 'root-hooking', 'integrity', 'keybox'],
+  );
   assert.deepEqual(
     TEAM_CREDITS.map((c) => c.id),
-    ['aosp', 'clo', 'lineageos', 'kernelsu', 'duck-toolbox', 'duck-detector', 'evoker', 'kowx712'],
+    [
+      'aosp',
+      'clo',
+      'lineageos',
+      'kernelsu',
+      'magisk',
+      'lsposed',
+      'vector',
+      'trickystore',
+      'teesimulator',
+      'duck-toolbox',
+      'duck-detector',
+      'evoker',
+      'kowx712',
+    ],
   );
   assert.equal(TEAM_CREDITS.find((c) => c.id === 'lineageos')?.role, 'Device Bringup');
-  assert.equal(TEAM_CREDITS.find((c) => c.id === 'kernelsu')?.url, 'https://github.com/tiann/KernelSU');
-  assert.equal(TEAM_CREDITS.find((c) => c.id === 'duck-toolbox')?.url, 'https://github.com/eltavine/Duck-ToolBox');
+  assert.equal(TEAM_CREDITS.find((c) => c.id === 'magisk')?.url, 'https://github.com/topjohnwu/Magisk');
+  assert.equal(TEAM_CREDITS.find((c) => c.id === 'vector')?.url, 'https://github.com/JingMatrix/Vector');
+  assert.equal(TEAM_CREDITS.find((c) => c.id === 'trickystore')?.url, 'https://github.com/5ec1cff/TrickyStore');
+  assert.equal(TEAM_CREDITS.find((c) => c.id === 'teesimulator')?.url, 'https://github.com/JingMatrix/TEESimulator');
 
-  const ksuRow = teamLayout.team.creditRows[3];
-  const ksuHit = hitTestLayout(
-    ksuRow.x + 40,
-    ksuRow.y + 24,
-    0,
-    teamLayout,
-    teamTargets,
-    false,
-    0,
-    false,
-    0,
-    false,
-    0,
-  );
-  assert.equal(ksuHit?.kind, 'credit-row');
-  assert.equal(ksuHit?.url, 'https://github.com/tiann/KernelSU');
+  // Verify each subsequent group header sits cleanly below the previous group's last row
+  for (let g = 1; g < teamLayout.team.creditGroups.length; g++) {
+    const prev = teamLayout.team.creditGroups[g - 1];
+    const curr = teamLayout.team.creditGroups[g];
+    const prevLastRow = teamLayout.team.creditRows[prev.startIndex + prev.count - 1];
+    assert.ok(
+      curr.headerY >= prevLastRow.y + prevLastRow.h + 16,
+      `group ${curr.id} header should sit cleanly below group ${prev.id}`,
+    );
+  }
 
-  const rkpRow = teamLayout.team.creditRows[4];
-  const rkpHit = hitTestLayout(
-    rkpRow.x + 40,
-    rkpRow.y + 24,
-    0,
-    teamLayout,
-    teamTargets,
-    false,
-    0,
-    false,
-    0,
-    false,
-    0,
-  );
-  assert.equal(rkpHit?.kind, 'credit-row');
-  assert.equal(rkpHit?.url, 'https://github.com/eltavine/Duck-ToolBox');
+  const checkCreditHit = (creditId: string, expectedUrl: string) => {
+    const idx = TEAM_CREDITS.findIndex((c) => c.id === creditId);
+    assert.ok(idx >= 0, `credit ${creditId} should exist`);
+    const row = teamLayout.team.creditRows[idx];
+    const hit = hitTestLayout(
+      row.x + 40,
+      row.y + 24,
+      0,
+      teamLayout,
+      teamTargets,
+      false,
+      0,
+      false,
+      0,
+      false,
+      0,
+    );
+    assert.equal(hit?.kind, 'credit-row');
+    assert.equal(hit?.url, expectedUrl);
+  };
 
-  const kowxRow = teamLayout.team.creditRows[7];
-  const kowxHit = hitTestLayout(
-    kowxRow.x + 40,
-    kowxRow.y + 24,
-    0,
-    teamLayout,
-    teamTargets,
-    false,
-    0,
-    false,
-    0,
-    false,
-    0,
-  );
-  assert.equal(kowxHit?.kind, 'credit-row');
-  assert.equal(kowxHit?.url, 'https://keybox.kowx712.cc/');
+  checkCreditHit('magisk', 'https://github.com/topjohnwu/Magisk');
+  checkCreditHit('vector', 'https://github.com/JingMatrix/Vector');
+  checkCreditHit('trickystore', 'https://github.com/5ec1cff/TrickyStore');
+  checkCreditHit('teesimulator', 'https://github.com/JingMatrix/TEESimulator');
+  checkCreditHit('duck-toolbox', 'https://github.com/eltavine/Duck-ToolBox');
+  checkCreditHit('kowx712', 'https://keybox.kowx712.cc/');
 
   // Footer Credits link resolves cleanly on Home
   const homeLayout = computePageLayout(1440, 900, FALLBACK_REPOS.length, 'home');
@@ -284,17 +323,30 @@ test('hitTestLayout resolves nav tabs, feature search/chips, seed dots, and tab-
   assert.equal(footerCreditHit?.kind, 'footer-credits');
 });
 
-test('mobile layout includes 5-tab floating bottom toolbar + squircle FAB within 15% sticky viewport cap', () => {
+test('mobile layout includes 6-tab full-width bottom nav on all tabs, 44px touch targets, single-row Features chips, and stays within 15% sticky cap', () => {
   const layout = computePageLayout(390, 844, FALLBACK_REPOS.length, 'home');
   assert.ok(layout.mobileToolbar !== null, 'mobile toolbar should exist at 390x844');
   const tb = layout.mobileToolbar!;
-  assert.equal(tb.tabs.length, 5);
+  assert.equal(tb.tabs.length, 6);
   assert.deepEqual(
     tb.tabs.map((t) => t.label),
-    ['Home', 'Core', 'Devices', 'Walls', 'Team'],
+    ['Home', 'Core', 'Devices', 'Walls', 'Docs', 'Team'],
   );
-  assert.ok(tb.fab.w >= 48 && tb.fab.h >= 48, 'FAB meets >= 48px touch target');
-  assert.ok(tb.pill.x >= 0 && tb.fab.x + tb.fab.w <= 390, 'toolbar + FAB stay inside viewport');
+  assert.equal(tb.fab, null, 'mobile nav omits colliding Play FAB so all 6 tabs span full width cleanly');
+  assert.equal(tb.pill.x, layout.contentX, 'bottom nav aligns to unified mobile left grid');
+  assert.equal(tb.pill.w, layout.contentW, 'bottom nav aligns to unified mobile right grid');
+  for (const t of tb.tabs) {
+    assert.ok(t.rect.w >= 52 && t.rect.h >= 44, `mobile tab ${t.label} meets comfortable touch target (${t.rect.w}x${t.rect.h})`);
+  }
+  assert.ok(layout.nav.modeToggle.w >= 44 && layout.nav.modeToggle.h >= 44, 'mobile theme toggle >= 44px');
+  assert.ok(layout.nav.glassToggle.w >= 44 && layout.nav.glassToggle.h >= 44, 'mobile appearance toggle >= 44px');
+  assert.equal(layout.hero.primaryCta.x, layout.contentX, 'Hero CTA aligns to mobile grid');
+  assert.equal(layout.hero.sandboxBtn.x, layout.contentX, 'Demo dock aligns to mobile grid');
+  assert.equal(
+    layout.hero.sandboxPentasBtn.x + layout.hero.sandboxPentasBtn.w,
+    layout.contentX + layout.contentW,
+    'Demo dock right edge aligns to mobile grid',
+  );
 
   const combinedStickyRatio = (layout.nav.pill.h + tb.pill.h) / 844;
   assert.ok(
@@ -320,12 +372,21 @@ test('mobile layout includes 5-tab floating bottom toolbar + squircle FAB within
   assert.equal(tabHit?.kind, 'nav-item');
   assert.equal(tabHit?.index, 1);
 
-  const fabHit = hitTestLayout(
-    tb.fab.x + tb.fab.w * 0.5,
-    tb.fab.y + tb.fab.h * 0.5,
+  // Mobile Nusantara seed swatches live cleanly inside the Appearance popover (only active when popover is open)
+  const firstSeed = layout.nav.seedDots[0];
+  assert.ok(firstSeed.rect.w >= 36 && firstSeed.rect.h >= 36, 'mobile popover seed swatch has comfortable touch target');
+  assert.ok(
+    firstSeed.rect.y >= layout.nav.glassMenu.y &&
+      firstSeed.rect.y + firstSeed.rect.h <= layout.nav.glassMenu.y + layout.nav.glassMenu.h,
+    'mobile seed swatches sit cleanly inside the Appearance popover',
+  );
+  const openPopoverTargets = buildHitTargets(layout, FALLBACK_REPOS, false, true);
+  const seedHit = hitTestLayout(
+    firstSeed.rect.x + firstSeed.rect.w * 0.5,
+    firstSeed.rect.y + firstSeed.rect.h * 0.5,
     0,
     layout,
-    targets,
+    openPopoverTargets,
     false,
     0,
     false,
@@ -333,7 +394,25 @@ test('mobile layout includes 5-tab floating bottom toolbar + squircle FAB within
     false,
     0,
   );
-  assert.equal(fabHit?.kind, 'sandbox-launch');
+  assert.equal(seedHit?.kind, 'seed-dot');
+  assert.equal(seedHit?.seedId, firstSeed.id);
+
+  // Features mobile: full-width bottom dock (no FAB truncation), single-row category chips, Lapis title visible above dock
+  const featuresLayout = computePageLayout(390, 844, FALLBACK_REPOS.length, 'features');
+  const ftb = featuresLayout.mobileToolbar!;
+  assert.equal(ftb.fab, null, 'Features mobile toolbar spans full width with no colliding FAB');
+  assert.equal(ftb.pill.w, featuresLayout.contentW);
+  const fChips = featuresLayout.featureSearch.chips;
+  assert.equal(
+    fChips[0].rect.y,
+    fChips[fChips.length - 1].rect.y,
+    'all 5 Features filter chips fit on ONE clean row on 390px mobile',
+  );
+  const archTopY = featuresLayout.bounds.archStart + featuresLayout.archStage.leftPanel.y;
+  assert.ok(
+    archTopY + 80 < ftb.pill.y,
+    `Lapis title & summary (${archTopY}) must sit clearly above bottom nav (${ftb.pill.y})`,
+  );
 
   const desktop = computePageLayout(1440, 900, FALLBACK_REPOS.length, 'home');
   assert.equal(desktop.mobileToolbar, null);
@@ -467,6 +546,49 @@ test('Devices tab and DeviceDownloadModal compute non-overlapping ZIP and 8-imag
     assert.equal(outsideHit?.kind, 'device-modal-backdrop');
   }
 });
+
+test('Wallpapers tab defaults to Explore endless grid (4/3/2 columns) and switches cleanly to Studio with non-overlapping hit targets', () => {
+  const expectedCols: readonly [number, number, number][] = [
+    [1440, 900, 4],
+    [834, 1194, 3],
+    [390, 844, 2],
+  ];
+
+  for (const [w, h, cols] of expectedCols) {
+    const exploreLayout = computePageLayout(w, h, FALLBACK_REPOS.length, 'wallpapers', false, 0, 'expressive', 'explore', 12);
+    const we = exploreLayout.wallpaperExplore;
+    assert.equal(we.columns, cols, `${w}x${h} explore grid column count`);
+    assert.equal(we.modeTabs.length, 2, `${w}x${h} Explore | Studio mode tabs`);
+    assert.equal(we.filterChips.length, 5, `${w}x${h} 5 filter chips`);
+    assert.equal(we.cards.length, 12, `${w}x${h} 12 initial endless cards`);
+    assert.ok(we.loadMoreBtn.y > we.cards[11].y + we.cards[11].h, `${w}x${h} Load More sits below cards`);
+    assert.ok(exploreLayout.bounds.footerStart >= we.sectionEnd, `${w}x${h} footer sits below Explore grid`);
+
+    const exploreTargets = buildHitTargets(exploreLayout, FALLBACK_REPOS, false, false, false, 'zip', 'themes', 'explore');
+    const card0 = we.cards[0];
+    const cardHit = hitTestLayout(card0.x + 24, card0.y + 24, 0, exploreLayout, exploreTargets, false, 0, false, 0, false, 0);
+    assert.equal(cardHit?.kind, 'wp-feed-card');
+    assert.equal(cardHit?.index, 0);
+
+    const studioTab = we.modeTabs[1];
+    const modeHit = hitTestLayout(studioTab.x + 16, studioTab.y + 12, 0, exploreLayout, exploreTargets, false, 0, false, 0, false, 0);
+    assert.equal(modeHit?.kind, 'wp-view-mode');
+    assert.equal(modeHit?.index, 1);
+
+    // Studio mode exposes full Studio controls + 6 theme cards below the mode switcher
+    const studioLayout = computePageLayout(w, h, FALLBACK_REPOS.length, 'wallpapers', false, 0, 'paper', 'studio', 12);
+    assert.equal(studioLayout.wallpaperStudio.themeCards.length, 6, `${w}x${h} Paper engine now has 6 theme cards`);
+    assert.ok(
+      studioLayout.wallpaperStudio.sectionTop > studioLayout.wallpaperExplore.modeBar.y + studioLayout.wallpaperExplore.modeBar.h,
+      `${w}x${h} Studio starts cleanly below mode bar`,
+    );
+    const studioTargets = buildHitTargets(studioLayout, FALLBACK_REPOS, false, false, false, 'zip', 'themes', 'studio');
+    const dlBtn = studioLayout.wallpaperStudio.downloadBtn;
+    const dlHit = hitTestLayout(dlBtn.x + 20, dlBtn.y + 16, 0, studioLayout, studioTargets, false, 0, false, 0, false, 0);
+    assert.equal(dlHit?.kind, 'wp-download-png');
+  }
+});
+
 
 
 

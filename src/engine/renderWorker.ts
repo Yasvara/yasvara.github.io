@@ -26,6 +26,9 @@ export type MainToWorkerMsg =
       autostart: boolean;
       baseUrl: string;
       initialTab?: PageTab;
+      initialSeed?: SeedId;
+      initialMode?: ThemeMode;
+      initialGlass?: KacaArchetype;
       initialPrefs?: Record<string, Record<string, unknown>>;
       initialWallpaper?: string;
     }
@@ -69,8 +72,9 @@ export type WorkerToMainMsg =
   | { type: 'openUrl'; url: string }
   | { type: 'copyText'; text: string }
   | { type: 'themeColor'; rgb: string }
+  | { type: 'persistTheme'; seed: SeedId; mode: ThemeMode; glass: KacaArchetype }
   | { type: 'routeChange'; tab: PageTab }
-  | { type: 'startupStage'; stage: 'kernel' | 'webgl' | 'fonts' | 'ready' }
+  | { type: 'startupStage'; stage: 'kernel' | 'webgl' | 'shaders' | 'fonts' | 'ready' }
   | { type: 'state'; dataset: Record<string, string>; state: Record<string, unknown> }
   | { type: 'persistPrefs'; appId: string; entries: Record<string, unknown> }
   | { type: 'persistWallpaper'; serialized: string }
@@ -112,6 +116,9 @@ self.onmessage = (e: MessageEvent<MainToWorkerMsg>) => {
           autostart: msg.autostart,
           baseUrl: msg.baseUrl,
           initialTab: msg.initialTab,
+          initialSeed: msg.initialSeed,
+          initialMode: msg.initialMode,
+          initialGlass: msg.initialGlass,
           initialWallpaper: msg.initialWallpaper,
           thread: 'worker',
           onStartupStage: (stage) => post({ type: 'startupStage', stage }),
@@ -119,6 +126,7 @@ self.onmessage = (e: MessageEvent<MainToWorkerMsg>) => {
           onOpenUrl: (url) => post({ type: 'openUrl', url }),
           onCopyText: (text) => post({ type: 'copyText', text }),
           onThemeColor: (rgb) => post({ type: 'themeColor', rgb }),
+          onPersistTheme: (seed, mode, glass) => post({ type: 'persistTheme', seed, mode, glass }),
           onRouteChange: (tab) => post({ type: 'routeChange', tab }),
           onPersistWallpaper: (serialized) => post({ type: 'persistWallpaper', serialized }),
           onDownloadPng: (filename, width, height, pixels) => {

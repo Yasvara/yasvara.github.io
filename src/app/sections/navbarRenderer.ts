@@ -102,55 +102,57 @@ export function pushFloatingNavbarShell(ctx: YasvaraRenderContext, state: Navbar
     }
   }
 
-  // Material 3 Expressive Seed Swatches (circle <-> 8-lobe M3 Scalloped Cookie)
-  for (let i = 0; i < nav.seedDots.length; i++) {
-    const dot = nav.seedDots[i];
-    const spec = YASVARA_SEEDS[i];
-    const m = clamp(state.seedMorphValues[i] ?? (spec.id === p.seed ? 1 : 0), 0, 1);
-    const hover = ctx.getHover(`seed-${dot.id}`);
+  // Desktop & Tablet: Material 3 Expressive Seed Swatches live in the top floating bar
+  if (!nav.compact) {
+    for (let i = 0; i < nav.seedDots.length; i++) {
+      const dot = nav.seedDots[i];
+      const spec = YASVARA_SEEDS[i];
+      const m = clamp(state.seedMorphValues[i] ?? (spec.id === p.seed ? 1 : 0), 0, 1);
+      const hover = ctx.getHover(`seed-${dot.id}`);
 
-    const restShrink = nav.compact ? lerp(5, 3, hover) : lerp(4.5, 2.5, hover);
-    const shrink = lerp(restShrink, 0, m);
-    const sx = dot.rect.x + shrink;
-    const sy = dot.rect.y + shrink;
-    const sw = dot.rect.w - shrink * 2;
-    const sh = dot.rect.h - shrink * 2;
+      const restShrink = lerp(4.5, 2.5, hover);
+      const shrink = lerp(restShrink, 0, m);
+      const sx = dot.rect.x + shrink;
+      const sy = dot.rect.y + shrink;
+      const sw = dot.rect.w - shrink * 2;
+      const sh = dot.rect.h - shrink * 2;
 
-    if (m > 0.02) {
-      ctx.sdf.push({
-        x: sx,
-        y: sy,
-        w: sw,
-        h: sh,
-        shapeType: SdfShapeType.ExpressiveMorph,
-        morphFactor: m * 2.0,
-        fill: spec.swatch,
-      });
-      if (m > 0.15) {
-        ctx.sdf.pushIcon(
-          SdfIconId.Check,
-          dot.rect.x + dot.rect.w * 0.5,
-          dot.rect.y + dot.rect.h * 0.5,
-          11 * lerp(0.65, 1.0, m),
-          [1, 1, 1, 0.96 * m],
-          0,
-          undefined,
-          false,
-        );
+      if (m > 0.02) {
+        ctx.sdf.push({
+          x: sx,
+          y: sy,
+          w: sw,
+          h: sh,
+          shapeType: SdfShapeType.ExpressiveMorph,
+          morphFactor: m * 2.0,
+          fill: spec.swatch,
+        });
+        if (m > 0.15) {
+          ctx.sdf.pushIcon(
+            SdfIconId.Check,
+            dot.rect.x + dot.rect.w * 0.5,
+            dot.rect.y + dot.rect.h * 0.5,
+            11 * lerp(0.65, 1.0, m),
+            [1, 1, 1, 0.96 * m],
+            0,
+            undefined,
+            false,
+          );
+        }
+      } else {
+        ctx.sdf.push({
+          x: sx,
+          y: sy,
+          w: sw,
+          h: sh,
+          radius: sw * 0.5,
+          fill: spec.swatch,
+        });
       }
-    } else {
-      ctx.sdf.push({
-        x: sx,
-        y: sy,
-        w: sw,
-        h: sh,
-        radius: sw * 0.5,
-        fill: spec.swatch,
-      });
     }
   }
 
-  // Mobile M3 Expressive Floating Bottom Toolbar + Squircle FAB
+  // Mobile M3 Expressive Floating Bottom Navigation Bar (animated SDF icons + crisp short labels)
   const tb = ctx.layout.mobileToolbar;
   if (tb && !ctx.isAnyModalOpen) {
     const shadowCol = withAlpha(p.scrim, p.mode === 'light' ? 0.14 : 0.36);
@@ -173,8 +175,8 @@ export function pushFloatingNavbarShell(ctx: YasvaraRenderContext, state: Navbar
       borderWidth: 1.0,
       fill:
         p.mode === 'light'
-          ? withAlpha(p.surfaceContainerLowest, 0.92)
-          : withAlpha(p.surfaceContainerHigh, 0.92),
+          ? withAlpha(p.surfaceContainerLowest, 0.94)
+          : withAlpha(p.surfaceContainerHigh, 0.94),
       stroke: withAlpha(p.outlineVariant, 0.72),
       glass: 0.78,
     });
@@ -187,60 +189,83 @@ export function pushFloatingNavbarShell(ctx: YasvaraRenderContext, state: Navbar
         0,
         {
           fill: p.primaryContainer,
-          stroke: withAlpha(p.primary, 0.38),
+          stroke: withAlpha(p.primary, 0.36),
           borderWidth: 1,
-          glass: 0.35,
+          glass: 0.32,
           maxStretchPx: 110,
           interactiveId: `mobile-tb-${activeTabIdx}`,
         },
       );
     }
 
+    const mobileTabIcons: readonly SdfIconId[] = [
+      SdfIconId.Emblem,
+      SdfIconId.RustGear,
+      SdfIconId.PhoneOutline,
+      SdfIconId.Glass,
+      SdfIconId.Copy,
+      SdfIconId.GitHub,
+    ];
+
     for (let i = 0; i < tb.tabs.length; i++) {
       const tab = tb.tabs[i];
       const isAct = i === activeTabIdx;
+      const iconId = mobileTabIcons[i] ?? SdfIconId.Emblem;
+      const tabCol = isAct ? p.onPrimaryContainer : withAlpha(p.onSurface, 0.82);
+      const cx = tab.rect.x + tab.rect.w * 0.5;
+      ctx.pushAnimatedIcon(
+        iconId,
+        cx,
+        tab.rect.y + 15,
+        isAct ? 15.5 : 14,
+        isAct ? p.primary : withAlpha(p.onSurfaceVariant, 0.92),
+        `mobile-tb-${i}`,
+        { extraHover: isAct ? 0.35 : 0, adaptive: false },
+      );
       ctx.text.drawText(
         tab.label,
-        tab.rect.x + tab.rect.w * 0.5,
-        tab.rect.y + (tab.rect.h - 12) * 0.5,
-        { family: 'sans', weight: isAct ? 700 : 600, size: 12 },
-        isAct ? p.onPrimaryContainer : p.onSurface,
+        cx,
+        tab.rect.y + 27,
+        { family: 'sans', weight: isAct ? 700 : 500, size: 10.5 },
+        tabCol,
         'center',
-        tab.rect.w - 4,
+        tab.rect.w - 2,
       );
     }
 
-    const fabHover = ctx.getHover('mobile-fab');
-    const fabR = lerp(18, 27, fabHover);
-    ctx.sdf.push({
-      x: tb.fab.x + 1,
-      y: tb.fab.y + 4,
-      w: tb.fab.w - 2,
-      h: tb.fab.h,
-      radius: fabR,
-      fill: shadowCol,
-    });
-    ctx.pushInteractivePill(
-      'mobile-fab',
-      tb.fab.x,
-      tb.fab.y,
-      tb.fab.w,
-      tb.fab.h,
-      fabR,
-      p.primary,
-      undefined,
-      0,
-      0.3,
-    );
-    ctx.pushAnimatedIcon(
-      SdfIconId.Play,
-      tb.fab.x + tb.fab.w * 0.5 + 1.5,
-      tb.fab.y + tb.fab.h * 0.5,
-      16,
-      p.onPrimary,
-      'mobile-fab',
-      { adaptive: false },
-    );
+    if (tb.fab) {
+      const fabHover = ctx.getHover('mobile-fab');
+      const fabR = lerp(18, 27, fabHover);
+      ctx.sdf.push({
+        x: tb.fab.x + 1,
+        y: tb.fab.y + 4,
+        w: tb.fab.w - 2,
+        h: tb.fab.h,
+        radius: fabR,
+        fill: shadowCol,
+      });
+      ctx.pushInteractivePill(
+        'mobile-fab',
+        tb.fab.x,
+        tb.fab.y,
+        tb.fab.w,
+        tb.fab.h,
+        fabR,
+        p.primary,
+        undefined,
+        0,
+        0.3,
+      );
+      ctx.pushAnimatedIcon(
+        SdfIconId.Play,
+        tb.fab.x + tb.fab.w * 0.5 + 1.5,
+        tb.fab.y + tb.fab.h * 0.5,
+        16,
+        p.onPrimary,
+        'mobile-fab',
+        { adaptive: false },
+      );
+    }
   }
 }
 
@@ -292,7 +317,7 @@ export function pushFloatingNavbarControls(ctx: YasvaraRenderContext, state: Nav
     textShiftX,
   );
 
-  // Live Kaca Glass Archetype Selector Pill
+  // Live Kaca Glass / Appearance Selector Pill
   const gt = nav.glassToggle;
   const gHover = ctx.getHover('glass-toggle');
   const gOpenT = clamp(state.glassMenuValue, 0, 1);
@@ -314,7 +339,7 @@ export function pushFloatingNavbarControls(ctx: YasvaraRenderContext, state: Nav
       SdfIconId.Glass,
       gt.x + gt.w * 0.5,
       gt.y + gt.h * 0.5,
-      18,
+      19,
       lerpRgba(p.primary, p.onPrimaryContainer, gOpenT),
       'glass-toggle',
       { extraHover: gOpenT * 0.75 },
@@ -350,7 +375,7 @@ export function pushFloatingNavbarControls(ctx: YasvaraRenderContext, state: Nav
     mt.y,
     mt.w,
     mt.h,
-    lerp(13, mt.h * 0.5, mHover),
+    lerp(14, mt.h * 0.5, mHover),
     lerpRgba(p.surfaceContainerHigh, p.primaryContainer, mHover),
   );
   const modeHoverShift = mHover * (p.mode === 'dark' ? -0.16 : 0.16);
@@ -358,7 +383,7 @@ export function pushFloatingNavbarControls(ctx: YasvaraRenderContext, state: Nav
     SdfIconId.SunMoon,
     mt.x + mt.w * 0.5,
     mt.y + mt.h * 0.5,
-    18,
+    19,
     p.primary,
     'mode-toggle',
     { customParam: clamp(state.modeIconValue + modeHoverShift, 0, 1) },
@@ -398,20 +423,34 @@ export function pushGlassPopoverMenu(ctx: YasvaraRenderContext, glassMenuValue: 
     stroke: withAlpha(p.outlineVariant, 0.58 * t),
     glass: 1.0 * t,
   });
+  // Soft inner surface veil keeps liquid glass caustic rims intact while guaranteeing crisp menu legibility
+  if (ctx.kacaArchetype > KacaArchetype.StockAosp) {
+    ctx.sdf.push({
+      x: mx + 1.5,
+      y: my + 1.5,
+      w: Math.max(0, mw - 3),
+      h: Math.max(0, mh - 3),
+      radius: Math.max(0, 22 * scale - 1.5),
+      fill: withAlpha(
+        p.mode === 'light' ? p.surfaceContainerLowest : p.surfaceContainer,
+        (p.mode === 'light' ? 0.76 : 0.78) * t,
+      ),
+    });
+  }
 
   const dxOff = mx - gm.x;
   const dyOff = my - gm.y;
 
   ctx.sdf.pushIcon(SdfIconId.Glass, gm.x + dxOff + 24, my + 24, 16, withAlpha(p.primary, t));
   ctx.text.drawText(
-    'Kaca Glass',
+    nav.compact ? 'Appearance' : 'Kaca Glass',
     gm.x + dxOff + 38,
     my + 17,
     { family: 'sans', weight: 700, size: 13.5 },
     withAlpha(p.onSurface, t),
   );
   ctx.text.drawText(
-    'theme-core',
+    nav.compact ? 'Seeds · Glass' : 'theme-core',
     mx + mw - 16,
     my + 19,
     FONT_MONO_SM,
@@ -425,6 +464,66 @@ export function pushGlassPopoverMenu(ctx: YasvaraRenderContext, glassMenuValue: 
     h: 1,
     fill: withAlpha(p.outlineVariant, 0.42 * t),
   });
+
+  // Mobile Appearance Popover: Spacious 38px Nusantara Seed Swatch Cookies + labels
+  if (nav.compact) {
+    for (let i = 0; i < nav.seedDots.length; i++) {
+      const dot = nav.seedDots[i];
+      const spec = YASVARA_SEEDS[i];
+      const selected = spec.id === p.seed;
+      const hover = ctx.getHover(`seed-${dot.id}`);
+      const sx = dot.rect.x + dxOff;
+      const sy = dot.rect.y + dyOff;
+      const sw = dot.rect.w * scale;
+      const sh = dot.rect.h * scale;
+      const shrink = selected ? 0 : lerp(4, 1.5, hover);
+      if (selected) {
+        ctx.sdf.push({
+          x: sx + shrink,
+          y: sy + shrink,
+          w: sw - shrink * 2,
+          h: sh - shrink * 2,
+          shapeType: SdfShapeType.ExpressiveMorph,
+          morphFactor: 2.0,
+          fill: withAlpha(spec.swatch, t),
+        });
+        ctx.sdf.pushIcon(
+          SdfIconId.Check,
+          sx + sw * 0.5,
+          sy + sh * 0.5,
+          13,
+          [1, 1, 1, 0.96 * t],
+          0,
+          undefined,
+          false,
+        );
+      } else {
+        ctx.sdf.push({
+          x: sx + shrink,
+          y: sy + shrink,
+          w: sw - shrink * 2,
+          h: sh - shrink * 2,
+          radius: (sw - shrink * 2) * 0.5,
+          fill: withAlpha(spec.swatch, t),
+        });
+      }
+      ctx.text.drawText(
+        spec.label,
+        sx + sw * 0.5,
+        sy + sh + 5,
+        { family: 'mono', weight: selected ? 600 : 500, size: 10.5 },
+        withAlpha(selected ? p.primary : p.onSurfaceVariant, t),
+        'center',
+      );
+    }
+    ctx.sdf.push({
+      x: mx + 12,
+      y: my + 114,
+      w: mw - 24,
+      h: 1,
+      fill: withAlpha(p.outlineVariant, 0.36 * t),
+    });
+  }
 
   for (let i = 0; i < nav.glassOptions.length; i++) {
     const opt = nav.glassOptions[i];

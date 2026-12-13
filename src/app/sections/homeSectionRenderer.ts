@@ -27,6 +27,8 @@ export interface HomeHeroRenderState {
   readonly aospWidgetState: AospWidgetState;
   readonly rustWidgetValue: number;
   readonly framefxWidgetValue: number;
+  readonly kacaSharpTex: WebGLTexture | null;
+  readonly kacaBlurTex: WebGLTexture | null;
 }
 
 export interface HomeHeroRenderResult {
@@ -59,22 +61,28 @@ export function renderHomeHeroSection(
 
   const heroTitleHover = ctx.getHover('hero-title');
   const heroTitleBounce = clamp(state.heroTitleBounceValue, -0.3, 1.35);
-  const drawCalls = state.heroDoodle.render(
-    doodleBounds,
-    headStyle.size,
-    ctx.viewportW,
-    ctx.viewportH,
-    state.heroDoodleState.spinAngle,
-    state.heroDoodleState.wavePhase,
-    state.heroDoodleMorphValue,
-    heroTitleHover,
-    state.heroDoodleState.pulseAge,
-    state.heroDoodleState.pulseOriginX,
-    state.heroDoodleState.pulseOriginY,
-    state.heroDoodleState.cursorNormX,
-    state.heroDoodleState.cursorNormY,
-    p,
-  );
+  const drawCalls =
+    bp === 'mobile'
+      ? 0
+      : state.heroDoodle.render(
+          doodleBounds,
+          headStyle.size,
+          ctx.viewportW,
+          ctx.viewportH,
+          state.heroDoodleState.spinAngle,
+          state.heroDoodleState.wavePhase,
+          state.heroDoodleMorphValue,
+          heroTitleHover,
+          state.heroDoodleState.pulseAge,
+          state.heroDoodleState.pulseOriginX,
+          state.heroDoodleState.pulseOriginY,
+          state.heroDoodleState.cursorNormX,
+          state.heroDoodleState.cursorNormY,
+          p,
+          ctx.kacaArchetype,
+          state.kacaSharpTex,
+          state.kacaBlurTex,
+        );
 
   ctx.drawYasvaraWordmark(
     hx,
@@ -94,17 +102,17 @@ export function renderHomeHeroSection(
     hx,
     subY,
     hl.w,
-    { family: 'sans', weight: 400, size: bp === 'mobile' ? 14 : 16.5 },
-    p.onSurfaceVariant,
-    bp === 'mobile' ? 1.48 : 1.58,
+    { family: 'sans', weight: bp === 'mobile' ? 400 : 400, size: bp === 'mobile' ? 14 : 16.5 },
+    bp === 'mobile' ? lerpRgba(p.onSurface, p.onSurfaceVariant, 0.34) : p.onSurfaceVariant,
+    bp === 'mobile' ? 1.46 : 1.58,
     4,
   );
 
-  // M3 Expressive Connected CTA Button Group
+  // M3 Expressive CTA Group (clean individual pills on mobile, connected seam on desktop/tablet)
   const pCta = ctx.layout.hero.primaryCta;
   const h1 = ctx.getHover('hero-download');
-  const pOuter = lerp(pCta.h * 0.5, 16, h1);
-  const pInner = lerp(8, 16, h1);
+  const pOuter = bp === 'mobile' ? 16 : lerp(pCta.h * 0.5, 16, h1);
+  const pInner = bp === 'mobile' ? 16 : lerp(8, 16, h1);
   ctx.pushInteractiveCorners(
     'hero-download',
     pCta.x,
@@ -136,8 +144,8 @@ export function renderHomeHeroSection(
 
   const sCta = ctx.layout.hero.secondaryCta;
   const h2 = ctx.getHover('hero-github');
-  const sOuter = lerp(sCta.h * 0.5, 16, h2);
-  const sInner = lerp(8, 16, h2);
+  const sOuter = bp === 'mobile' ? 16 : lerp(sCta.h * 0.5, 16, h2);
+  const sInner = bp === 'mobile' ? 16 : lerp(8, 16, h2);
   ctx.pushInteractiveCorners(
     'hero-github',
     sCta.x,
@@ -402,7 +410,7 @@ export function renderHomeHeroSection(
   for (let i = 0; i < demoButtons.length; i++) {
     const btn = demoButtons[i];
     const r = btn.rect;
-    const innerR = lerp(dockInnerR, 14, btn.hover);
+    const innerR = bp === 'mobile' ? dockOuterR : lerp(dockInnerR, 14, btn.hover);
     ctx.pushInteractiveCorners(
       btn.id,
       r.x,

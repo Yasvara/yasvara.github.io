@@ -108,13 +108,13 @@ export function renderFeatureSearchSection(
           ? '| Type to filter features...'
           : 'Type to filter features...'
         : bp === 'mobile'
-          ? 'Search Lapis, Luwes, 120 FPS, Rust...'
+          ? 'Search features...'
           : 'Search features (Lapis, Luwes, Lepas 120 FPS, Rust, Nada, Saring...)';
       ctx.text.drawText(
         placeholder,
         textX,
         textY,
-        { family: 'sans', weight: 400, size: 14.5 },
+        { family: 'sans', weight: 400, size: bp === 'mobile' ? 14 : 14.5 },
         withAlpha(p.onSurfaceVariant, 0.78),
         'left',
         textMaxW,
@@ -165,10 +165,11 @@ export function renderFeatureSearchSection(
       ctx.text.drawText(
         chip.label,
         chip.rect.x + chip.rect.w * 0.5,
-        cy + Math.round((chip.rect.h - 13) * 0.5),
-        { family: 'sans', weight: selected ? 600 : 500, size: 13 },
+        cy + Math.round((chip.rect.h - (bp === 'mobile' ? 12 : 13)) * 0.5),
+        { family: 'sans', weight: selected ? 600 : 500, size: bp === 'mobile' ? 12 : 13 },
         selected ? p.onPrimary : lerpRgba(p.onSurfaceVariant, p.onSurface, cHover),
         'center',
+        chip.rect.w - 6,
       );
     }
   }

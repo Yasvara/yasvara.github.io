@@ -1,12 +1,21 @@
-import { YasvaraApp } from '../app/YasvaraApp';
+import { DocsOverlayController } from '../app/docsOverlay';
+import type { YasvaraApp } from '../app/YasvaraApp';
 import type { SandboxAppId } from '../app/sandboxState';
 import { getNavItemByTab, PageTab, parseTabFromPathname } from '../data/content';
+import { parseDocsSlugFromPathname } from '../data/docsEngine';
 import type { FeatureCategoryFilter } from '../data/featureSearch';
 import { resolveBrowserCompat } from './browserCompat';
 import type { KacaArchetype } from './kacaEngine';
 import { SeedId, ThemeMode } from './m3Color';
 import type { MainToWorkerMsg, WorkerToMainMsg } from './renderWorker';
 import { attachStartupOverlay } from './startupLoader';
+import {
+  applyLoaderThemeVarsToDocument,
+  parsePersistedTheme,
+  PersistedThemePrefs,
+  serializePersistedTheme,
+  THEME_STORAGE_KEY,
+} from './themeStorage';
 import type {
   WallpaperEngineId,
   WallpaperInspectorTab,
@@ -40,6 +49,8 @@ declare global {
       applyWallpaperToSite: () => void;
       resetSiteWallpaper: () => void;
       downloadWallpaperPng: () => void;
+      openDocs: (slug?: string) => void;
+      openDocsSearch: (query?: string) => void;
       getState: () => Record<string, unknown>;
     };
   }
@@ -69,6 +80,25 @@ function readPersistedWallpaper(): string {
     return window.localStorage.getItem(WALLPAPER_STORAGE_KEY) ?? '';
   } catch {
     return '';
+  }
+}
+
+function readPersistedTheme(): PersistedThemePrefs {
+  const prefersDark = Boolean(window.matchMedia?.('(prefers-color-scheme: dark)')?.matches);
+  try {
+    return parsePersistedTheme(window.localStorage.getItem(THEME_STORAGE_KEY), prefersDark);
+  } catch {
+    return parsePersistedTheme(null, prefersDark);
+  }
+}
+
+function savePersistedTheme(seed: SeedId, mode: ThemeMode, glass: KacaArchetype): void {
+  const prefs: PersistedThemePrefs = { seed, mode, glass };
+  applyLoaderThemeVarsToDocument(document, prefs);
+  try {
+    window.localStorage.setItem(THEME_STORAGE_KEY, serializePersistedTheme(prefs));
+  } catch {
+    // Ignore storage write errors
   }
 }
 
@@ -198,7 +228,10 @@ function replaceNeuteredCanvas(oldCanvas: HTMLCanvasElement): HTMLCanvasElement 
  */
 export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
   let activeCanvas = initialCanvas;
+  const initialTheme = readPersistedTheme();
+  applyLoaderThemeVarsToDocument(document, initialTheme);
   const loader = attachStartupOverlay(document);
+  loader.advance('worker');
   const params = new URLSearchParams(window.location.search);
   const forceMain = params.get('thread') === 'main';
   const forceWorker = params.get('thread') === 'worker';
@@ -206,7 +239,22 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
   const reducedMotion = Boolean(mq?.matches);
   const autostart = params.get('autostart') === '1' || reducedMotion;
   const initialTab = parseTabFromPathname(window.location.pathname);
-  applyRouteMeta(initialTab, false);
+
+  const docsOverlay = new DocsOverlayController({
+    onCopyText: copyToClipboard,
+  });
+
+  const syncDocsForTab = (tab: PageTab, pushHistory: boolean, explicitSlug?: string): void => {
+    if (tab === 'docs') {
+      const slug = explicitSlug ?? parseDocsSlugFromPathname(window.location.pathname);
+      docsOverlay.setVisible(true, slug, pushHistory);
+    } else {
+      docsOverlay.setVisible(false);
+      applyRouteMeta(tab, pushHistory);
+    }
+  };
+
+  syncDocsForTab(initialTab, false);
 
   const viteBase = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
   const baseUrl = new URL(viteBase, window.location.origin).href;
@@ -228,6 +276,8 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
 
   let worker: Worker | null = null;
   let mainApp: YasvaraApp | null = null;
+  let mainBootPending = false;
+  let pendingMainQueue: MainToWorkerMsg[] = [];
   let mirroredState: Record<string, unknown> = {
     thread: compat.useRenderWorker ? 'worker' : 'main',
     browserFamily: compat.browserFamily,
@@ -242,7 +292,12 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
       worker.postMessage(msg);
       return;
     }
-    if (!mainApp) return;
+    if (!mainApp) {
+      if (mainBootPending && msg.type !== 'pointermove') {
+        pendingMainQueue.push(msg);
+      }
+      return;
+    }
     switch (msg.type) {
       case 'resize':
         mainApp.setViewport(msg.viewportW, msg.viewportH, msg.dpr);
@@ -484,7 +539,8 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
   };
 
   const bootMainThread = (needsCanvasReplacement: boolean): void => {
-    if (disposed || mainApp) return;
+    if (disposed || mainApp || mainBootPending) return;
+    mainBootPending = true;
     if (workerWatchdog !== null) {
       window.clearTimeout(workerWatchdog);
       workerWatchdog = null;
@@ -499,44 +555,60 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
       attachCanvasListeners(activeCanvas);
       refreshCachedRect();
     }
-    try {
-      mainApp = new YasvaraApp({
-        canvas: activeCanvas,
-        viewportW: window.innerWidth,
-        viewportH: window.innerHeight,
-        dpr: Math.min(window.devicePixelRatio || 1, compat.maxDpr),
-        reducedMotion,
-        autostart,
-        baseUrl,
-        initialTab,
-        initialWallpaper: readPersistedWallpaper(),
-        thread: 'main',
-        onStartupStage: (stage) => loader.advance(stage),
-        onCursor: (cursor) => {
-          lastSemanticCursor = cursor;
-          syncCanvasCursor();
-        },
-        onOpenUrl: openExternalUrl,
-        onCopyText: copyToClipboard,
-        onThemeColor: applyThemeColor,
-        onRouteChange: (tab) => applyRouteMeta(tab, true),
-        onPersistWallpaper: savePersistedWallpaper,
-        onDownloadPng: triggerPngDownload,
-        onStateSync: (dataset, state) => {
-          mirroredState = state;
-          applyDataset(activeCanvas, dataset);
-          if (dataset.ready === 'true') {
-            loader.advance('ready');
-          }
-        },
+    loader.advance('kernel');
+    void import('../app/YasvaraApp')
+      .then(({ YasvaraApp: YasvaraAppCtor }) => {
+        if (disposed) return;
+        mainApp = new YasvaraAppCtor({
+          canvas: activeCanvas,
+          viewportW: window.innerWidth,
+          viewportH: window.innerHeight,
+          dpr: Math.min(window.devicePixelRatio || 1, compat.maxDpr),
+          reducedMotion,
+          autostart,
+          baseUrl,
+          initialTab,
+          initialSeed: initialTheme.seed,
+          initialMode: initialTheme.mode,
+          initialGlass: initialTheme.glass,
+          initialWallpaper: readPersistedWallpaper(),
+          thread: 'main',
+          onStartupStage: (stage) => loader.advance(stage),
+          onCursor: (cursor) => {
+            lastSemanticCursor = cursor;
+            syncCanvasCursor();
+          },
+          onOpenUrl: openExternalUrl,
+          onCopyText: copyToClipboard,
+          onThemeColor: applyThemeColor,
+          onPersistTheme: savePersistedTheme,
+          onRouteChange: (tab) => syncDocsForTab(tab, true),
+          onPersistWallpaper: savePersistedWallpaper,
+          onDownloadPng: triggerPngDownload,
+          onStateSync: (dataset, state) => {
+            mirroredState = state;
+            applyDataset(activeCanvas, dataset);
+            docsOverlay.setGlassMenuOpen(dataset.glassMenu === 'open');
+            if (dataset.ready === 'true') {
+              loader.advance('ready');
+            }
+          },
+        });
+        mainBootPending = false;
+        const queued = pendingMainQueue;
+        pendingMainQueue = [];
+        for (const qMsg of queued) {
+          dispatch(qMsg);
+        }
+      })
+      .catch((err) => {
+        mainBootPending = false;
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'WebGL2 is unavailable. Enable hardware acceleration and reload.';
+        loader.fail(message);
       });
-    } catch (err) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : 'WebGL2 is unavailable. Enable hardware acceleration and reload.';
-      loader.fail(message);
-    }
   };
 
   attachCanvasListeners(activeCanvas);
@@ -579,12 +651,16 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
           case 'themeColor':
             applyThemeColor(msg.rgb);
             break;
+          case 'persistTheme':
+            savePersistedTheme(msg.seed, msg.mode, msg.glass);
+            break;
           case 'routeChange':
-            applyRouteMeta(msg.tab, true);
+            syncDocsForTab(msg.tab, true);
             break;
           case 'state':
             mirroredState = msg.state;
             applyDataset(activeCanvas, msg.dataset);
+            docsOverlay.setGlassMenuOpen(msg.dataset.glassMenu === 'open');
             if (msg.dataset.ready === 'true') {
               workerReady = true;
               loader.advance('ready');
@@ -612,7 +688,7 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
         if (!workerReady && !mainApp && !disposed) {
           bootMainThread(true);
         }
-      }, 6500);
+      }, 4500);
       worker.postMessage(
         {
           type: 'init',
@@ -624,6 +700,9 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
           autostart,
           baseUrl,
           initialTab,
+          initialSeed: initialTheme.seed,
+          initialMode: initialTheme.mode,
+          initialGlass: initialTheme.glass,
           initialPrefs: readAllPersistedVmPrefs(),
           initialWallpaper: readPersistedWallpaper(),
         } satisfies MainToWorkerMsg,
@@ -637,6 +716,9 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
   }
 
   const onKeyDown = (e: KeyboardEvent): void => {
+    if (docsOverlay.isOpen()) {
+      return;
+    }
     const typingInput =
       activeCanvas.dataset.searchFocused === '1' || activeCanvas.dataset.wallpaperInput === '1';
     if (typingInput) {
@@ -668,7 +750,7 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
 
   const onPopState = (): void => {
     const nextTab = parseTabFromPathname(window.location.pathname);
-    applyRouteMeta(nextTab, false);
+    syncDocsForTab(nextTab, false);
     dispatch({ type: 'setTab', tab: nextTab, notifyHost: false });
   };
 
@@ -686,7 +768,7 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
     scrollToAct: (actIndex: number, immediate = true) =>
       dispatch({ type: 'scrollToAct', actIndex, immediate }),
     setTab: (tab: PageTab) => {
-      applyRouteMeta(tab, true);
+      syncDocsForTab(tab, true);
       dispatch({ type: 'setTab', tab, notifyHost: false });
     },
     setPhoneYaw: (yaw: number, immediate = false) =>
@@ -717,13 +799,29 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
     applyWallpaperToSite: () => dispatch({ type: 'applyWallpaperToSite' }),
     resetSiteWallpaper: () => dispatch({ type: 'resetSiteWallpaper' }),
     downloadWallpaperPng: () => dispatch({ type: 'downloadWallpaperPng' }),
-    getState: () => (mainApp ? mainApp.getState() : mirroredState),
+    openDocs: (slug?: string) => {
+      syncDocsForTab('docs', true, slug);
+      dispatch({ type: 'setTab', tab: 'docs', notifyHost: false });
+    },
+    openDocsSearch: (query?: string) => {
+      if (!docsOverlay.isOpen()) {
+        syncDocsForTab('docs', true);
+        dispatch({ type: 'setTab', tab: 'docs', notifyHost: false });
+      }
+      docsOverlay.openSearch(query);
+    },
+    getState: () => ({
+      ...(mainApp ? mainApp.getState() : mirroredState),
+      docsOpen: docsOverlay.isOpen(),
+      docsSlug: docsOverlay.getCurrentSlug(),
+    }),
   };
 
   return {
     thread: worker ? 'worker' : 'main',
     dispose: () => {
       disposed = true;
+      docsOverlay.dispose();
       loader.dispose();
       if (workerWatchdog !== null) {
         window.clearTimeout(workerWatchdog);

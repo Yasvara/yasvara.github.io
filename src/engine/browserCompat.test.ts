@@ -53,9 +53,17 @@ test('resolveBrowserCompat routes Opera and Brave to crash-safe main-thread WebG
   assert.equal(brave.browserFamily, 'brave');
   assert.equal(brave.allowWebGpuProbe, false);
 
+  const androidChrome = resolveBrowserCompat({
+    ...baseCaps,
+    userAgent:
+      'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/128.0.0.0 Mobile Safari/537.36',
+  });
+  assert.equal(androidChrome.useRenderWorker, false);
+  assert.equal(androidChrome.reason, 'mobile-main-thread-stability');
+
   const chrome = resolveBrowserCompat({
     ...baseCaps,
-    userAgent: 'Mozilla/5.0 Chrome/126.0.0.0 Safari/537.36',
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36',
   });
   assert.equal(chrome.useRenderWorker, true);
   assert.equal(chrome.browserFamily, 'chromium');

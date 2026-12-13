@@ -1,0 +1,14 @@
+# Dependencies & build output
+node_modules/
+dist/
+.vite/
+
+# Local environment & editor files
+.env.local
+.env.*.local
+.DS_Store
+
+# AI Studio temporary chat upload attachments & browser verification captures
+public/assets/aistudio/
+.playwright-cli/
+.aistudio/

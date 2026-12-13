@@ -1,10 +1,8 @@
-import { ChapterSpec, LEPAS_SUPPORTED_GAMES } from '../../data/content';
+import { ChapterSpec } from '../../data/content';
 import type { Rect } from '../../engine/layout';
 import { withAlpha } from '../../engine/m3Color';
 import { lerpRgba } from '../../engine/motionPrimitives';
-import { SdfShapeType } from '../../engine/sdfBatch';
 import { lerp } from '../../engine/spring';
-import type { TextStyle } from '../../engine/textEngine';
 import type { YasvaraRenderContext } from '../appContext';
 import {
   FONT_BODY,
@@ -101,140 +99,52 @@ export function pushSplitStageUI(
     3,
   );
 
-  // Clean Material 3 Data Table (slides & fades smoothly with active chapter)
-  const isLepasChapter = tabPrefix === 'arch-tab' && activeIndex === 3;
+  // Clean Material 3 Spec Card (uniform across every chapter; full tables live in Docs)
   const tableY = afterSum + (bp === 'mobile' ? 14 : 18);
-
-  if (isLepasChapter) {
-    const hdrH = 30;
-    const rowH = bp === 'mobile' ? 28 : 31;
-    const totalH = hdrH + LEPAS_SUPPORTED_GAMES.length * rowH;
-    ctx.sdf.push({
-      x: lx,
-      y: tableY,
-      w: lp.w,
-      h: totalH,
-      radius: 18,
-      borderWidth: 1,
-      fill: withAlpha(p.surfaceContainerLow, p.surfaceContainerLow[3] * sa),
-      stroke: withAlpha(p.outlineVariant, 0.55 * sa),
-      glass: 0.96 * sa,
-    });
-    ctx.sdf.push({
-      x: lx,
-      y: tableY,
-      w: lp.w,
-      h: hdrH,
-      shapeType: SdfShapeType.PerCornerRect,
-      extra0: 18,
-      extra1: 18,
-      extra2: 0,
-      extra3: 0,
-      fill: withAlpha(p.surfaceContainer, p.surfaceContainer[3] * sa),
-      glass: 0.55 * sa,
-    });
-    const hdrF: TextStyle = { family: 'sans', weight: 700, size: 11 };
-    ctx.text.drawText('SUPPORTED GAME', lx + 14, tableY + 9, hdrF, withAlpha(p.onSurfaceVariant, sa));
-    if (bp !== 'mobile') {
-      ctx.text.drawText('ENGINE', lx + Math.round(lp.w * 0.56), tableY + 9, hdrF, withAlpha(p.onSurfaceVariant, sa));
-    }
-    ctx.text.drawText('CAP', lx + lp.w - 14, tableY + 9, hdrF, withAlpha(p.onSurfaceVariant, sa), 'right');
-
-    for (let i = 0; i < LEPAS_SUPPORTED_GAMES.length; i++) {
-      const g = LEPAS_SUPPORTED_GAMES[i];
-      const ry = tableY + hdrH + i * rowH;
-      if (g.universal) {
-        ctx.sdf.push({
-          x: lx + 1,
-          y: ry,
-          w: lp.w - 2,
-          h: rowH,
-          fill: withAlpha(p.primaryContainer, 0.42 * sa),
-        });
-      }
+  const rowH = bp === 'mobile' ? 36 : 40;
+  const totalH = ch.tableRows.length * rowH;
+  ctx.sdf.push({
+    x: lx,
+    y: tableY,
+    w: lp.w,
+    h: totalH,
+    radius: 18,
+    borderWidth: 1,
+    fill: withAlpha(p.surfaceContainerLow, p.surfaceContainerLow[3] * sa),
+    stroke: withAlpha(p.outlineVariant, 0.55 * sa),
+    glass: 0.96 * sa,
+  });
+  for (let i = 0; i < ch.tableRows.length; i++) {
+    const row = ch.tableRows[i];
+    const ry = tableY + i * rowH;
+    if (i > 0) {
       ctx.sdf.push({
-        x: lx + 1,
+        x: lx + 16,
         y: ry,
-        w: lp.w - 2,
+        w: lp.w - 32,
         h: 1,
-        fill: withAlpha(p.outlineVariant, 0.45 * sa),
+        fill: withAlpha(p.outlineVariant, 0.3 * sa),
       });
-      const ty = ry + Math.round((rowH - 12) * 0.5);
-      ctx.text.drawText(
-        g.title,
-        lx + 14,
-        ty,
-        { family: 'sans', weight: g.universal ? 700 : 500, size: bp === 'mobile' ? 12.5 : 13 },
-        withAlpha(p.onSurface, sa),
-        'left',
-        bp === 'mobile' ? lp.w - 92 : Math.round(lp.w * 0.5),
-      );
-      if (bp !== 'mobile') {
-        ctx.text.drawText(
-          g.engine,
-          lx + Math.round(lp.w * 0.56),
-          ty + 0.5,
-          { family: 'mono', weight: 400, size: 11.5 },
-          withAlpha(p.onSurfaceVariant, sa),
-          'left',
-          Math.round(lp.w * 0.26),
-        );
-      }
-      ctx.text.drawText(
-        g.fps,
-        lx + lp.w - 14,
-        ty + 0.5,
-        { family: 'mono', weight: 700, size: 11.5 },
-        withAlpha(p.primary, sa),
-        'right',
-      );
     }
-  } else {
-    const rowH = bp === 'mobile' ? 36 : 40;
-    const totalH = ch.tableRows.length * rowH;
-    ctx.sdf.push({
-      x: lx,
-      y: tableY,
-      w: lp.w,
-      h: totalH,
-      radius: 18,
-      borderWidth: 1,
-      fill: withAlpha(p.surfaceContainerLow, p.surfaceContainerLow[3] * sa),
-      stroke: withAlpha(p.outlineVariant, 0.55 * sa),
-      glass: 0.96 * sa,
-    });
-    for (let i = 0; i < ch.tableRows.length; i++) {
-      const row = ch.tableRows[i];
-      const ry = tableY + i * rowH;
-      if (i > 0) {
-        ctx.sdf.push({
-          x: lx + 16,
-          y: ry,
-          w: lp.w - 32,
-          h: 1,
-          fill: withAlpha(p.outlineVariant, 0.3 * sa),
-        });
-      }
-      const ty = ry + Math.round((rowH - 12) * 0.5);
-      const keyW = Math.round(lp.w * 0.3);
-      ctx.text.drawText(
-        row.key,
-        lx + 16,
-        ty,
-        { family: 'sans', weight: 600, size: 12.5 },
-        withAlpha(p.onSurfaceVariant, sa),
-        'left',
-        keyW,
-      );
-      ctx.text.drawText(
-        row.value,
-        lx + 16 + keyW + 8,
-        ty,
-        FONT_MONO_SM,
-        withAlpha(p.onSurface, sa),
-        'left',
-        lp.w - keyW - 36,
-      );
-    }
+    const ty = ry + Math.round((rowH - 12) * 0.5);
+    const keyW = Math.round(lp.w * 0.3);
+    ctx.text.drawText(
+      row.key,
+      lx + 16,
+      ty,
+      { family: 'sans', weight: 600, size: 12.5 },
+      withAlpha(p.onSurfaceVariant, sa),
+      'left',
+      keyW,
+    );
+    ctx.text.drawText(
+      row.value,
+      lx + 16 + keyW + 8,
+      ty,
+      FONT_MONO_SM,
+      withAlpha(p.onSurface, sa),
+      'left',
+      lp.w - keyW - 36,
+    );
   }
 }

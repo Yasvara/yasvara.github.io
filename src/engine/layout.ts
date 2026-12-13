@@ -1,11 +1,13 @@
 import { ActBounds } from './scroll';
 import {
   BENTO_SUBSYSTEMS,
-  LEPAS_SUPPORTED_GAMES,
+  CreditGroupId,
   NAV_ITEMS,
   PageTab,
   SECURITY_ROWS,
+  TEAM_CREDIT_GROUPS,
   TEAM_CREDITS,
+  TEAM_DONATE_LINKS,
 } from '../data/content';
 import { FEATURE_FILTER_CHIPS, FeatureCategoryFilter } from '../data/featureSearch';
 import { DeviceDownloadTab, IMAGE_PRESET_SPECS, ImagePresetId } from './deviceDownloads';
@@ -23,6 +25,12 @@ import {
   WallpaperInspectorTab,
   WallpaperSliderId,
 } from './wallpaperEngine';
+import {
+  WALLPAPER_FEED_FILTERS,
+  WALLPAPER_FEED_INITIAL_COUNT,
+  WALLPAPER_VIEW_MODES,
+  WallpaperViewMode,
+} from './wallpaperFeed';
 import { getYasvaraWasmKernel } from './wasmKernel';
 
 export type Breakpoint = 'desktop' | 'tablet' | 'mobile';
@@ -80,7 +88,13 @@ export type HitTargetKind =
   | 'device-submit'
   | 'repo-row'
   | 'team-github'
+  | 'donate-card'
   | 'credit-row'
+  | 'wp-view-mode'
+  | 'wp-feed-filter'
+  | 'wp-feed-shuffle'
+  | 'wp-feed-card'
+  | 'wp-feed-load-more'
   | 'wp-engine'
   | 'wp-inspector-tab'
   | 'wp-randomize'
@@ -140,7 +154,7 @@ export interface MobileToolbarTab {
 export interface MobileToolbarLayout {
   readonly pill: Rect;
   readonly tabs: readonly MobileToolbarTab[];
-  readonly fab: Rect;
+  readonly fab: Rect | null;
 }
 
 export interface AospWidgetClusterLayout {
@@ -221,13 +235,26 @@ export interface ReleasesLayout {
   readonly repoRows: readonly Rect[];
 }
 
+export interface CreditGroupLayout {
+  readonly id: CreditGroupId;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly headerY: number;
+  readonly startIndex: number;
+  readonly count: number;
+}
+
 export interface TeamLayout {
   readonly headerY: number;
   readonly card: Rect;
   readonly avatarRect: Rect;
   readonly githubBtn: Rect;
   readonly endY: number;
+  readonly donateHeaderY: number;
+  readonly donateCards: readonly Rect[];
+  readonly donateEndY: number;
   readonly creditsHeaderY: number;
+  readonly creditGroups: readonly CreditGroupLayout[];
   readonly creditRows: readonly Rect[];
   readonly creditsEndY: number;
 }
@@ -237,6 +264,19 @@ export interface WallpaperSliderLayout {
   readonly labelY: number;
   readonly track: Rect;
   readonly hit: Rect;
+}
+
+export interface WallpaperExploreLayout {
+  readonly sectionTop: number;
+  readonly sectionEnd: number;
+  readonly modeBar: Rect;
+  readonly modeTabs: readonly Rect[];
+  readonly filterChips: readonly Rect[];
+  readonly shuffleBtn: Rect;
+  readonly statusRowY: number;
+  readonly columns: number;
+  readonly cards: readonly Rect[];
+  readonly loadMoreBtn: Rect;
 }
 
 export interface WallpaperStudioLayout {
@@ -341,6 +381,7 @@ export interface PageLayout {
   readonly lepasGames: LepasGamesLayout;
   readonly security: SecurityLayout;
   readonly releases: ReleasesLayout;
+  readonly wallpaperExplore: WallpaperExploreLayout;
   readonly wallpaperStudio: WallpaperStudioLayout;
   readonly team: TeamLayout;
   readonly footer: FooterLayout;
@@ -368,39 +409,41 @@ export function computePageLayout(
   searchFiltering = false,
   searchResultCount = 0,
   wpEngine: WallpaperEngineId = 'expressive',
+  wpViewMode: WallpaperViewMode = 'explore',
+  wpFeedCount = WALLPAPER_FEED_INITIAL_COUNT,
 ): PageLayout {
   const w = Math.max(320, width);
   const h = Math.max(540, height);
   const bp = getBreakpoint(w);
-  const padX = bp === 'desktop' ? 56 : bp === 'tablet' ? 32 : 20;
+  const padX = bp === 'desktop' ? 56 : bp === 'tablet' ? 32 : 18;
   const maxContentW = 1160;
   const contentW = Math.min(maxContentW, w - padX * 2);
   const contentX = Math.round((w - contentW) * 0.5);
 
-  // Top Navigation: Clean integrated M3 Top App Bar on mobile, floating pill on desktop/tablet
+  // Top Navigation: Clean spacious M3 Top App Bar on mobile (44px touch targets), floating pill on desktop/tablet
   const navH = bp === 'mobile' ? 52 : 56;
   const navTop = bp === 'mobile' ? 0 : 16;
-  const navW = bp === 'desktop' ? Math.min(1100, w - 56) : bp === 'tablet' ? w - 40 : w;
+  const navW = bp === 'desktop' ? Math.min(1140, w - 48) : bp === 'tablet' ? w - 36 : w;
   const navX = bp === 'mobile' ? 0 : Math.round((w - navW) * 0.5);
   const pill: Rect = { x: navX, y: navTop, w: navW, h: navH };
 
   const brand: Rect = {
-    x: navX + 16,
-    y: navTop + 8,
-    w: bp === 'mobile' ? 112 : 138,
-    h: navH - 16,
+    x: navX + (bp === 'mobile' ? padX : 16),
+    y: navTop + 6,
+    w: bp === 'mobile' ? 132 : 138,
+    h: navH - 12,
   };
 
-  const modeSize = bp === 'mobile' ? 36 : 36;
+  const modeSize = bp === 'mobile' ? 44 : 36;
   const modeToggle: Rect = {
-    x: navX + navW - modeSize - (bp === 'mobile' ? 14 : 10),
+    x: navX + navW - modeSize - (bp === 'mobile' ? padX : 10),
     y: navTop + Math.round((navH - modeSize) * 0.5),
     w: modeSize,
     h: modeSize,
   };
 
-  const glassW = bp === 'desktop' ? 108 : bp === 'tablet' ? 88 : 36;
-  const glassH = bp === 'mobile' ? 36 : 34;
+  const glassW = bp === 'desktop' ? 108 : bp === 'tablet' ? 88 : 44;
+  const glassH = bp === 'mobile' ? 44 : 34;
   const glassToggle: Rect = {
     x: modeToggle.x - glassW - (bp === 'mobile' ? 8 : 10),
     y: navTop + Math.round((navH - glassH) * 0.5),
@@ -408,40 +451,60 @@ export function computePageLayout(
     h: glassH,
   };
 
-  const menuW = Math.min(286, w - 28);
+  const compact = bp === 'mobile';
+  const menuW = Math.min(296, w - padX * 2);
   const optH = 45;
-  const menuPad = 10;
-  const menuHeaderH = 48;
-  const menuH = menuHeaderH + KACA_ARCHETYPE_SPECS.length * optH + 8;
-  const menuX = Math.max(14, Math.min(w - menuW - 14, glassToggle.x + glassToggle.w - menuW));
+  const menuPad = 12;
+  const menuHeaderH = 46;
+  const mobileSeedBlockH = compact ? 76 : 0;
+  const menuH = menuHeaderH + mobileSeedBlockH + KACA_ARCHETYPE_SPECS.length * optH + 10;
+  const menuX = Math.max(padX, Math.min(w - menuW - padX, modeToggle.x + modeToggle.w - menuW));
   const menuY = navTop + navH + 8;
   const glassMenu: Rect = { x: menuX, y: menuY, w: menuW, h: menuH };
   const glassOptions: GlassMenuOptionLayout[] = KACA_ARCHETYPE_SPECS.map((spec, idx) => ({
     archetype: spec.id,
     rect: {
       x: menuX + menuPad,
-      y: menuY + menuHeaderH + idx * optH,
+      y: menuY + menuHeaderH + mobileSeedBlockH + idx * optH,
       w: menuW - menuPad * 2,
       h: optH - 4,
     },
   }));
 
-  const dotSize = bp === 'mobile' ? 22 : 24;
-  const dotGap = bp === 'mobile' ? 6 : 8;
-  const dotsTotalW = YASVARA_SEEDS.length * dotSize + (YASVARA_SEEDS.length - 1) * dotGap;
-  const dotsStartX = glassToggle.x - dotsTotalW - (bp === 'mobile' ? 10 : 14);
-  const seedDots = YASVARA_SEEDS.map((s, i) => ({
-    id: s.id,
-    rect: {
-      x: dotsStartX + i * (dotSize + dotGap),
-      y: navTop + Math.round((navH - dotSize) * 0.5),
-      w: dotSize,
-      h: dotSize,
-    },
-  }));
+  let seedDots: { readonly id: SeedId; readonly rect: Rect }[];
+  let dotsStartX = glassToggle.x;
+  if (compact) {
+    // Spacious 40x40px M3 Expressive Seed Cookies inside the mobile Appearance popover
+    const swatchSize = 38;
+    const innerW = menuW - menuPad * 2;
+    const slotW = Math.floor(innerW / YASVARA_SEEDS.length);
+    const swatchY = menuY + menuHeaderH + 8;
+    seedDots = YASVARA_SEEDS.map((s, i) => ({
+      id: s.id,
+      rect: {
+        x: menuX + menuPad + i * slotW + Math.round((slotW - swatchSize) * 0.5),
+        y: swatchY,
+        w: swatchSize,
+        h: swatchSize,
+      },
+    }));
+  } else {
+    const dotSize = 24;
+    const dotGap = 8;
+    const dotsTotalW = YASVARA_SEEDS.length * dotSize + (YASVARA_SEEDS.length - 1) * dotGap;
+    dotsStartX = glassToggle.x - dotsTotalW - 14;
+    seedDots = YASVARA_SEEDS.map((s, i) => ({
+      id: s.id,
+      rect: {
+        x: dotsStartX + i * (dotSize + dotGap),
+        y: navTop + Math.round((navH - dotSize) * 0.5),
+        w: dotSize,
+        h: dotSize,
+      },
+    }));
+  }
 
   const navItems: Rect[] = [];
-  const compact = bp === 'mobile';
   if (!compact) {
     const availStart = brand.x + brand.w + 14;
     const availEnd = dotsStartX - 14;
@@ -460,32 +523,31 @@ export function computePageLayout(
     }
   }
 
-  // Mobile M3 Expressive Floating Bottom Toolbar + Squircle FAB (combined sticky height <= 12.6% < 15%)
+  // Mobile M3 Expressive Floating Bottom Navigation Bar: full-width across ALL tabs so all 6 destinations
+  // have generous >=54px touch targets with zero label truncation (combined sticky height 12.8% < 15%)
   let mobileToolbar: MobileToolbarLayout | null = null;
-  const mobileBottomPad = bp === 'mobile' ? 78 : 0;
+  const mobileBottomPad = bp === 'mobile' ? 86 : 0;
   if (bp === 'mobile') {
-    const tbH = 54;
+    const tbH = 56;
     const tbY = h - tbH - 12;
-    const fabSize = 54;
-    const fabX = w - 16 - fabSize;
-    const tbPillX = 16;
-    const tbPillW = Math.max(200, fabX - tbPillX - 10);
-    const innerPad = 5;
+    const tbPillX = contentX;
+    const tbPillW = contentW;
+    const innerPad = 4;
     const tabW = Math.floor((tbPillW - innerPad * 2) / NAV_ITEMS.length);
     const tabs: MobileToolbarTab[] = NAV_ITEMS.map((spec, i) => ({
       label: spec.shortLabel,
       navIndex: i,
       rect: {
         x: tbPillX + innerPad + i * tabW,
-        y: tbY + 5,
+        y: tbY + 4,
         w: i === NAV_ITEMS.length - 1 ? tbPillW - innerPad * 2 - tabW * (NAV_ITEMS.length - 1) : tabW,
-        h: tbH - 10,
+        h: tbH - 8,
       },
     }));
     mobileToolbar = {
       pill: { x: tbPillX, y: tbY, w: tbPillW, h: tbH },
       tabs,
-      fab: { x: fabX, y: tbY, w: fabSize, h: fabSize },
+      fab: null,
     };
   }
 
@@ -495,7 +557,7 @@ export function computePageLayout(
   const heroEnd = heroStart + heroScrollSpan;
 
   const homeInlineFooterH = bp === 'mobile' ? mobileBottomPad : 56;
-  const topSafe = navTop + navH + (bp === 'mobile' ? 10 : 20);
+  const topSafe = navTop + navH + (bp === 'mobile' ? 14 : 20);
   let heroLeft: Rect;
   let phoneStage: Rect;
   let primaryCta: Rect;
@@ -560,30 +622,31 @@ export function computePageLayout(
     sandboxBtn = { x: dockX, y: dockY, w: halfW, h: 56 };
     sandboxPentasBtn = { x: dockX + halfW + 3, y: dockY, w: dockW - halfW - 3, h: 56 };
   } else {
-    heroLeft = { x: contentX, y: topSafe, w: contentW, h: 198 };
-    const ctaGap = 3; // M3 Expressive Connected Button Group seam
-    const primaryW = Math.round((contentW - ctaGap) * 0.59);
-    primaryCta = { x: heroLeft.x, y: heroLeft.y + 146, w: primaryW, h: 48 };
+    heroLeft = { x: contentX, y: topSafe, w: contentW, h: 192 };
+    const ctaGap = 10;
+    const primaryW = Math.round((contentW - ctaGap) * 0.58);
+    primaryCta = { x: heroLeft.x, y: heroLeft.y + 138, w: primaryW, h: 48 };
     secondaryCta = {
       x: primaryCta.x + primaryCta.w + ctaGap,
-      y: heroLeft.y + 146,
-      w: Math.max(100, contentW - primaryW - ctaGap),
+      y: heroLeft.y + 138,
+      w: Math.max(104, contentW - primaryW - ctaGap),
       h: 48,
     };
     const phoneTop = primaryCta.y + primaryCta.h + 14;
-    const availPhoneH = Math.max(300, h - phoneTop - mobileBottomPad - 8);
+    const availPhoneH = Math.max(280, h - phoneTop - mobileBottomPad - 12);
     phoneStage = {
       x: contentX,
       y: phoneTop,
       w: contentW,
-      h: Math.min(486, availPhoneH),
+      h: Math.min(480, availPhoneH),
     };
-    const dockX = phoneStage.x + 12;
-    const dockW = phoneStage.w - 24;
-    const dockY = phoneStage.y + phoneStage.h - 12 - 54;
-    const halfW = Math.floor((dockW - 3) / 2);
-    sandboxBtn = { x: dockX, y: dockY, w: halfW, h: 54 };
-    sandboxPentasBtn = { x: dockX + halfW + 3, y: dockY, w: dockW - halfW - 3, h: 54 };
+    const dockX = phoneStage.x;
+    const dockW = phoneStage.w;
+    const dockGap = 10;
+    const dockY = phoneStage.y + phoneStage.h - 56;
+    const halfW = Math.floor((dockW - dockGap) / 2);
+    sandboxBtn = { x: dockX, y: dockY, w: halfW, h: 56 };
+    sandboxPentasBtn = { x: dockX + halfW + dockGap, y: dockY, w: dockW - halfW - dockGap, h: 56 };
   }
 
   const makeSplitStage = (chapterCount: number): SplitStageLayout => {
@@ -615,18 +678,18 @@ export function computePageLayout(
           x: contentX + i * (tabW + segGap),
           y: stageTop,
           w: i === chapterCount - 1 ? wLast : tabW,
-          h: 42,
+          h: 38,
         });
       }
-      const schematicH = Math.round(Math.min(252, availH * 0.42));
-      const schematicY = stageTop + 54;
+      const schematicH = Math.round(Math.min(188, Math.max(156, contentW * 0.52)));
+      const schematicY = stageTop + 48;
       return {
         rightSchematic: { x: contentX, y: schematicY, w: contentW, h: schematicH },
         leftPanel: {
           x: contentX,
-          y: schematicY + schematicH + 20,
+          y: schematicY + schematicH + 14,
           w: contentW,
-          h: Math.max(170, availH - schematicH - 74),
+          h: Math.max(180, availH - schematicH - 64),
         },
         chapterTabs: tabs,
       };
@@ -636,18 +699,18 @@ export function computePageLayout(
   const archStage = makeSplitStage(4);
 
   // Clean editorial page header for Features / Devices / Wallpapers / Team tabs
-  const pageHeaderTitleY = topSafe + (bp === 'mobile' ? 16 : 28);
-  const pageHeaderSubtitleY = pageHeaderTitleY + (bp === 'mobile' ? 38 : 46);
-  const pageHeaderEndY = pageHeaderSubtitleY + (bp === 'mobile' ? 44 : 40);
+  const pageHeaderTitleY = topSafe + (bp === 'mobile' ? 8 : 28);
+  const pageHeaderSubtitleY = pageHeaderTitleY + (bp === 'mobile' ? 34 : 46);
+  const pageHeaderEndY = pageHeaderSubtitleY + (bp === 'mobile' ? 26 : 40);
   const pageHeader: PageHeaderLayout = {
     titleY: pageHeaderTitleY,
     subtitleY: pageHeaderSubtitleY,
     endY: pageHeaderEndY,
   };
 
-  // ---- Features Tab: Material 3 Expressive Live Search Bar + Category Filter Chips ----
+  // ---- Features Tab: Material 3 Expressive Live Search Bar + Single-Row Category Filter Chips ----
   const searchBarY = pageHeaderEndY + (bp === 'mobile' ? 6 : 10);
-  const searchBarH = bp === 'mobile' ? 48 : 54;
+  const searchBarH = bp === 'mobile' ? 44 : 54;
   const searchBarW = bp === 'desktop' ? Math.min(680, contentW) : contentW;
   const searchBar: Rect = { x: contentX, y: searchBarY, w: searchBarW, h: searchBarH };
   const clearBtnSize = 32;
@@ -658,22 +721,52 @@ export function computePageLayout(
     h: clearBtnSize,
   };
 
-  const chipH = 34;
-  const chipGapX = 8;
+  const chipH = bp === 'mobile' ? 34 : 34;
+  const chipGapX = bp === 'mobile' ? 5 : 8;
   const chipGapY = 8;
   const chips: FeatureSearchChipLayout[] = [];
-  let cx = contentX;
-  let cy = searchBarY + searchBarH + 12;
-  for (const chip of FEATURE_FILTER_CHIPS) {
-    const chipW = Math.max(66, chip.label.length * 8 + 30);
-    if (cx > contentX && cx + chipW > contentX + contentW) {
-      cx = contentX;
-      cy += chipH + chipGapY;
+  const chipRowY = searchBarY + searchBarH + 10;
+  if (bp === 'mobile') {
+    // Fit all 5 filter chips on ONE crisp single horizontal row on mobile (zero vertical bloat)
+    const mobileLabels: Record<FeatureCategoryFilter, string> = {
+      all: 'All',
+      framefx: 'framefx',
+      core: 'Rust',
+      subsystem: 'Core',
+      security: 'Security',
+    };
+    const weights = FEATURE_FILTER_CHIPS.map((c) => Math.max(3, mobileLabels[c.id].length + 2));
+    const totalWeight = weights.reduce((acc, v) => acc + v, 0);
+    const availW = contentW - chipGapX * (FEATURE_FILTER_CHIPS.length - 1);
+    let mx = contentX;
+    for (let i = 0; i < FEATURE_FILTER_CHIPS.length; i++) {
+      const chip = FEATURE_FILTER_CHIPS[i];
+      const cw =
+        i === FEATURE_FILTER_CHIPS.length - 1
+          ? contentX + contentW - mx
+          : Math.round((availW * weights[i]) / totalWeight);
+      chips.push({
+        id: chip.id,
+        label: mobileLabels[chip.id],
+        rect: { x: mx, y: chipRowY, w: cw, h: chipH },
+      });
+      mx += cw + chipGapX;
     }
-    chips.push({ id: chip.id, label: chip.label, rect: { x: cx, y: cy, w: chipW, h: chipH } });
-    cx += chipW + chipGapX;
+  } else {
+    let cx = contentX;
+    let cy = chipRowY;
+    for (const chip of FEATURE_FILTER_CHIPS) {
+      const chipW = Math.max(66, chip.label.length * 8 + 30);
+      if (cx > contentX && cx + chipW > contentX + contentW) {
+        cx = contentX;
+        cy += chipH + chipGapY;
+      }
+      chips.push({ id: chip.id, label: chip.label, rect: { x: cx, y: cy, w: chipW, h: chipH } });
+      cx += chipW + chipGapX;
+    }
   }
-  const featureSearchEndY = cy + chipH + 8;
+  const lastChipY = chips[chips.length - 1]?.rect.y ?? chipRowY;
+  const featureSearchEndY = lastChipY + chipH + (bp === 'mobile' ? 6 : 8);
 
   // Search results grid (active when query or category chip is filtering)
   const resultsHeaderY = featureSearchEndY + 20;
@@ -714,7 +807,7 @@ export function computePageLayout(
 
   // ---- Features Tab: framefx Pipeline (Lapis, Luwes, Kelir, Lepas) + Core Rust & Privacy + Bento + Rule 0 ----
   const archTopLocal = Math.min(archStage.rightSchematic.y, archStage.chapterTabs[0]?.y ?? archStage.rightSchematic.y);
-  const archStart = activeTab === 'features' ? Math.max(0, featureSearchEndY + 24 - archTopLocal) : heroEnd + (bp === 'mobile' ? 32 : 48);
+  const archStart = activeTab === 'features' ? Math.max(0, featureSearchEndY + (bp === 'mobile' ? 12 : 24) - archTopLocal) : heroEnd + (bp === 'mobile' ? 32 : 48);
   const archSpan = bp === 'mobile' ? Math.round(h * 1.8) : Math.round(h * 2.7);
   const archEnd = archStart + archSpan;
 
@@ -878,57 +971,89 @@ export function computePageLayout(
 
   const devicesGridEndY = Math.max(deviceCard.y + deviceCard.h, communityCard.y + communityCard.h);
 
-  const lepasHeaderY = devicesGridEndY + 48;
-  const lepasTableTop = lepasHeaderY + (bp === 'mobile' ? 56 : 52);
-  const lepasHeaderRowH = bp === 'mobile' ? 40 : 44;
-  const lepasRowH = bp === 'mobile' ? 54 : 50;
-  const lepasHeaderRow: Rect = {
-    x: contentX,
-    y: lepasTableTop,
-    w: contentW,
-    h: lepasHeaderRowH,
-  };
+  // Lepas 120 FPS compatibility matrix now lives exclusively in Docs (/docs/lepas-120fps/)
+  const lepasHeaderY = devicesGridEndY;
+  const lepasHeaderRow: Rect = { x: contentX, y: devicesGridEndY, w: contentW, h: 0 };
   const lepasRows: Rect[] = [];
-  let lepasCurY = lepasTableTop + lepasHeaderRowH;
-  for (let i = 0; i < LEPAS_SUPPORTED_GAMES.length; i++) {
-    lepasRows.push({ x: contentX, y: lepasCurY, w: contentW, h: lepasRowH });
-    lepasCurY += lepasRowH;
-  }
-  const lepasTableRect: Rect = {
-    x: contentX,
-    y: lepasTableTop,
-    w: contentW,
-    h: lepasCurY - lepasTableTop,
-  };
-  const lepasEndY = lepasCurY + 28;
+  const lepasTableRect: Rect = { x: contentX, y: devicesGridEndY, w: contentW, h: 0 };
+  const lepasEndY = devicesGridEndY;
 
   // ---- Team Tab: Solo Maintainer Dynamic GitHub Card + Core Repositories ----
   const teamHeaderY = activeTab === 'team' ? pageHeaderEndY + 14 : lepasEndY + 44;
   const teamCardY = teamHeaderY + 42;
-  const teamCardH = bp === 'mobile' ? 238 : 124;
+  const teamCardH = bp === 'mobile' ? 228 : 120;
   const teamCard: Rect = { x: contentX, y: teamCardY, w: contentW, h: teamCardH };
-  const avatarSize = bp === 'mobile' ? 68 : 76;
+  const avatarSize = bp === 'mobile' ? 66 : 74;
   const avatarRect: Rect =
     bp === 'mobile'
       ? { x: contentX + 20, y: teamCardY + 20, w: avatarSize, h: avatarSize }
       : { x: contentX + 24, y: teamCardY + Math.round((teamCardH - avatarSize) * 0.5), w: avatarSize, h: avatarSize };
   const teamGithubBtn: Rect =
     bp === 'mobile'
-      ? { x: contentX + 20, y: teamCardY + teamCardH - 58, w: contentW - 40, h: 42 }
-      : { x: contentX + contentW - 24 - 146, y: teamCardY + Math.round((teamCardH - 42) * 0.5), w: 146, h: 42 };
-  const teamEndY = teamCardY + teamCardH + 24;
+      ? { x: contentX + 20, y: teamCardY + teamCardH - 56, w: contentW - 40, h: 42 }
+      : { x: contentX + contentW - 24 - 142, y: teamCardY + Math.round((teamCardH - 42) * 0.5), w: 142, h: 42 };
+  const teamEndY = teamCardY + teamCardH + 26;
 
-  // ---- Team Tab: Credits & Acknowledgments (M3 Expressive Grouped List Card) ----
-  const creditsHeaderY = teamEndY + 26;
-  const creditRows: Rect[] = [];
-  let creditCurY = creditsHeaderY + 38;
-  const creditRowH = bp === 'mobile' ? 98 : 68;
-  const creditGap = 3;
-  for (let i = 0; i < TEAM_CREDITS.length; i++) {
-    creditRows.push({ x: contentX, y: creditCurY, w: contentW, h: creditRowH });
-    creditCurY += creditRowH + (i < TEAM_CREDITS.length - 1 ? creditGap : 0);
+  // ---- Team Tab: Support Development (4-Col Desktop / 2x2 Tablet & Mobile Luxury Emblem Grid) ----
+  const donateHeaderY = teamEndY + 24;
+  const donateGridY = donateHeaderY + 42;
+  const donateCards: Rect[] = [];
+  let donateBottomY = donateGridY;
+  const donateCols = bp === 'desktop' ? 4 : 2;
+  const donateGap = bp === 'mobile' ? 10 : 14;
+  const donateCardH = bp === 'desktop' ? 122 : 114;
+  const donateCardW = Math.floor((contentW - donateGap * (donateCols - 1)) / donateCols);
+  for (let i = 0; i < TEAM_DONATE_LINKS.length; i++) {
+    const col = i % donateCols;
+    const row = Math.floor(i / donateCols);
+    const x = contentX + col * (donateCardW + donateGap);
+    const y = donateGridY + row * (donateCardH + donateGap);
+    const wCard = col === donateCols - 1 ? contentW - (donateCardW + donateGap) * col : donateCardW;
+    donateCards.push({ x, y, w: wCard, h: donateCardH });
+    donateBottomY = Math.max(donateBottomY, y + donateCardH);
   }
-  const creditsEndY = creditCurY + 20;
+  const donateEndY = donateBottomY + 26;
+
+  // ---- Team Tab: Credits & Acknowledgments (Multi-Column Luxury Animated Emblem Grids) ----
+  const creditsHeaderY = donateEndY + 28;
+  const creditGroups: CreditGroupLayout[] = [];
+  const creditRows: Rect[] = [];
+  let creditCurY = creditsHeaderY + 42;
+  const creditGroupHeaderH = 30;
+  const creditCardH = bp === 'mobile' ? 92 : 78;
+  const creditGap = bp === 'mobile' ? 10 : 12;
+  const creditGroupGap = 28;
+  for (let gIdx = 0; gIdx < TEAM_CREDIT_GROUPS.length; gIdx++) {
+    const group = TEAM_CREDIT_GROUPS[gIdx];
+    const startIndex = creditRows.length;
+    const headerY = creditCurY;
+    creditCurY += creditGroupHeaderH;
+    const cols = bp === 'desktop' ? Math.min(4, Math.max(2, group.items.length)) : 2;
+    const cardW = Math.floor((contentW - creditGap * (cols - 1)) / cols);
+    let grpBottomY = creditCurY;
+    for (let i = 0; i < group.items.length; i++) {
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      const x = contentX + col * (cardW + creditGap);
+      const y = creditCurY + row * (creditCardH + creditGap);
+      const wCard = col === cols - 1 ? contentW - (cardW + creditGap) * col : cardW;
+      creditRows.push({ x, y, w: wCard, h: creditCardH });
+      grpBottomY = Math.max(grpBottomY, y + creditCardH);
+    }
+    creditCurY = grpBottomY;
+    creditGroups.push({
+      id: group.id,
+      title: group.title,
+      subtitle: group.subtitle,
+      headerY,
+      startIndex,
+      count: group.items.length,
+    });
+    if (gIdx < TEAM_CREDIT_GROUPS.length - 1) {
+      creditCurY += creditGroupGap;
+    }
+  }
+  const creditsEndY = creditCurY + 24;
 
   const reposHeaderY = creditsEndY + 32;
   const repoRows: Rect[] = [];
@@ -942,8 +1067,115 @@ export function computePageLayout(
   }
   const releasesEnd = ry + 32;
 
-  // ---- Wallpapers Tab: Pure Algorithmic WebGL2 Generator Studio (3-Tab Inspector) ----
-  const wpTop = pageHeaderEndY + (bp === 'mobile' ? 14 : 4);
+  // ---- Wallpapers Tab: Unified Explore Endless Grid + Studio Editor Mode Switcher ----
+  const wpSectionTop = pageHeaderEndY + (bp === 'mobile' ? 14 : 6);
+  const wpModeBarH = bp === 'mobile' ? 42 : 40;
+  const wpModeBarW = bp === 'mobile' ? contentW : 212;
+  const wpModeBar: Rect = { x: contentX, y: wpSectionTop, w: wpModeBarW, h: wpModeBarH };
+  const wpModePad = 4;
+  const wpModeInnerW = wpModeBarW - wpModePad * 2;
+  const wpModeCount = WALLPAPER_VIEW_MODES.length;
+  const wpModeTabW = Math.floor(wpModeInnerW / wpModeCount);
+  const wpModeTabs: Rect[] = WALLPAPER_VIEW_MODES.map((_, idx) => ({
+    x: wpModeBar.x + wpModePad + idx * wpModeTabW,
+    y: wpModeBar.y + wpModePad,
+    w: idx === wpModeCount - 1 ? wpModeInnerW - wpModeTabW * idx : wpModeTabW,
+    h: wpModeBarH - wpModePad * 2,
+  }));
+
+  // Explore Toolbar: Engine Filter Chips + Shuffle Button
+  const filterCount = WALLPAPER_FEED_FILTERS.length;
+  let wpFilterChips: Rect[] = [];
+  let wpShuffleBtn: Rect;
+  let wpExploreStatusY: number;
+  let wpGridStartY: number;
+
+  if (bp === 'desktop') {
+    const shuffleW = 108;
+    const shuffleH = wpModeBarH;
+    wpShuffleBtn = { x: contentX + contentW - shuffleW, y: wpSectionTop, w: shuffleW, h: shuffleH };
+    const chipWidths = [56, 98, 68, 68, 78];
+    const chipGap = 6;
+    const totalChipW = chipWidths.reduce((a, b) => a + b, 0) + chipGap * (filterCount - 1);
+    let cx = wpShuffleBtn.x - 12 - totalChipW;
+    wpFilterChips = chipWidths.map((cw) => {
+      const r: Rect = { x: cx, y: wpSectionTop + 2, w: cw, h: wpModeBarH - 4 };
+      cx += cw + chipGap;
+      return r;
+    });
+    wpExploreStatusY = wpSectionTop + wpModeBarH + 14;
+    wpGridStartY = wpExploreStatusY + 24;
+  } else if (bp === 'tablet') {
+    const shuffleW = 108;
+    wpShuffleBtn = { x: contentX + contentW - shuffleW, y: wpSectionTop, w: shuffleW, h: wpModeBarH };
+    const chipY = wpSectionTop + wpModeBarH + 12;
+    const chipGap = 8;
+    const chipW = Math.floor((contentW - chipGap * (filterCount - 1)) / filterCount);
+    wpFilterChips = WALLPAPER_FEED_FILTERS.map((_, idx) => ({
+      x: contentX + idx * (chipW + chipGap),
+      y: chipY,
+      w: idx === filterCount - 1 ? contentW - (chipW + chipGap) * idx : chipW,
+      h: 36,
+    }));
+    wpExploreStatusY = chipY + 36 + 14;
+    wpGridStartY = wpExploreStatusY + 24;
+  } else {
+    const chipY = wpSectionTop + wpModeBarH + 10;
+    const chipGap = 5;
+    const chipW = Math.floor((contentW - chipGap * (filterCount - 1)) / filterCount);
+    wpFilterChips = WALLPAPER_FEED_FILTERS.map((_, idx) => ({
+      x: contentX + idx * (chipW + chipGap),
+      y: chipY,
+      w: idx === filterCount - 1 ? contentW - (chipW + chipGap) * idx : chipW,
+      h: 34,
+    }));
+    wpExploreStatusY = chipY + 34 + 12;
+    const shuffleW = 96;
+    wpShuffleBtn = { x: contentX + contentW - shuffleW, y: wpExploreStatusY - 6, w: shuffleW, h: 32 };
+    wpGridStartY = wpExploreStatusY + 34;
+  }
+
+  const wpExploreCols = bp === 'desktop' ? 4 : bp === 'tablet' ? 3 : 2;
+  const wpExploreGap = bp === 'mobile' ? 12 : 18;
+  const wpExploreCardW = Math.floor((contentW - wpExploreGap * (wpExploreCols - 1)) / wpExploreCols);
+  const wpExploreCardH = Math.round(wpExploreCardW * (bp === 'mobile' ? 1.56 : 1.50));
+  const safeFeedCount = Math.max(1, wpFeedCount);
+  const wpExploreCards: Rect[] = [];
+  let wpExploreGridBottom = wpGridStartY;
+  for (let i = 0; i < safeFeedCount; i++) {
+    const col = i % wpExploreCols;
+    const row = Math.floor(i / wpExploreCols);
+    const x = contentX + col * (wpExploreCardW + wpExploreGap);
+    const y = wpGridStartY + row * (wpExploreCardH + wpExploreGap);
+    const wCard =
+      col === wpExploreCols - 1 ? contentW - (wpExploreCardW + wpExploreGap) * col : wpExploreCardW;
+    wpExploreCards.push({ x, y, w: wCard, h: wpExploreCardH });
+    wpExploreGridBottom = Math.max(wpExploreGridBottom, y + wpExploreCardH);
+  }
+  const wpLoadMoreW = bp === 'mobile' ? contentW : 248;
+  const wpLoadMoreH = 46;
+  const wpLoadMoreBtn: Rect = {
+    x: contentX + Math.round((contentW - wpLoadMoreW) * 0.5),
+    y: wpExploreGridBottom + 24,
+    w: wpLoadMoreW,
+    h: wpLoadMoreH,
+  };
+  const wpExploreSectionEnd = wpLoadMoreBtn.y + wpLoadMoreBtn.h + 24;
+  const wallpaperExplore: WallpaperExploreLayout = {
+    sectionTop: wpSectionTop,
+    sectionEnd: wpExploreSectionEnd,
+    modeBar: wpModeBar,
+    modeTabs: wpModeTabs,
+    filterChips: wpFilterChips,
+    shuffleBtn: wpShuffleBtn,
+    statusRowY: wpExploreStatusY,
+    columns: wpExploreCols,
+    cards: wpExploreCards,
+    loadMoreBtn: wpLoadMoreBtn,
+  };
+
+  // ---- Wallpapers Studio Editor (Sits cleanly below the unified Mode Switcher) ----
+  const wpTop = wpSectionTop + wpModeBarH + (bp === 'mobile' ? 14 : 18);
   const wpDockPad = bp === 'mobile' ? 14 : 18;
   let wpPreviewStage: Rect;
   let wpMetaRowY: number;
@@ -1231,12 +1463,13 @@ export function computePageLayout(
     resetBtn: wpResetBtn,
   };
 
-  // ---- Active-Tab Footer Anchor (Home = Strict Single Full Page; Other Tabs = Clean Below-Content Footer) ----
-  const isHomeFullPage = activeTab === 'home';
+  // ---- Active-Tab Footer Anchor (Home & Docs = Single Viewport Canvas; Other Tabs = Below-Content Footer) ----
+  const isHomeFullPage = activeTab === 'home' || activeTab === 'docs';
   const footerH = isHomeFullPage ? (bp === 'mobile' ? 0 : 54) : bp === 'mobile' ? 148 + mobileBottomPad : 96;
   let contentBottomY: number;
   switch (activeTab) {
     case 'home':
+    case 'docs':
       contentBottomY = h - footerH;
       break;
     case 'features':
@@ -1246,7 +1479,7 @@ export function computePageLayout(
       contentBottomY = lepasEndY + 40;
       break;
     case 'wallpapers':
-      contentBottomY = wpSectionEnd + 16;
+      contentBottomY = (wpViewMode === 'explore' ? wpExploreSectionEnd : wpSectionEnd) + 16;
       break;
     case 'team':
       contentBottomY = releasesEnd + 28;
@@ -1489,6 +1722,7 @@ export function computePageLayout(
       reposHeaderY,
       repoRows,
     },
+    wallpaperExplore,
     wallpaperStudio,
     team: {
       headerY: teamHeaderY,
@@ -1496,7 +1730,11 @@ export function computePageLayout(
       avatarRect,
       githubBtn: teamGithubBtn,
       endY: teamEndY,
+      donateHeaderY,
+      donateCards,
+      donateEndY,
       creditsHeaderY,
+      creditGroups,
       creditRows,
       creditsEndY,
     },
@@ -1522,6 +1760,7 @@ export function buildHitTargets(
   deviceDownloadOpen = false,
   deviceDownloadTab: DeviceDownloadTab = 'zip',
   wpInspectorTab: WallpaperInspectorTab = 'themes',
+  wpViewMode: WallpaperViewMode = 'explore',
 ): HitTarget[] {
   const targets: HitTarget[] = [];
 
@@ -1652,6 +1891,20 @@ export function buildHitTargets(
   }
 
   if (glassMenuOpen) {
+    if (layout.nav.compact) {
+      for (let i = 0; i < layout.nav.seedDots.length; i++) {
+        const dot = layout.nav.seedDots[i];
+        targets.push({
+          id: `seed-${dot.id}`,
+          kind: 'seed-dot',
+          rect: dot.rect,
+          fixed: true,
+          index: i,
+          seedId: dot.id,
+          cursor: 'pointer',
+        });
+      }
+    }
     for (let i = 0; i < layout.nav.glassOptions.length; i++) {
       const opt = layout.nav.glassOptions[i];
       targets.push({
@@ -1683,17 +1936,19 @@ export function buildHitTargets(
       cursor: 'pointer',
     });
   }
-  for (let i = 0; i < layout.nav.seedDots.length; i++) {
-    const dot = layout.nav.seedDots[i];
-    targets.push({
-      id: `seed-${dot.id}`,
-      kind: 'seed-dot',
-      rect: dot.rect,
-      fixed: true,
-      index: i,
-      seedId: dot.id,
-      cursor: 'pointer',
-    });
+  if (!layout.nav.compact) {
+    for (let i = 0; i < layout.nav.seedDots.length; i++) {
+      const dot = layout.nav.seedDots[i];
+      targets.push({
+        id: `seed-${dot.id}`,
+        kind: 'seed-dot',
+        rect: dot.rect,
+        fixed: true,
+        index: i,
+        seedId: dot.id,
+        cursor: 'pointer',
+      });
+    }
   }
   targets.push({
     id: 'glass-toggle',
@@ -1722,13 +1977,15 @@ export function buildHitTargets(
         cursor: 'pointer',
       });
     }
-    targets.push({
-      id: 'mobile-fab',
-      kind: 'sandbox-launch',
-      rect: layout.mobileToolbar.fab,
-      fixed: true,
-      cursor: 'pointer',
-    });
+    if (layout.mobileToolbar.fab) {
+      targets.push({
+        id: 'mobile-fab',
+        kind: 'sandbox-launch',
+        rect: layout.mobileToolbar.fab,
+        fixed: true,
+        cursor: 'pointer',
+      });
+    }
   }
 
   if (layout.activeTab === 'devices') {
@@ -1780,173 +2037,222 @@ export function buildHitTargets(
     });
   }
   if (layout.activeTab === 'wallpapers') {
-    const wp = layout.wallpaperStudio;
-    for (let i = 0; i < wp.engineTabs.length; i++) {
+    const we = layout.wallpaperExplore;
+    for (let i = 0; i < we.modeTabs.length; i++) {
       targets.push({
-        id: `wp-engine-${i}`,
-        kind: 'wp-engine',
-        rect: wp.engineTabs[i],
-        fixed: false,
-        index: i,
-        cursor: 'pointer',
-      });
-    }
-    targets.push({
-      id: 'wp-seed-input',
-      kind: 'wp-seed-input',
-      rect: wp.seedBox,
-      fixed: false,
-      cursor: 'pointer',
-    });
-    targets.push({
-      id: 'wp-seed-copy',
-      kind: 'wp-seed-copy',
-      rect: wp.seedCopyBtn,
-      fixed: false,
-      cursor: 'pointer',
-    });
-    targets.push({
-      id: 'wp-randomize',
-      kind: 'wp-randomize',
-      rect: wp.randomizeBtn,
-      fixed: false,
-      cursor: 'pointer',
-    });
-    for (let i = 0; i < wp.historyDots.length; i++) {
-      targets.push({
-        id: `wp-history-${i}`,
-        kind: 'wp-history',
-        rect: wp.historyDots[i],
-        fixed: false,
-        index: i,
-        cursor: 'pointer',
-      });
-    }
-    for (let i = 0; i < wp.inspectorTabs.length; i++) {
-      targets.push({
-        id: `wp-inspector-tab-${i}`,
-        kind: 'wp-inspector-tab',
-        rect: wp.inspectorTabs[i],
-        fixed: false,
-        index: i,
-        cursor: 'pointer',
-      });
-    }
-    for (let i = 0; i < wp.overlayToggleTabs.length; i++) {
-      targets.push({
-        id: `wp-overlay-${i}`,
-        kind: 'wp-overlay-mode',
-        rect: wp.overlayToggleTabs[i],
+        id: `wp-view-mode-${i}`,
+        kind: 'wp-view-mode',
+        rect: we.modeTabs[i],
         fixed: false,
         index: i,
         cursor: 'pointer',
       });
     }
 
-    if (wpInspectorTab === 'themes') {
-      for (let i = 0; i < wp.themeCards.length; i++) {
+    if (wpViewMode === 'explore') {
+      for (let i = 0; i < we.filterChips.length; i++) {
         targets.push({
-          id: `wp-theme-${i}`,
-          kind: 'wp-theme',
-          rect: wp.themeCards[i],
+          id: `wp-feed-filter-${i}`,
+          kind: 'wp-feed-filter',
+          rect: we.filterChips[i],
           fixed: false,
           index: i,
           cursor: 'pointer',
         });
       }
-      for (let i = 0; i < wp.paletteChips.length; i++) {
-        targets.push({
-          id: `wp-palette-${i}`,
-          kind: 'wp-palette',
-          rect: wp.paletteChips[i],
-          fixed: false,
-          index: i,
-          cursor: 'pointer',
-        });
-      }
-    } else if (wpInspectorTab === 'tune') {
       targets.push({
-        id: 'wp-tune-reset',
-        kind: 'wp-tune-reset',
-        rect: wp.tuneResetBtn,
+        id: 'wp-feed-shuffle',
+        kind: 'wp-feed-shuffle',
+        rect: we.shuffleBtn,
         fixed: false,
         cursor: 'pointer',
       });
-      for (let i = 0; i < wp.sliders.length; i++) {
+      for (let i = 0; i < we.cards.length; i++) {
         targets.push({
-          id: `wp-slider-${wp.sliders[i].id}`,
-          kind: 'wp-slider',
-          rect: wp.sliders[i].hit,
+          id: `wp-feed-card-${i}`,
+          kind: 'wp-feed-card',
+          rect: we.cards[i],
           fixed: false,
           index: i,
-          cursor: 'grab',
+          cursor: 'pointer',
         });
       }
+      targets.push({
+        id: 'wp-feed-load-more',
+        kind: 'wp-feed-load-more',
+        rect: we.loadMoreBtn,
+        fixed: false,
+        cursor: 'pointer',
+      });
     } else {
-      for (let i = 0; i < wp.sizePresets.length; i++) {
+      const wp = layout.wallpaperStudio;
+      for (let i = 0; i < wp.engineTabs.length; i++) {
         targets.push({
-          id: `wp-size-${i}`,
-          kind: 'wp-size-preset',
-          rect: wp.sizePresets[i],
+          id: `wp-engine-${i}`,
+          kind: 'wp-engine',
+          rect: wp.engineTabs[i],
           fixed: false,
           index: i,
           cursor: 'pointer',
         });
       }
       targets.push({
-        id: 'wp-width-input',
-        kind: 'wp-width-input',
-        rect: wp.widthInput,
+        id: 'wp-seed-input',
+        kind: 'wp-seed-input',
+        rect: wp.seedBox,
         fixed: false,
         cursor: 'pointer',
       });
       targets.push({
-        id: 'wp-height-input',
-        kind: 'wp-height-input',
-        rect: wp.heightInput,
+        id: 'wp-seed-copy',
+        kind: 'wp-seed-copy',
+        rect: wp.seedCopyBtn,
         fixed: false,
         cursor: 'pointer',
       });
       targets.push({
-        id: 'wp-swap-orient',
-        kind: 'wp-swap-orient',
-        rect: wp.swapBtn,
+        id: 'wp-randomize',
+        kind: 'wp-randomize',
+        rect: wp.randomizeBtn,
         fixed: false,
         cursor: 'pointer',
       });
-      for (let i = 0; i < wp.exportOverlayTabs.length; i++) {
+      for (let i = 0; i < wp.historyDots.length; i++) {
         targets.push({
-          id: `wp-export-overlay-${i}`,
+          id: `wp-history-${i}`,
+          kind: 'wp-history',
+          rect: wp.historyDots[i],
+          fixed: false,
+          index: i,
+          cursor: 'pointer',
+        });
+      }
+      for (let i = 0; i < wp.inspectorTabs.length; i++) {
+        targets.push({
+          id: `wp-inspector-tab-${i}`,
+          kind: 'wp-inspector-tab',
+          rect: wp.inspectorTabs[i],
+          fixed: false,
+          index: i,
+          cursor: 'pointer',
+        });
+      }
+      for (let i = 0; i < wp.overlayToggleTabs.length; i++) {
+        targets.push({
+          id: `wp-overlay-${i}`,
           kind: 'wp-overlay-mode',
-          rect: wp.exportOverlayTabs[i],
+          rect: wp.overlayToggleTabs[i],
           fixed: false,
           index: i,
           cursor: 'pointer',
         });
       }
-    }
 
-    targets.push({
-      id: 'wp-download-png',
-      kind: 'wp-download-png',
-      rect: wp.downloadBtn,
-      fixed: false,
-      cursor: 'pointer',
-    });
-    targets.push({
-      id: 'wp-apply-site',
-      kind: 'wp-apply-site',
-      rect: wp.applyBtn,
-      fixed: false,
-      cursor: 'pointer',
-    });
-    targets.push({
-      id: 'wp-reset-site',
-      kind: 'wp-reset-site',
-      rect: wp.resetBtn,
-      fixed: false,
-      cursor: 'pointer',
-    });
+      if (wpInspectorTab === 'themes') {
+        for (let i = 0; i < wp.themeCards.length; i++) {
+          targets.push({
+            id: `wp-theme-${i}`,
+            kind: 'wp-theme',
+            rect: wp.themeCards[i],
+            fixed: false,
+            index: i,
+            cursor: 'pointer',
+          });
+        }
+        for (let i = 0; i < wp.paletteChips.length; i++) {
+          targets.push({
+            id: `wp-palette-${i}`,
+            kind: 'wp-palette',
+            rect: wp.paletteChips[i],
+            fixed: false,
+            index: i,
+            cursor: 'pointer',
+          });
+        }
+      } else if (wpInspectorTab === 'tune') {
+        targets.push({
+          id: 'wp-tune-reset',
+          kind: 'wp-tune-reset',
+          rect: wp.tuneResetBtn,
+          fixed: false,
+          cursor: 'pointer',
+        });
+        for (let i = 0; i < wp.sliders.length; i++) {
+          targets.push({
+            id: `wp-slider-${wp.sliders[i].id}`,
+            kind: 'wp-slider',
+            rect: wp.sliders[i].hit,
+            fixed: false,
+            index: i,
+            cursor: 'grab',
+          });
+        }
+      } else {
+        for (let i = 0; i < wp.sizePresets.length; i++) {
+          targets.push({
+            id: `wp-size-${i}`,
+            kind: 'wp-size-preset',
+            rect: wp.sizePresets[i],
+            fixed: false,
+            index: i,
+            cursor: 'pointer',
+          });
+        }
+        targets.push({
+          id: 'wp-width-input',
+          kind: 'wp-width-input',
+          rect: wp.widthInput,
+          fixed: false,
+          cursor: 'pointer',
+        });
+        targets.push({
+          id: 'wp-height-input',
+          kind: 'wp-height-input',
+          rect: wp.heightInput,
+          fixed: false,
+          cursor: 'pointer',
+        });
+        targets.push({
+          id: 'wp-swap-orient',
+          kind: 'wp-swap-orient',
+          rect: wp.swapBtn,
+          fixed: false,
+          cursor: 'pointer',
+        });
+        for (let i = 0; i < wp.exportOverlayTabs.length; i++) {
+          targets.push({
+            id: `wp-export-overlay-${i}`,
+            kind: 'wp-overlay-mode',
+            rect: wp.exportOverlayTabs[i],
+            fixed: false,
+            index: i,
+            cursor: 'pointer',
+          });
+        }
+      }
+
+      targets.push({
+        id: 'wp-download-png',
+        kind: 'wp-download-png',
+        rect: wp.downloadBtn,
+        fixed: false,
+        cursor: 'pointer',
+      });
+      targets.push({
+        id: 'wp-apply-site',
+        kind: 'wp-apply-site',
+        rect: wp.applyBtn,
+        fixed: false,
+        cursor: 'pointer',
+      });
+      targets.push({
+        id: 'wp-reset-site',
+        kind: 'wp-reset-site',
+        rect: wp.resetBtn,
+        fixed: false,
+        cursor: 'pointer',
+      });
+    }
   }
   if (layout.activeTab === 'team') {
     targets.push({
@@ -1957,6 +2263,18 @@ export function buildHitTargets(
       url: 'https://github.com/IRedDragonICY',
       cursor: 'pointer',
     });
+    for (let i = 0; i < layout.team.donateCards.length; i++) {
+      const donate = TEAM_DONATE_LINKS[i];
+      targets.push({
+        id: `donate-${donate?.id ?? i}`,
+        kind: 'donate-card',
+        rect: layout.team.donateCards[i],
+        fixed: false,
+        index: i,
+        url: donate?.url ?? 'https://github.com/sponsors/IRedDragonICY',
+        cursor: 'pointer',
+      });
+    }
     for (let i = 0; i < layout.team.creditRows.length; i++) {
       const credit = TEAM_CREDITS[i];
       targets.push({

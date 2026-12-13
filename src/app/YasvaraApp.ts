@@ -122,6 +122,18 @@ import {
   WallpaperOverlayMode,
   WallpaperPaletteId,
 } from '../engine/wallpaperEngine';
+import {
+  appendWallpaperFeedBatch,
+  createInitialWallpaperFeed,
+  WALLPAPER_FEED_AUTO_SCROLL_MAX,
+  WALLPAPER_FEED_BATCH_COUNT,
+  WALLPAPER_FEED_FILTERS,
+  WALLPAPER_FEED_INITIAL_COUNT,
+  WALLPAPER_VIEW_MODES,
+  WallpaperFeedFilter,
+  WallpaperFeedItem,
+  WallpaperViewMode,
+} from '../engine/wallpaperFeed';
 import { getYasvaraWasmKernel } from '../engine/wasmKernel';
 import type { WebGpuComputeReport } from '../engine/webgpuCompute';
 import { ArchSchematicRenderer } from '../scenes/archSchematicShader';
@@ -171,6 +183,12 @@ import {
   renderToastNotification,
 } from './sections/navbarRenderer';
 import { pushSplitStageUI } from './sections/splitStageRenderer';
+import {
+  pushWallpaperExploreUI,
+  pushWallpaperModeBar,
+  renderWallpaperExploreOverlays,
+  WallpaperExploreCardSlot,
+} from './sections/wallpaperExploreRenderer';
 import {
   pushWallpaperStudioUI,
   renderWallpaperFrameOverlay,
@@ -253,9 +271,9 @@ export class YasvaraApp {
   private elapsedSec = 0;
   private idleCooldown = 1.2;
 
-  // Startup uses real milestone progress (#yasvara-loader); bootProgress is 1 on normal load
-  // and only animates from 0 -> 1 when the user triggers the 7-tap brand logo Easter Egg.
-  private bootProgress = 1;
+  // Real loading uses #yasvara-loader until first WebGL2 frame paints, then hands off
+  // seamlessly to the GPU M3 Expressive BootRevealRenderer (skipped on autostart/reducedMotion).
+  private bootProgress = 0;
   private firstFramePainted = false;
   private mediaPreloaded = false;
 
@@ -306,6 +324,15 @@ export class YasvaraApp {
   private deviceDownloadSourceRect: Rect | null = null;
   private readonly deviceDownloadSpring = new Spring(0, SPRING_PRESETS.sharedElement);
 
+  private wallpaperViewMode: WallpaperViewMode = 'explore';
+  private wallpaperFeedFilter: WallpaperFeedFilter = 'all';
+  private wallpaperFeedSessionSeed = 0;
+  private wallpaperFeed: WallpaperFeedItem[] = createInitialWallpaperFeed(
+    'all',
+    0,
+    WALLPAPER_FEED_INITIAL_COUNT,
+  );
+  private wallpaperExplorePendingBakes = false;
   private wallpaperConfig: WallpaperConfig = createDefaultWallpaperConfig();
   private wallpaperExportSpec: WallpaperExportSpec = createDefaultExportSpec();
   private wallpaperInspectorTab: WallpaperInspectorTab = 'themes';
@@ -356,6 +383,22 @@ export class YasvaraApp {
     this.isSoftwareGl = sw.isSoftware;
     this.rendererName = sw.rendererName;
     this.reducedMotion = host.reducedMotion;
+    this.bootProgress = host.autostart || host.reducedMotion || this.isSoftwareGl ? 1 : 0;
+
+    // Hydrate user's persisted Nusantara seed, Light/Dark mode, and Kaca Glass material immediately
+    const initialSeed = host.initialSeed ?? 'rimba';
+    const initialMode = host.initialMode ?? 'light';
+    const initialGlass = host.initialGlass ?? KacaArchetype.LiquidRegular;
+    this.kacaArchetype = initialGlass;
+    this.backdropGlassSpring.snap(initialGlass > KacaArchetype.StockAosp ? 1 : 0);
+    this.sandbox.seed = initialSeed;
+    this.sandbox.mode = initialMode;
+    this.palette = generateM3Palette(initialSeed, initialMode);
+    this.modeIconSpring.snap(initialMode === 'dark' ? 1 : 0);
+    for (let i = 0; i < this.seedMorphSprings.length; i++) {
+      this.seedMorphSprings[i].snap(YASVARA_SEEDS[i].id === initialSeed ? 1 : 0);
+    }
+
     this.backdropCraftProgress = host.autostart || this.reducedMotion || this.isSoftwareGl ? 1 : 0.72;
 
     gl.enable(gl.BLEND);
@@ -379,7 +422,7 @@ export class YasvaraApp {
     this.privacyShader = new PrivacySchematicRenderer(gl);
     this.bentoShader = new BentoMicroShaderRenderer(gl);
     this.composeSurface = new ComposeWebGLSurface(gl);
-    host.onStartupStage?.('fonts');
+    host.onStartupStage?.('shaders');
 
     if (host.initialWallpaper) {
       const restored = deserializeWallpaperConfig(host.initialWallpaper);
@@ -401,6 +444,8 @@ export class YasvaraApp {
       false,
       0,
       this.wallpaperConfig.engine,
+      this.wallpaperViewMode,
+      this.wallpaperFeed.length,
     );
     this.lastChoreo = computeScrollChoreography(0, this.layout.height, this.layout.bounds);
 
@@ -531,6 +576,8 @@ export class YasvaraApp {
       filtering,
       filtering ? this.filteredFeatures.length : 0,
       this.wallpaperConfig.engine,
+      this.wallpaperViewMode,
+      this.wallpaperFeed.length,
     );
     this.scroll.setBounds(this.layout.bounds.totalHeight, this.viewportH);
     this.rebuildHitTargets();
@@ -568,7 +615,11 @@ export class YasvaraApp {
   }
 
   public onPointerDown(pointerId: number, x: number, y: number, pointerType: string): void {
-    this.opticalCursor.onPointerDown(x, y, pointerType);
+    if (this.layout.breakpoint !== 'mobile' && pointerType === 'mouse') {
+      this.opticalCursor.onPointerDown(x, y, pointerType);
+    } else {
+      this.opticalCursor.onPointerLeave();
+    }
     if (this.sandbox.open) {
       this.skipBootIfRunning();
       if (this.sandboxOverlay.handlePointerDown(x, y, this.sandbox)) this.wake(1.0);
@@ -585,7 +636,11 @@ export class YasvaraApp {
   }
 
   public onPointerMove(pointerId: number, x: number, y: number, pointerType = 'mouse', ts?: number): void {
-    this.opticalCursor.onPointerMove(x, y, pointerType);
+    if (this.layout.breakpoint !== 'mobile' && pointerType === 'mouse') {
+      this.opticalCursor.onPointerMove(x, y, pointerType);
+    } else {
+      this.opticalCursor.onPointerLeave();
+    }
     this.pointerNormX = clamp(x / Math.max(1, this.viewportW), 0, 1);
     this.pointerNormY = clamp(y / Math.max(1, this.viewportH), 0, 1);
     this.parallax.targetX = clamp((this.pointerNormX - 0.5) * 2, -1, 1);
@@ -848,6 +903,74 @@ export class YasvaraApp {
     this.wake(0.8);
   }
 
+  public setWallpaperViewMode(mode: WallpaperViewMode): void {
+    this.skipBootIfRunning();
+    this.commitWallpaperInput();
+    if (this.wallpaperViewMode === mode) return;
+    this.wallpaperViewMode = mode;
+    this.recomputeLayout();
+    this.scroll.scrollTo(0, true);
+    this.syncDataAttributes();
+    this.wake(1.0);
+  }
+
+  public setWallpaperFeedFilter(filter: WallpaperFeedFilter): void {
+    this.skipBootIfRunning();
+    if (this.wallpaperFeedFilter === filter) return;
+    this.wallpaperFeedFilter = filter;
+    this.wallpaperFeed = createInitialWallpaperFeed(
+      filter,
+      this.wallpaperFeedSessionSeed,
+      WALLPAPER_FEED_INITIAL_COUNT,
+    );
+    this.recomputeLayout();
+    this.scroll.scrollTo(0, true);
+    this.syncDataAttributes();
+    this.wake(1.0);
+  }
+
+  public shuffleWallpaperFeed(): void {
+    this.skipBootIfRunning();
+    this.wallpaperFeedSessionSeed = generateRandomSeed24(this.wallpaperFeedSessionSeed || 0x2a8f54);
+    this.wallpaperFeed = createInitialWallpaperFeed(
+      this.wallpaperFeedFilter,
+      this.wallpaperFeedSessionSeed,
+      WALLPAPER_FEED_INITIAL_COUNT,
+    );
+    this.recomputeLayout();
+    this.scroll.scrollTo(0, true);
+    this.showToast('Shuffled wallpaper gallery');
+    this.syncDataAttributes();
+    this.wake(1.0);
+  }
+
+  public loadMoreWallpapers(batchSize = WALLPAPER_FEED_BATCH_COUNT): void {
+    this.skipBootIfRunning();
+    this.wallpaperFeed = appendWallpaperFeedBatch(
+      this.wallpaperFeed,
+      this.wallpaperFeedFilter,
+      this.wallpaperFeedSessionSeed,
+      batchSize,
+    );
+    this.recomputeLayout();
+    this.syncDataAttributes();
+    this.wake(0.9);
+  }
+
+  public openFeedWallpaperInStudio(index: number): void {
+    this.skipBootIfRunning();
+    const item = this.wallpaperFeed[index];
+    if (!item) return;
+    this.wallpaperConfig = { ...item.config };
+    this.pushWallpaperHistory(this.wallpaperConfig);
+    this.wallpaperViewMode = 'studio';
+    this.recomputeLayout();
+    this.scroll.scrollTo(0, true);
+    this.showToast(`Editing ${item.themeLabel} in Studio`);
+    this.syncDataAttributes();
+    this.wake(1.1);
+  }
+
   private resetWallpaperTune(): void {
     const theme = getThemeSpec(this.wallpaperConfig.engine, this.wallpaperConfig.variant);
     this.wallpaperConfig = {
@@ -966,6 +1089,7 @@ export class YasvaraApp {
       this.rebuildHitTargets();
     }
     this.showToast(`Kaca · ${getKacaArchetypeSpec(next).label}`);
+    this.host.onPersistTheme?.(this.palette.seed, this.palette.mode, this.kacaArchetype);
     this.syncDataAttributes();
     this.wake(this.isSoftwareGl ? 0.25 : 1.6);
   }
@@ -1070,6 +1194,7 @@ export class YasvaraApp {
       this.deviceDownloadState.open,
       this.deviceDownloadState.activeTab,
       this.wallpaperInspectorTab,
+      this.wallpaperViewMode,
     );
   }
 
@@ -1463,8 +1588,8 @@ export class YasvaraApp {
         this.viewportH,
         this.pixelW,
         this.pixelH,
-        () => this.renderSceneContents(null),
-        this.reducedMotion || this.isSoftwareGl,
+        (prevFbo) => this.renderSceneContents(prevFbo),
+        this.reducedMotion,
       );
     }
     const s = this.sandbox;
@@ -1479,6 +1604,7 @@ export class YasvaraApp {
     this.host.onThemeColor(
       `rgb(${Math.round(surf[0] * 255)}, ${Math.round(surf[1] * 255)}, ${Math.round(surf[2] * 255)})`,
     );
+    this.host.onPersistTheme?.(this.palette.seed, this.palette.mode, this.kacaArchetype);
     this.wake(1.6);
   }
 
@@ -1644,6 +1770,7 @@ export class YasvaraApp {
       case 'hero-github':
       case 'footer-github':
       case 'team-github':
+      case 'donate-card':
       case 'credit-row':
       case 'device-tree':
       case 'device-submit':
@@ -1837,6 +1964,29 @@ export class YasvaraApp {
           }
         }
         break;
+      case 'wp-view-mode':
+        if (target.index !== undefined) {
+          const spec = WALLPAPER_VIEW_MODES[target.index];
+          if (spec) this.setWallpaperViewMode(spec.id);
+        }
+        break;
+      case 'wp-feed-filter':
+        if (target.index !== undefined) {
+          const spec = WALLPAPER_FEED_FILTERS[target.index];
+          if (spec) this.setWallpaperFeedFilter(spec.id);
+        }
+        break;
+      case 'wp-feed-shuffle':
+        this.shuffleWallpaperFeed();
+        break;
+      case 'wp-feed-card':
+        if (target.index !== undefined) {
+          this.openFeedWallpaperInStudio(target.index);
+        }
+        break;
+      case 'wp-feed-load-more':
+        this.loadMoreWallpapers();
+        break;
       case 'wp-engine':
         if (target.index !== undefined) {
           const spec = WALLPAPER_ENGINES[target.index];
@@ -2008,7 +2158,11 @@ export class YasvaraApp {
     }
 
     if (this.activeTab === 'wallpapers' && (key === 'r' || key === 'R')) {
-      this.randomizeWallpaper();
+      if (this.wallpaperViewMode === 'explore') {
+        this.shuffleWallpaperFeed();
+      } else {
+        this.randomizeWallpaper();
+      }
       return true;
     }
 
@@ -2088,7 +2242,13 @@ export class YasvaraApp {
     const hasAnimatedSceneInView = !this.reducedMotion && !this.isSoftwareGl && !this.sandbox.open;
     const sandboxHasAnims = this.sandbox.open && (this.sandboxOverlay.getLastVmResult().activeAnimCount ?? 0) > 0;
 
-    if (stillAnimating || this.idleCooldown > 0 || hasAnimatedSceneInView || sandboxHasAnims) {
+    if (
+      stillAnimating ||
+      this.idleCooldown > 0 ||
+      hasAnimatedSceneInView ||
+      sandboxHasAnims ||
+      this.wallpaperExplorePendingBakes
+    ) {
       this.rafId = globalThis.requestAnimationFrame(this.frame);
     }
   };
@@ -2098,7 +2258,7 @@ export class YasvaraApp {
     const snapFast = this.reducedMotion || this.isSoftwareGl;
 
     if (this.bootProgress < 1) {
-      this.bootProgress = snapFast ? 1 : Math.min(1, this.bootProgress + dt / 1.35);
+      this.bootProgress = snapFast ? 1 : Math.min(1, this.bootProgress + dt / 0.95);
       active = true;
     }
 
@@ -2107,6 +2267,18 @@ export class YasvaraApp {
     } else if (this.scroll.step(dt, snapFast)) {
       active = true;
       this.input.refreshHover();
+    }
+
+    if (
+      this.activeTab === 'wallpapers' &&
+      this.wallpaperViewMode === 'explore' &&
+      this.wallpaperFeed.length < WALLPAPER_FEED_AUTO_SCROLL_MAX &&
+      this.scroll.y > 120 &&
+      this.scroll.maxScroll > 200 &&
+      this.scroll.y >= this.scroll.maxScroll - 320
+    ) {
+      this.loadMoreWallpapers();
+      active = true;
     }
 
     if (this.input.stepRipple(dt)) active = true;
@@ -2217,21 +2389,31 @@ export class YasvaraApp {
     }
 
     if (this.activeTab === 'wallpapers') {
-      const wpL = this.layout.wallpaperStudio;
-      const engIdx = Math.max(0, WALLPAPER_ENGINES.findIndex((e) => e.id === this.wallpaperConfig.engine));
-      if (wpL.engineTabs[engIdx] && this.getLiquidBar('wp-engine').stepToRect(wpL.engineTabs[engIdx], dt, snapFast)) {
+      const weL = this.layout.wallpaperExplore;
+      const modeIdx = Math.max(0, WALLPAPER_VIEW_MODES.findIndex((m) => m.id === this.wallpaperViewMode));
+      if (weL.modeTabs[modeIdx] && this.getLiquidBar('wp-view-mode').stepToRect(weL.modeTabs[modeIdx], dt, snapFast)) {
         active = true;
       }
-      const insIdx = Math.max(0, WALLPAPER_INSPECTOR_TABS.findIndex((t) => t.id === this.wallpaperInspectorTab));
-      if (wpL.inspectorTabs[insIdx] && this.getLiquidBar('wp-inspector').stepToRect(wpL.inspectorTabs[insIdx], dt, snapFast)) {
+      if (this.wallpaperExplorePendingBakes) {
         active = true;
       }
-      const ovIdx = Math.max(0, WALLPAPER_OVERLAY_MODES.findIndex((o) => o.id === this.wallpaperExportSpec.overlayMode));
-      if (wpL.overlayToggleTabs[ovIdx] && this.getLiquidBar('wp-overlay').stepToRect(wpL.overlayToggleTabs[ovIdx], dt, snapFast)) {
-        active = true;
-      }
-      if (wpL.exportOverlayTabs[ovIdx] && this.getLiquidBar('wp-export-overlay').stepToRect(wpL.exportOverlayTabs[ovIdx], dt, snapFast)) {
-        active = true;
+      if (this.wallpaperViewMode === 'studio') {
+        const wpL = this.layout.wallpaperStudio;
+        const engIdx = Math.max(0, WALLPAPER_ENGINES.findIndex((e) => e.id === this.wallpaperConfig.engine));
+        if (wpL.engineTabs[engIdx] && this.getLiquidBar('wp-engine').stepToRect(wpL.engineTabs[engIdx], dt, snapFast)) {
+          active = true;
+        }
+        const insIdx = Math.max(0, WALLPAPER_INSPECTOR_TABS.findIndex((t) => t.id === this.wallpaperInspectorTab));
+        if (wpL.inspectorTabs[insIdx] && this.getLiquidBar('wp-inspector').stepToRect(wpL.inspectorTabs[insIdx], dt, snapFast)) {
+          active = true;
+        }
+        const ovIdx = Math.max(0, WALLPAPER_OVERLAY_MODES.findIndex((o) => o.id === this.wallpaperExportSpec.overlayMode));
+        if (wpL.overlayToggleTabs[ovIdx] && this.getLiquidBar('wp-overlay').stepToRect(wpL.overlayToggleTabs[ovIdx], dt, snapFast)) {
+          active = true;
+        }
+        if (wpL.exportOverlayTabs[ovIdx] && this.getLiquidBar('wp-export-overlay').stepToRect(wpL.exportOverlayTabs[ovIdx], dt, snapFast)) {
+          active = true;
+        }
       }
     }
 
@@ -2379,7 +2561,7 @@ export class YasvaraApp {
       );
       drawCalls += renderToastNotification(ctx, this.toastText, this.toastSpring.value, 26, 0);
       const sbCursor = this.opticalCursor.getSnapshot();
-      if (sbCursor.active && sbCursor.alpha > 0.004) {
+      if (bp !== 'mobile' && sbCursor.active && sbCursor.alpha > 0.004) {
         this.sdf.begin();
         this.sdf.pushOpticalCursor(sbCursor, p.mode === 'dark', false, p.primary);
         drawCalls += this.sdf.flush(w, h, this.elapsedSec);
@@ -2485,6 +2667,8 @@ export class YasvaraApp {
         aospWidgetState: this.aospWidgetState,
         rustWidgetValue: this.rustWidgetSpring.value,
         framefxWidgetValue: this.framefxWidgetSpring.value,
+        kacaSharpTex: this.currentKacaSharpTex,
+        kacaBlurTex: this.currentKacaBlurTex,
       });
       drawCalls += heroRes.drawCalls;
       this.lastHeroDoodleBounds = heroRes.doodleBounds;
@@ -2536,18 +2720,29 @@ export class YasvaraApp {
           })
         : null;
 
-    const wallpaperPreviewFrame =
-      tab === 'wallpapers'
-        ? pushWallpaperStudioUI(ctx, {
-            config: this.wallpaperConfig,
-            exportSpec: this.wallpaperExportSpec,
-            inspectorTab: this.wallpaperInspectorTab,
-            history: this.wallpaperHistory,
-            appliedWallpaper: this.appliedWallpaper,
-            focusedField: this.wallpaperFocusedField,
-            editBuffer: this.wallpaperEditBuffer,
-          })
-        : null;
+    let wallpaperExploreSlots: readonly WallpaperExploreCardSlot[] = [];
+    let wallpaperStudioRender = null;
+    if (tab === 'wallpapers') {
+      if (this.wallpaperViewMode === 'explore') {
+        wallpaperExploreSlots = pushWallpaperExploreUI(ctx, {
+          viewMode: this.wallpaperViewMode,
+          filter: this.wallpaperFeedFilter,
+          items: this.wallpaperFeed,
+        });
+      } else {
+        const activeThemeLabel = getThemeSpec(this.wallpaperConfig.engine, this.wallpaperConfig.variant).label;
+        pushWallpaperModeBar(ctx, this.wallpaperViewMode, activeThemeLabel);
+        wallpaperStudioRender = pushWallpaperStudioUI(ctx, {
+          config: this.wallpaperConfig,
+          exportSpec: this.wallpaperExportSpec,
+          inspectorTab: this.wallpaperInspectorTab,
+          history: this.wallpaperHistory,
+          appliedWallpaper: this.appliedWallpaper,
+          focusedField: this.wallpaperFocusedField,
+          editBuffer: this.wallpaperEditBuffer,
+        });
+      }
+    }
 
     renderFooterSection(ctx, modalFocusT);
 
@@ -2556,14 +2751,15 @@ export class YasvaraApp {
     // ---- LAYER 1B: EMBEDDED 3D & PROCEDURAL SHADER VIEWPORTS ----
     if (heroVisible) {
       const ps = this.layout.hero.phoneStage;
-      const topInset = bp === 'mobile' ? 12 : 16;
-      const bottomInset = this.layout.hero.sandboxBtn.h + (bp === 'mobile' ? 22 : 26);
+      const topInset = bp === 'mobile' ? -6 : 16;
+      const bottomInset = this.layout.hero.sandboxBtn.h + (bp === 'mobile' ? 8 : 26);
+      const sideExpand = bp === 'mobile' ? 18 : -8;
       const phoneShift = computeLayerParallaxPx(this.parallax.x, this.parallax.y, 0.34, 12);
       const stageRect: Rect = {
-        x: ps.x + 8 + phoneShift.dx,
+        x: ps.x - sideExpand + phoneShift.dx,
         y: ps.y + heroOffsetY + topInset + phoneShift.dy,
-        w: ps.w - 16,
-        h: Math.max(160, ps.h - topInset - bottomInset),
+        w: ps.w + sideExpand * 2,
+        h: Math.max(180, ps.h - topInset - bottomInset),
       };
       const baseYaw = lerp(-0.26, 0.34, choreo.heroProgress);
       drawCalls += this.phone.render(
@@ -2615,22 +2811,29 @@ export class YasvaraApp {
       const mediaId = mediaMap[archIdx] ?? null;
 
       if (mediaId && this.framefxMedia.isReady(mediaId)) {
-        drawCalls += this.framefxMedia.render(mediaId, rect, w, h, p, 24, 'contain');
-        const captions: Partial<Record<FramefxMediaId, string>> = {
-          gbuffer: 'On-device capture · G-Buffer, Depth, Velocity & Ray-Traced AO',
-          luwes: 'On-device GIF · 30 FPS native vs 60 FPS HUD-clean frame gen',
-          hud: 'On-device capture · Swapchain HUD warp vs framefx clean UI',
-        };
+        drawCalls += this.framefxMedia.render(mediaId, rect, w, h, p, 20, 'contain');
+        const isMob = this.layout.breakpoint === 'mobile';
+        const captions: Partial<Record<FramefxMediaId, string>> = isMob
+          ? {
+              gbuffer: 'Capture · G-Buffer, Depth, Velocity & AO',
+              luwes: 'Capture · 30 FPS native vs 60 FPS frame gen',
+              hud: 'Capture · Swapchain warp vs clean UI',
+            }
+          : {
+              gbuffer: 'On-device capture · G-Buffer, Depth, Velocity & Ray-Traced AO',
+              luwes: 'On-device GIF · 30 FPS native vs 60 FPS HUD-clean frame gen',
+              hud: 'On-device capture · Swapchain HUD warp vs framefx clean UI',
+            };
         const caption = captions[mediaId];
         if (caption) {
           this.text.drawText(
             caption,
-            rect.x + 16,
-            rect.y + rect.h - 24,
-            { family: 'mono', weight: 500, size: 11.5 },
+            rect.x + (isMob ? 12 : 16),
+            rect.y + rect.h - (isMob ? 20 : 24),
+            { family: 'mono', weight: 500, size: isMob ? 10.5 : 11.5 },
             [0.92, 0.96, 0.93, 0.88 * swapT.alpha],
             'left',
-            rect.w - 32,
+            rect.w - (isMob ? 24 : 32),
           );
         }
       } else {
@@ -2698,7 +2901,8 @@ export class YasvaraApp {
       drawCalls += this.framefxMedia.render('maintainer', teamAvatarScreenRect, w, h, p, teamAvatarScreenRect.w * 0.5, 'cover');
     }
 
-    if (wallpaperPreviewFrame) {
+    if (wallpaperStudioRender) {
+      const wallpaperPreviewFrame = wallpaperStudioRender.previewFrame;
       const exp = this.wallpaperExportSpec;
       const isPortrait = exp.height >= exp.width;
       const frameRadius = isPortrait ? Math.min(26, Math.max(14, Math.round(wallpaperPreviewFrame.w * 0.1))) : 16;
@@ -2718,6 +2922,44 @@ export class YasvaraApp {
       );
       activeShaders++;
       drawCalls += renderWallpaperFrameOverlay(ctx, wallpaperPreviewFrame, frameRadius, exp.overlayMode);
+
+      for (const thumb of wallpaperStudioRender.themeThumbnails) {
+        drawCalls += this.genWallpaper.renderThumbnailInRect(
+          w,
+          h,
+          thumb.rect,
+          thumb.radius,
+          thumb.config,
+          p,
+        );
+      }
+    }
+
+    this.wallpaperExplorePendingBakes = false;
+    if (wallpaperExploreSlots.length > 0) {
+      const maxBakesPerFrame = this.isSoftwareGl ? 6 : 4;
+      let bakesThisFrame = 0;
+      let remainingUnbaked = 0;
+      for (const slot of wallpaperExploreSlots) {
+        const res = this.genWallpaper.renderFeedCardInRect(
+          w,
+          h,
+          slot.rect,
+          slot.radius,
+          slot.item.id,
+          slot.item.config,
+          p,
+          bakesThisFrame < maxBakesPerFrame,
+        );
+        drawCalls += res.drawCalls;
+        if (res.baked) bakesThisFrame++;
+        if (!res.ready) remainingUnbaked++;
+      }
+      if (remainingUnbaked > 0) {
+        this.wallpaperExplorePendingBakes = true;
+      }
+      activeShaders++;
+      drawCalls += renderWallpaperExploreOverlays(ctx, wallpaperExploreSlots);
     }
 
     drawCalls += this.text.flush(w, h);
@@ -2830,7 +3072,7 @@ export class YasvaraApp {
       activeShaders++;
     }
 
-    if (cursorSnap.active && cursorSnap.alpha > 0.004) {
+    if (bp !== 'mobile' && cursorSnap.active && cursorSnap.alpha > 0.004) {
       const isLiquidCursor = kacaUniforms.shaderPath > 0.5;
       if (isLiquidCursor) {
         const tile = this.kacaPipeline.recaptureRegionFromFramebuffer(
@@ -2947,6 +3189,10 @@ export class YasvaraApp {
         ? encodeSeedCode(this.appliedWallpaper.engine, this.appliedWallpaper.seed, this.appliedWallpaper.variant)
         : null,
       wallpaperLastExport: this.wallpaperLastExport,
+      wallpaperViewMode: this.wallpaperViewMode,
+      wallpaperFeedFilter: this.wallpaperFeedFilter,
+      wallpaperFeedCount: this.wallpaperFeed.length,
+      wallpaperExplore: this.layout.wallpaperExplore,
       wallpaperStudio: this.layout.wallpaperStudio,
     };
   }
@@ -2963,6 +3209,9 @@ export class YasvaraApp {
       glassMenu: this.glassMenuOpen ? 'open' : 'closed',
       searchFocused: this.featureSearchFocused ? '1' : '0',
       searchQuery: this.featureSearchQuery,
+      wallpaperView: this.wallpaperViewMode,
+      wallpaperFeedFilter: this.wallpaperFeedFilter,
+      wallpaperFeedCount: String(this.wallpaperFeed.length),
       wallpaperInput: this.wallpaperFocusedField !== null ? '1' : '0',
       wallpaperEngine: this.wallpaperConfig.engine,
       wallpaperVariant: String(this.wallpaperConfig.variant),

@@ -306,6 +306,36 @@ export function evaluateIconMotion(
         offsetY: -h * 1.4,
       };
     }
+    case SdfIconId.Saweria:
+    case SdfIconId.GitHubSponsors:
+    case SdfIconId.Kofi:
+    case SdfIconId.PayPal: {
+      const param = clamp(h + wave * 0.14 + pr * 0.22, 0, 1.35);
+      return {
+        param,
+        scale: 1 + h * 0.12 - pr * 0.08,
+        offsetX: 0,
+        offsetY: -h * 1.6 + pr * 0.8,
+      };
+    }
+    case SdfIconId.Clo:
+    case SdfIconId.Lineage:
+    case SdfIconId.KernelSu:
+    case SdfIconId.Magisk:
+    case SdfIconId.Lsposed:
+    case SdfIconId.Vector:
+    case SdfIconId.TrickyStore:
+    case SdfIconId.TeeSimulator:
+    case SdfIconId.Duck:
+    case SdfIconId.Keybox: {
+      const param = clamp(h + wave * 0.12 + pr * 0.18, 0, 1.3);
+      return {
+        param,
+        scale: 1 + h * 0.11 - pr * 0.07,
+        offsetX: 0,
+        offsetY: -h * 1.1 + pr * 0.6,
+      };
+    }
     default:
       return {
         param: clamp(h, 0, 1.2),

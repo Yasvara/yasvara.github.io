@@ -4,9 +4,11 @@ import {
   computeHeroDoodleBounds,
   createHeroDoodleState,
   HERO_DOODLE_MORPH_COUNT,
+  resolveHeroDoodleGlassConfig,
   stepHeroDoodleState,
   triggerHeroDoodleMorph,
 } from './heroDoodle';
+import { KacaArchetype, KacaShaderPath } from './kacaEngine';
 
 test('triggerHeroDoodleMorph cycles all 4 Material 3 Expressive shapes and clamps click origin', () => {
   let state = createHeroDoodleState();
@@ -51,4 +53,28 @@ test('computeHeroDoodleBounds provides generous unclipped bleed while anchoring 
   const bottomAnchorY = desktop.y + desktop.wordmarkBottomNorm * desktop.h;
   assert.ok(bottomAnchorY < 245);
   assert.ok(desktop.wordmarkLeftNorm > 0 && desktop.wordmarkRightNorm < 1);
+});
+
+test('resolveHeroDoodleGlassConfig syncs hero ornaments across Stock AOSP, Frost, and Liquid Glass archetypes', () => {
+  const stock = resolveHeroDoodleGlassConfig(KacaArchetype.StockAosp, false);
+  assert.equal(stock.shaderPath, KacaShaderPath.Stock);
+  assert.equal(stock.glassMix, 0);
+  assert.equal(stock.refractionPx, 0);
+
+  const frost = resolveHeroDoodleGlassConfig(KacaArchetype.HyperFrost, false);
+  assert.equal(frost.shaderPath, KacaShaderPath.Frost);
+  assert.equal(frost.glassMix, 1);
+  assert.equal(frost.frostBlurMix, 1);
+  assert.ok(frost.refractionPx > 0);
+
+  const liquid = resolveHeroDoodleGlassConfig(KacaArchetype.LiquidRegular, false);
+  assert.equal(liquid.shaderPath, KacaShaderPath.LiquidGlass);
+  assert.equal(liquid.glassMix, 1);
+  assert.ok(liquid.refractionPx >= 15);
+  assert.ok(liquid.rimIntensity >= 0.9);
+
+  const prismatic = resolveHeroDoodleGlassConfig(KacaArchetype.PrismaticCrown, true);
+  assert.equal(prismatic.shaderPath, KacaShaderPath.LiquidGlass);
+  assert.ok(prismatic.dispersion > liquid.dispersion);
+  assert.ok(prismatic.rimIntensity >= 1.0);
 });

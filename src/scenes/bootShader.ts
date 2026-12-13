@@ -110,48 +110,80 @@ float sdYasvaraBootLogo(vec2 p, float drawT) {
   return smin(dArm, dStem, 0.105);
 }
 
+float easeOutBack(float x) {
+  float t = clamp(x, 0.0, 1.0);
+  float c1 = 1.70158;
+  float c3 = c1 + 1.0;
+  float u = t - 1.0;
+  return 1.0 + c3 * u * u * u + c1 * u * u;
+}
+
+float sdScallopedCookie(vec2 p, float baseR, float amp, float lobes, float rot) {
+  float a = atan(p.y, p.x) + rot;
+  float r = baseR + amp * cos(a * lobes);
+  return length(p) - r;
+}
+
 void main() {
   float aspect = uViewport.x / max(1.0, uViewport.y);
   // FULLSCREEN_QUAD_VS has vUv.y = 0 at bottom and 1 at top -> vUv.y - 0.5 is +y up
   vec2 p = vec2((vUv.x - 0.5) * aspect, vUv.y - 0.5);
 
-  // Phase 1 (0.00..0.46): Pure-math Yasvara Y unfurls smoothly from center junction to full flared tips
-  float drawT = mix(0.46, 1.0, easeOutCubic(uProgress / 0.46));
-  // Subtle M3 Expressive settle breath once arms finish drawing
-  float settle = smoothstep(0.42, 0.68, uProgress);
-  float exitT = smoothstep(0.72, 1.0, uProgress);
+  // Phase 1 (0.00..0.42): Pure-math Yasvara Y unfurls smoothly inside a rotating M3 Expressive cookie medallion
+  float drawT = mix(0.42, 1.0, easeOutCubic(uProgress / 0.42));
+  float settle = smoothstep(0.36, 0.64, uProgress);
+  float exitT = smoothstep(0.58, 1.0, uProgress);
+  float exitCurve = easeOutCubic(exitT);
 
-  float logoScale = 0.175 * (0.92 + 0.08 * easeOutCubic(drawT)) * (1.0 + 0.045 * sin(settle * 3.14159265)) * (1.0 + 0.20 * exitT);
+  // Expressive spring breath on the central medallion before portal bloom
+  float breath = 1.0 + 0.055 * sin(settle * 3.14159265);
+  float logoScale = 0.148 * (0.86 + 0.14 * easeOutBack(drawT)) * breath * (1.0 + 0.32 * exitCurve);
   vec2 lp = p / max(logoScale, 0.001);
 
   float dFull = sdYasvaraFull(lp) * logoScale;
   float dLogo = sdYasvaraBootLogo(lp, drawT) * logoScale;
   float aa = max(fwidth(dLogo), 0.0018);
 
-  // Clean Material 3 Expressive surface with soft atmospheric radial bloom
-  float bgBloom = exp(-dot(p, p) * 2.2);
-  vec3 col = mix(uSurface.rgb, uPrimaryContainer.rgb, bgBloom * 0.18 * (1.0 - exitT));
+  // Ambient Material 3 Expressive OKLab dual-bloom backdrop
+  float bgBloomA = exp(-dot(p - vec2(-0.18, 0.12), p - vec2(-0.18, 0.12)) * 2.2);
+  float bgBloomB = exp(-dot(p - vec2(0.22, -0.14), p - vec2(0.22, -0.14)) * 2.5);
+  vec3 col = mix(uSurface.rgb, uPrimaryContainer.rgb, bgBloomA * 0.24 * (1.0 - exitCurve * 0.6));
+  col = mix(col, uTertiary.rgb, bgBloomB * 0.10 * (1.0 - exitCurve * 0.6));
 
-  // Delicate architectural ring pulse as the Y mark completes
-  float ringProgress = smoothstep(0.36, 0.88, uProgress);
-  float ringR = mix(0.13, 0.30, easeOutCubic(ringProgress));
-  float ringDist = abs(length(p) - ringR) - 0.0020;
-  float ringAlpha = (1.0 - smoothstep(-0.0020, 0.0020, ringDist)) * sin(ringProgress * 3.14159265) * 0.32;
+  // M3 Expressive 8-lobe scalloped cookie container rotating smoothly behind the Y emblem
+  float cookieRot = uProgress * 2.15;
+  float cookieR = 0.155 * (0.88 + 0.12 * easeOutBack(drawT)) * breath * (1.0 + 0.24 * exitCurve);
+  float dCookie = sdScallopedCookie(p, cookieR, cookieR * 0.085, 8.0, cookieRot);
+  float fadeOut = 1.0 - smoothstep(0.56, 0.84, uProgress);
+  float cookieFill = (1.0 - smoothstep(-0.003, 0.003, dCookie)) * 0.42 * fadeOut;
+  float cookieRim = exp(-pow(dCookie / 0.0045, 2.0)) * 0.48 * fadeOut;
+  col = mix(col, uPrimaryContainer.rgb, cookieFill);
+  col = mix(col, mix(uPrimary.rgb, vec3(1.0), 0.35), cookieRim);
+
+  // Expanding glass ripple ring as the Y finishes unfurling
+  float ringProgress = smoothstep(0.28, 0.82, uProgress);
+  float ringR = mix(0.14, 0.38, easeOutCubic(ringProgress));
+  float ringDist = abs(length(p) - ringR) - 0.0022;
+  float ringAlpha = (1.0 - smoothstep(-0.0022, 0.0022, ringDist)) * sin(ringProgress * 3.14159265) * 0.38;
   col = mix(col, uPrimary.rgb, ringAlpha);
 
-  // Subtle full-silhouette guide behind active stroke during unfurl
-  float fadeOut = 1.0 - smoothstep(0.72, 0.94, uProgress);
-  float ghostAlpha = (1.0 - smoothstep(-aa, aa, dFull)) * 0.14 * fadeOut;
+  // Subtle silhouette guide + crisp pure-math Yasvara Y mark
+  float ghostAlpha = (1.0 - smoothstep(-aa, aa, dFull)) * 0.16 * fadeOut;
   col = mix(col, uPrimary.rgb, ghostAlpha);
-
-  // Crisp pure-math Yasvara Y mark
   float logoAlpha = (1.0 - smoothstep(-aa, aa, dLogo)) * fadeOut;
   col = mix(col, uPrimary.rgb, logoAlpha);
 
-  // Smooth circular reveal curtain opening to live page
-  float revealRadius = mix(0.0, length(vec2(aspect * 0.55, 0.55)) * 1.28, exitT * exitT);
-  float cutout = smoothstep(revealRadius - 0.025, revealRadius + 0.025, length(p));
-  float alpha = mix(1.0, cutout, smoothstep(0.70, 0.76, uProgress)) * (1.0 - smoothstep(0.92, 1.0, uProgress));
+  // Organic M3 Expressive 8-lobe scalloped portal aperture opening cleanly into the live Hero + glass rim sheen
+  float maxR = length(vec2(aspect * 0.58, 0.58)) * 1.32;
+  float revealRadius = mix(0.0, maxR, exitT * exitT);
+  float portalLobeAmp = revealRadius * 0.048 * sin(exitT * 3.14159265);
+  float dPortal = sdScallopedCookie(p, revealRadius, portalLobeAmp, 8.0, -uProgress * 1.4);
+  float portalRim = exp(-pow(dPortal / 0.016, 2.0)) * smoothstep(0.58, 0.72, uProgress) * (1.0 - smoothstep(0.90, 1.0, uProgress));
+  vec3 causticTint = mix(uPrimary.rgb, vec3(1.0), 0.55);
+  col = mix(col, causticTint, portalRim * 0.42);
+
+  float cutout = smoothstep(-0.018, 0.018, dPortal);
+  float alpha = mix(1.0, cutout, smoothstep(0.56, 0.64, uProgress)) * (1.0 - smoothstep(0.92, 1.0, uProgress));
 
   if (alpha <= 0.002) discard;
   fragColor = vec4(col, alpha);

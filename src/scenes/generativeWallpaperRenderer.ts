@@ -515,7 +515,7 @@ vec3 renderEnginePaper(
     return clamp(col, 0.0, 1.0);
   }
 
-  {
+  if (v < 3.5) {
     vec2 q = rot2(uSeedA.x * 0.28) * p;
     float freq = 1.35 + comp * 1.45;
     float hVal = fbm2(q * freq + vec2(uSeedB.x * 4.0, uSeedB.y * 4.0) + vec2(t * 0.02, 0.0));
@@ -541,6 +541,83 @@ vec3 renderEnginePaper(
     vec3 majorStroke = isD > 0.5 ? mix(priCol, vec3(0.95), 0.35) : mix(priCol, vec3(0.08, 0.14, 0.10), 0.38);
     col = mix(col, mix(minorStroke, majorStroke, isMajor), lineMask * (0.42 + 0.46 * isMajor));
 
+    return clamp(col, 0.0, 1.0);
+  }
+
+  if (v < 4.5) {
+    // Origami Fold: Faceted geometric paper planes with crisp crease shadows & studio key light
+    vec2 q = rot2(0.28 + uSeedA.x * 0.25) * p;
+    float cellScale = 1.8 + comp * 1.9;
+    vec2 g = q * cellScale + vec2(uSeedB.x * 2.5, uSeedB.y * 2.5);
+    vec2 ig = floor(g);
+    vec2 fg = fract(g);
+    float diag = step(fg.x + 0.14 * sin(ig.y * 1.7 + uSeedB.z), fg.y);
+    vec2 facetId = ig * 2.0 + vec2(diag, 1.0 - diag);
+    float h1 = hash21(facetId + uSeedB.w);
+    float h2 = hash21(facetId * 1.37 + vec2(4.2, 9.1));
+
+    vec3 facetN = normalize(vec3(
+      (h1 - 0.5) * (1.25 + depth * 0.85),
+      (h2 - 0.5) * (1.25 + depth * 0.85),
+      0.88
+    ));
+    vec3 lightDir = normalize(vec3(-0.48 + 0.18 * sin(t * 0.18), 0.62, 0.62));
+    float diff = clamp(dot(facetN, lightDir) * 0.5 + 0.5, 0.0, 1.0);
+
+    vec3 paperLo = isD > 0.5 ? surfLow : mix(surf, priCont, 0.22);
+    vec3 paperMid = isD > 0.5 ? mix(priCont, surfCont, 0.38) : mix(priCont, secCont, 0.45);
+    vec3 paperHi = isD > 0.5 ? mix(priCol, terCol, h2 * 0.45) : mix(priCol, terCol, h2 * 0.38);
+    vec3 col = mix(paperLo, paperMid, smoothstep(0.12, 0.72, diff));
+    col = mix(col, paperHi, smoothstep(0.60, 0.96, diff) * (isD > 0.5 ? 0.72 : 0.58));
+
+    float dEdge = min(min(fg.x, 1.0 - fg.x), min(fg.y, 1.0 - fg.y));
+    float dDiag = abs(fg.x + 0.14 * sin(ig.y * 1.7 + uSeedB.z) - fg.y) * 0.707;
+    float crease = min(dEdge, dDiag);
+    float creaseShadow = 1.0 - smoothstep(0.0, 0.045 + depth * 0.04, crease);
+    float creaseHighlight = exp(-pow(crease / 0.016, 2.0)) * smoothstep(0.45, 0.9, diff);
+    col *= 1.0 - creaseShadow * (isD > 0.5 ? 0.46 : 0.18);
+    col = mix(col, vec3(1.0), creaseHighlight * (isD > 0.5 ? 0.22 : 0.46));
+    return clamp(col, 0.0, 1.0);
+  }
+
+  {
+    // Arch Pavilion: Nested architectural Material 3 arch cutouts & sunlit depth portals
+    vec2 q = rot2(uSeedA.x * 0.10) * (p - vec2(uSeedB.x * 0.14, uSeedB.y * 0.10));
+    vec3 col = isD > 0.5 ? mix(surf, vec3(0.02, 0.025, 0.03), 0.35) : mix(surf, surfLow, 0.35);
+
+    // Warm sunlit core glow deep behind the innermost portal
+    float sunGlow = exp(-dot(q - vec2(0.0, 0.14), q - vec2(0.0, 0.14)) * 2.2);
+    col = mix(col, isD > 0.5 ? mix(terCol, priCol, 0.4) : mix(terCol, vec3(1.0, 0.96, 0.90), 0.42), sunGlow * (isD > 0.5 ? 0.78 : 0.65));
+
+    float layers = 6.0;
+    for (int i = 0; i < 6; i++) {
+      float fi = float(i);
+      float frac = fi / (layers - 1.0);
+      float archW = 0.20 + frac * (0.58 + comp * 0.14);
+      float archH = 0.32 + frac * 0.64;
+      vec2 center = vec2(sin(uSeedB.z + fi * 0.52) * 0.055 * frac, -0.18 + frac * 0.14);
+      vec2 ap = q - center;
+
+      // Arch SDF: union of upper semicircle and lower box
+      float dCircle = length(ap - vec2(0.0, archH * 0.28)) - archW;
+      vec2 boxD = abs(ap - vec2(0.0, -archH * 0.24)) - vec2(archW, archH * 0.52);
+      float dBox = length(max(boxD, 0.0)) + min(max(boxD.x, boxD.y), 0.0);
+      float dPortal = min(dCircle, dBox);
+
+      // Wall is outside the cutout portal (dPortal > 0)
+      float mWall = smoothstep(-aa, aa, dPortal);
+      float castSh = (1.0 - smoothstep(-0.08 - depth * 0.06, 0.0, dPortal)) * (1.0 - mWall);
+      col *= 1.0 - castSh * (isD > 0.5 ? 0.58 : 0.24);
+
+      vec3 wallTone = isD > 0.5
+        ? mix(mix(priCol, terCol, 0.35), surfLow, frac * 0.82)
+        : mix(mix(terCol, priCol, 0.45), mix(surf, priCont, 0.42), frac * 0.85);
+      wallTone *= 0.94 + 0.08 * smoothstep(-0.6, 0.6, q.y);
+
+      float rim = exp(-pow(max(dPortal, 0.0) / max(aa * 2.5, 0.005), 2.0)) * mWall;
+      wallTone = mix(wallTone, vec3(1.0), rim * (isD > 0.5 ? 0.18 : 0.42));
+      col = mix(col, wallTone, mWall);
+    }
     return clamp(col, 0.0, 1.0);
   }
 }
@@ -582,6 +659,20 @@ float mapGlassScene(vec3 p, float t, float variant) {
     float dTorus = length(tor) - (0.28 + uControls.y * 0.06);
     float dOrb = length(q - vec3(0.42 * sin(t * 0.25 + uSeedB.z), 0.26, 0.15)) - 0.36;
     return smin(dTorus, dOrb, 0.34);
+  }
+
+  if (variant > 4.5) {
+    // Dew Spheres: 4 smooth-blended sculpted borosilicate liquid orbs
+    vec3 s0 = vec3(uSeedB.x * 0.36, 0.24 + sin(t * 0.22 + uSeedB.z) * 0.08, 0.06);
+    vec3 s1 = vec3(-0.46 + uSeedB.y * 0.22, -0.34 + cos(t * 0.20) * 0.07, -0.08);
+    vec3 s2 = vec3(0.50 - uSeedB.y * 0.20, -0.18, 0.18);
+    vec3 s3 = vec3(-0.18, 0.56, -0.14);
+    float d0 = length(q - s0) - (0.56 + comp * 0.10);
+    float d1 = length(q - s1) - (0.44 + comp * 0.08);
+    float d2 = length(q - s2) - (0.36 + uControls.y * 0.06);
+    float d3 = length(q - s3) - 0.30;
+    float k = 0.26 + comp * 0.18;
+    return smin(smin(smin(d0, d1, k), d2, k * 0.9), d3, k * 0.85);
   }
 
   float ang = q.y * twist + uSeedB.z + t * 0.18;
@@ -639,7 +730,7 @@ vec3 renderEngineGlass(
   float comp = uControls.x;
   float depth = uControls.y;
 
-  if (v > 2.5) {
+  if (v > 2.5 && v < 3.5) {
     float zoom = mix(1.38, 0.72, uControls.z);
     vec2 q = rot2(uExtra.x + uSeedA.x * 0.14) * (pNorm * zoom - par * 0.08);
     float flutes = 12.0 + floor(comp * 18.0);
@@ -669,6 +760,42 @@ vec3 renderEngineGlass(
     float groove = smoothstep(0.72, 1.0, abs(ribPhase));
     col *= 1.0 - groove * (isD > 0.5 ? 0.26 : 0.10);
     col += mix(vec3(1.0), priCont, 0.3) * spec * (0.28 + 0.36 * depth);
+    return clamp(col, 0.0, 1.0);
+  }
+
+  if (v > 3.5 && v < 4.5) {
+    // Dichroic Lens: Concentric beveled optical Fresnel rings with vivid spectral dispersion
+    float zoom = mix(1.36, 0.72, uControls.z);
+    vec2 q = rot2(uExtra.x + uSeedA.x * 0.22) * (pNorm * zoom - par * 0.08);
+    vec2 c1 = vec2(uSeedB.x * 0.24, uSeedB.y * 0.20);
+    vec2 c2 = vec2(-c1.x * 0.85 + 0.26, -c1.y * 0.85 - 0.22);
+
+    vec2 d1 = q - c1;
+    vec2 d2 = q - c2;
+    float r1 = length(d1);
+    float r2 = length(d2);
+    float rings = 5.5 + floor(comp * 6.0);
+    float ph1 = fract(r1 * rings + uSeedB.z * 0.3) * 2.0 - 1.0;
+    float ph2 = fract(r2 * (rings * 0.65) + uSeedB.w * 0.3) * 2.0 - 1.0;
+
+    vec2 dir1 = d1 / max(r1, 0.001);
+    vec2 dir2 = d2 / max(r2, 0.001);
+    vec2 lensSlope = dir1 * sin(ph1 * 1.5707) * 0.72 + dir2 * sin(ph2 * 1.5707) * 0.42;
+    vec3 N = normalize(vec3(lensSlope * (0.65 + depth * 0.7), 1.0));
+    float disp = 0.07 + depth * 0.12;
+
+    vec3 envR = glassEnv(normalize(vec3(q + lensSlope * disp * 1.25, 0.78)), surf, priCol, priCont, terCol, terCont, isD);
+    vec3 envG = glassEnv(normalize(vec3(q + lensSlope * disp * 1.00, 0.78)), surf, priCol, priCont, terCol, terCont, isD);
+    vec3 envB = glassEnv(normalize(vec3(q + lensSlope * disp * 0.75, 0.78)), surf, priCol, priCont, terCol, terCont, isD);
+    vec3 col = vec3(envR.r, envG.g, envB.b);
+
+    vec3 dichroic = 0.5 + 0.5 * cos(6.28318 * (r1 * 1.15 - r2 * 0.7 + length(lensSlope) * 0.45 + vec3(0.0, 0.33, 0.67)));
+    float rimRing = exp(-pow(abs(ph1) - 0.88, 2.0) * 85.0) * smoothstep(1.35, 0.08, r1);
+    float spec1 = pow(max(0.0, dot(N, normalize(vec3(-0.52, 0.64, 0.56)))), 34.0);
+    float spec2 = pow(max(0.0, dot(N, normalize(vec3(0.62, -0.44, 0.64)))), 18.0);
+    col = mix(col, mix(priCol, terCol, 0.5) * 0.5 + dichroic * 0.6, (0.20 + 0.28 * depth) * (0.35 + 0.65 * rimRing));
+    col += mix(vec3(1.0), priCont, 0.25) * (spec1 * (isD > 0.5 ? 0.78 : 0.45) + spec2 * 0.28);
+    col += vec3(0.95, 0.98, 1.0) * rimRing * (isD > 0.5 ? 0.26 : 0.32);
     return clamp(col, 0.0, 1.0);
   }
 
@@ -790,7 +917,65 @@ vec3 renderEngineCaustic(
   float field = sin(warped.x * 2.6 + warped.y * 1.8) * 0.5 + 0.5;
   float ridge = pow(1.0 - abs(sin(warped.x * 3.1 - warped.y * 2.4 + uSeedB.z)), 3.2 + depth * 2.6);
 
-  if (v > 2.5) {
+  if (v > 3.5 && v < 4.5) {
+    // Bio Caustics: Dual-layer Worley/Voronoi cellular underwater caustic mesh
+    vec2 cellP = p * (2.6 + comp * 2.2) + vec2(uSeedB.x * 3.0, uSeedB.y * 3.0);
+    float minD1 = 8.0;
+    float minD2 = 8.0;
+    vec2 nCell = floor(cellP);
+    vec2 fCell = fract(cellP);
+    for (int y = -1; y <= 1; y++) {
+      for (int x = -1; x <= 1; x++) {
+        vec2 nb = vec2(float(x), float(y));
+        vec2 seedPt = nCell + nb;
+        vec2 rnd = vec2(hash21(seedPt + uSeedB.z), hash21(seedPt * 1.73 + uSeedB.w));
+        vec2 pt = nb + 0.5 + 0.42 * sin(t * 0.42 + 6.2831 * rnd);
+        float d = length(pt - fCell);
+        if (d < minD1) {
+          minD2 = minD1;
+          minD1 = d;
+        } else if (d < minD2) {
+          minD2 = d;
+        }
+      }
+    }
+    float edgeDist = minD2 - minD1;
+    float web = exp(-edgeDist * (7.5 + depth * 6.5));
+    float softCell = smoothstep(0.0, 0.85, minD1);
+    vec3 waterBg = isD > 0.5
+      ? mix(mix(surf, vec3(0.01, 0.04, 0.05), 0.45), mix(priCont, terCol, 0.35), softCell * 0.55)
+      : mix(surf, mix(priCont, terCont, 0.35), 0.28 + softCell * 0.45);
+    vec3 glowCol = mix(priCol, mix(terCol, vec3(0.88, 1.0, 0.98), 0.55), 0.45);
+    vec3 col = isD > 0.5
+      ? waterBg + glowCol * web * (0.62 + 0.52 * depth)
+      : mix(waterBg, mix(vec3(1.0), glowCol, 0.38), web * (0.58 + 0.32 * depth));
+    return clamp(col, 0.0, 1.0);
+  }
+
+  if (v > 4.5) {
+    // Solar Corona: Sweeping radial polar plasma & magnetic light ribbons
+    vec2 focus = vec2(uSeedB.x * 0.28, uSeedB.y * 0.24);
+    vec2 rp = p - focus;
+    float r = length(rp);
+    float ang = atan(rp.y, rp.x);
+    float swirl = ang + (1.4 + comp * 1.6) * sin(r * 2.4 - uSeedB.z + t * 0.24) + uSeedC.z * r * 0.9;
+    float arcs = pow(0.5 + 0.5 * sin(swirl * (3.0 + floor(comp * 3.0)) + cos(r * 4.2 + uSeedB.w)), 2.6 + depth * 2.2);
+    float ringBand = exp(-pow((r - (0.52 + uSeedC.x * 0.18)) / (0.28 + 0.16 * comp), 2.0));
+    float core = exp(-r * r * 3.4);
+
+    vec3 spaceBg = isD > 0.5 ? mix(vec3(0.02, 0.015, 0.025), surf * 0.65, 0.5) : mix(surf, priCont, 0.24);
+    vec3 coronaCol = mix(priCol, terCol, smoothstep(0.15, 0.95, r));
+    vec3 hotCol = mix(terCol, vec3(1.0, 0.96, 0.90), 0.58);
+    vec3 col = mix(spaceBg, coronaCol, clamp(ringBand * 0.55 + arcs * ringBand * 0.65, 0.0, 0.88));
+    if (isD > 0.5) {
+      col += hotCol * (arcs * ringBand * (0.55 + 0.48 * depth) + core * 0.42);
+    } else {
+      col = mix(col, mix(hotCol, vec3(1.0), 0.45), clamp(arcs * ringBand * (0.45 + 0.35 * depth) + core * 0.35, 0.0, 0.85));
+    }
+    return clamp(col, 0.0, 1.0);
+  }
+
+  if (v > 2.5 && v < 3.5) {
     float dx = cos(warped.x * 2.6 + warped.y * 1.8) * 1.4;
     float dy = sin(warped.x * 2.2 - warped.y * 2.8) * 1.4;
     vec3 N = normalize(vec3(dx, dy, 1.15));
@@ -921,11 +1106,39 @@ void main() {
 }
 `;
 
+const THUMB_BLIT_FS = `#version 300 es
+precision mediump float;
+in vec2 vUv;
+uniform vec2 uRectSize;
+uniform float uCornerRadius;
+uniform sampler2D uTex;
+out vec4 fragColor;
+void main() {
+  vec2 pos = (vUv - 0.5) * uRectSize;
+  vec2 halfSize = uRectSize * 0.5;
+  float r = min(uCornerRadius, min(halfSize.x, halfSize.y));
+  vec2 q = abs(pos) - (halfSize - vec2(r));
+  float sd = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+  float alpha = 1.0 - smoothstep(-0.8, 0.8, sd);
+  if (alpha < 0.002) discard;
+  vec3 col = texture(uTex, vec2(vUv.x, 1.0 - vUv.y)).rgb;
+  fragColor = vec4(col, alpha);
+}
+`;
+
+const THUMB_TEX_SIZE = 128;
+const FEED_CARD_TEX_W = 144;
+const FEED_CARD_TEX_H = 240;
+const FEED_CARD_SW_W = 72;
+const FEED_CARD_SW_H = 120;
+const FEED_CACHE_MAX = 48;
+
 export class GenerativeWallpaperRenderer {
   private readonly gl: WebGL2RenderingContext;
   private readonly fsProgram: WebGLProgram;
   private readonly rectProgram: WebGLProgram;
   private readonly blitProgram: WebGLProgram;
+  private readonly thumbBlitProgram: WebGLProgram;
   private readonly vao: WebGLVertexArrayObject;
   private readonly isSoftwareRenderer: boolean;
 
@@ -934,15 +1147,27 @@ export class GenerativeWallpaperRenderer {
   private swW = 0;
   private swH = 0;
 
+  private thumbFbo: WebGLFramebuffer | null = null;
+  private readonly thumbCache = new Map<string, { tex: WebGLTexture; key: string }>();
+  private readonly feedCache = new Map<string, { tex: WebGLTexture; key: string }>();
+
   private readonly fsLocs: Record<string, WebGLUniformLocation | null>;
   private readonly rectLocs: Record<string, WebGLUniformLocation | null>;
   private readonly blitTexLoc: WebGLUniformLocation | null;
+  private readonly thumbBlitLocs: {
+    uViewport: WebGLUniformLocation | null;
+    uRect: WebGLUniformLocation | null;
+    uRectSize: WebGLUniformLocation | null;
+    uCornerRadius: WebGLUniformLocation | null;
+    uTex: WebGLUniformLocation | null;
+  };
 
   constructor(gl: WebGL2RenderingContext) {
     this.gl = gl;
     this.fsProgram = createProgram(gl, FULLSCREEN_QUAD_VS, WALLPAPER_FULLSCREEN_FS, 'wallpaper-fs');
     this.rectProgram = createProgram(gl, RECT_QUAD_VS, WALLPAPER_RECT_FS, 'wallpaper-rect');
     this.blitProgram = createProgram(gl, FULLSCREEN_QUAD_VS, BLIT_FS, 'wallpaper-blit');
+    this.thumbBlitProgram = createProgram(gl, RECT_QUAD_VS, THUMB_BLIT_FS, 'wallpaper-thumb-blit');
     const vao = gl.createVertexArray();
     if (!vao) throw new Error('Failed to create VAO for GenerativeWallpaperRenderer');
     this.vao = vao;
@@ -982,6 +1207,13 @@ export class GenerativeWallpaperRenderer {
       this.rectLocs[name] = gl.getUniformLocation(this.rectProgram, name);
     }
     this.blitTexLoc = gl.getUniformLocation(this.blitProgram, 'uTex');
+    this.thumbBlitLocs = {
+      uViewport: gl.getUniformLocation(this.thumbBlitProgram, 'uViewport'),
+      uRect: gl.getUniformLocation(this.thumbBlitProgram, 'uRect'),
+      uRectSize: gl.getUniformLocation(this.thumbBlitProgram, 'uRectSize'),
+      uCornerRadius: gl.getUniformLocation(this.thumbBlitProgram, 'uCornerRadius'),
+      uTex: gl.getUniformLocation(this.thumbBlitProgram, 'uTex'),
+    };
   }
 
   private ensureSwTarget(w: number, h: number): void {
@@ -1147,6 +1379,238 @@ export class GenerativeWallpaperRenderer {
     return 1;
   }
 
+  /**
+   * Renders a wallpaper theme preview thumbnail using a 128x128 offscreen texture cache
+   * so theme cards update immediately on palette/seed/theme changes at near-zero per-frame cost.
+   */
+  renderThumbnailInRect(
+    viewportW: number,
+    viewportH: number,
+    rect: Rect,
+    cornerRadius: number,
+    config: WallpaperConfig,
+    palette: M3Palette,
+  ): number {
+    const gl = this.gl;
+    const slotKey = `${config.engine}:${config.variant}`;
+    const contentKey = [
+      slotKey,
+      config.seed,
+      config.paletteId,
+      config.complexity.toFixed(2),
+      config.refraction.toFixed(2),
+      config.scale.toFixed(2),
+      config.colorShift.toFixed(2),
+      config.angle.toFixed(2),
+      palette.mode,
+      palette.primary[0].toFixed(3),
+      palette.primary[1].toFixed(3),
+      palette.primary[2].toFixed(3),
+    ].join('|');
+
+    const thumbSize = this.isSoftwareRenderer ? 64 : THUMB_TEX_SIZE;
+    let entry = this.thumbCache.get(slotKey);
+    if (!entry) {
+      const tex = gl.createTexture();
+      if (!tex) return 0;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA8,
+        thumbSize,
+        thumbSize,
+        0,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        null,
+      );
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      entry = { tex, key: '' };
+      this.thumbCache.set(slotKey, entry);
+    }
+
+    let drawCalls = 0;
+    if (entry.key !== contentKey) {
+      if (!this.thumbFbo) {
+        this.thumbFbo = gl.createFramebuffer();
+      }
+      if (this.thumbFbo) {
+        const prevFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
+        const prevVp = gl.getParameter(gl.VIEWPORT) as Int32Array;
+        const prevBlend = gl.isEnabled(gl.BLEND);
+
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.thumbFbo);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, entry.tex, 0);
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) {
+          gl.disable(gl.BLEND);
+          gl.viewport(0, 0, thumbSize, thumbSize);
+          gl.useProgram(this.fsProgram);
+          gl.bindVertexArray(this.vao);
+          this.uploadCommonUniforms(
+            this.fsLocs,
+            thumbSize,
+            thumbSize,
+            1.6,
+            0,
+            0,
+            config,
+            palette,
+            0.0,
+          );
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+          gl.bindVertexArray(null);
+          entry.key = contentKey;
+          drawCalls += 1;
+        }
+
+        gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo);
+        gl.viewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3]);
+        if (prevBlend) gl.enable(gl.BLEND);
+      }
+    }
+
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(this.thumbBlitProgram);
+    gl.bindVertexArray(this.vao);
+    gl.uniform2f(this.thumbBlitLocs.uViewport, viewportW, viewportH);
+    gl.uniform4f(this.thumbBlitLocs.uRect, rect.x, rect.y, rect.w, rect.h);
+    gl.uniform2f(this.thumbBlitLocs.uRectSize, rect.w, rect.h);
+    gl.uniform1f(this.thumbBlitLocs.uCornerRadius, cornerRadius);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, entry.tex);
+    gl.uniform1i(this.thumbBlitLocs.uTex, 0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.bindVertexArray(null);
+    return drawCalls + 1;
+  }
+
+  /**
+   * Renders a portrait Explore-grid wallpaper card using a bounded LRU offscreen texture cache
+   * with optional per-frame lazy bake throttling so scrolling remains fluid on mobile and software GL.
+   */
+  renderFeedCardInRect(
+    viewportW: number,
+    viewportH: number,
+    rect: Rect,
+    cornerRadius: number,
+    cardId: string,
+    config: WallpaperConfig,
+    palette: M3Palette,
+    allowBake: boolean,
+  ): { drawCalls: number; baked: boolean; ready: boolean } {
+    const gl = this.gl;
+    const contentKey = [
+      cardId,
+      config.engine,
+      config.variant,
+      config.seed,
+      config.paletteId,
+      config.complexity.toFixed(2),
+      config.refraction.toFixed(2),
+      config.scale.toFixed(2),
+      config.colorShift.toFixed(2),
+      config.angle.toFixed(2),
+      palette.mode,
+      palette.primary[0].toFixed(3),
+      palette.primary[1].toFixed(3),
+      palette.primary[2].toFixed(3),
+    ].join('|');
+
+    const texW = this.isSoftwareRenderer ? FEED_CARD_SW_W : FEED_CARD_TEX_W;
+    const texH = this.isSoftwareRenderer ? FEED_CARD_SW_H : FEED_CARD_TEX_H;
+    let entry = this.feedCache.get(cardId);
+    const isFresh = entry !== undefined && entry.key === contentKey;
+
+    if (!isFresh && !allowBake) {
+      return { drawCalls: 0, baked: false, ready: false };
+    }
+
+    let drawCalls = 0;
+    let baked = false;
+
+    if (!entry) {
+      let recycledTex: WebGLTexture | null = null;
+      if (this.feedCache.size >= FEED_CACHE_MAX) {
+        const oldestKey = this.feedCache.keys().next().value;
+        if (oldestKey !== undefined) {
+          const oldest = this.feedCache.get(oldestKey);
+          this.feedCache.delete(oldestKey);
+          recycledTex = oldest?.tex ?? null;
+        }
+      }
+      const tex = recycledTex ?? gl.createTexture();
+      if (!tex) return { drawCalls: 0, baked: false, ready: false };
+      if (!recycledTex) {
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, texW, texH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.bindTexture(gl.TEXTURE_2D, null);
+      }
+      entry = { tex, key: '' };
+      this.feedCache.set(cardId, entry);
+    } else {
+      // Refresh LRU order
+      this.feedCache.delete(cardId);
+      this.feedCache.set(cardId, entry);
+    }
+
+    if (entry.key !== contentKey) {
+      if (!this.thumbFbo) {
+        this.thumbFbo = gl.createFramebuffer();
+      }
+      if (this.thumbFbo) {
+        const prevFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
+        const prevVp = gl.getParameter(gl.VIEWPORT) as Int32Array;
+        const prevBlend = gl.isEnabled(gl.BLEND);
+
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.thumbFbo);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, entry.tex, 0);
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) {
+          gl.disable(gl.BLEND);
+          gl.viewport(0, 0, texW, texH);
+          gl.useProgram(this.fsProgram);
+          gl.bindVertexArray(this.vao);
+          this.uploadCommonUniforms(this.fsLocs, texW, texH, 1.6, 0, 0, config, palette, 0.0);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+          gl.bindVertexArray(null);
+          entry.key = contentKey;
+          drawCalls += 1;
+          baked = true;
+        }
+
+        gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo);
+        gl.viewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3]);
+        if (prevBlend) gl.enable(gl.BLEND);
+      }
+    }
+
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(this.thumbBlitProgram);
+    gl.bindVertexArray(this.vao);
+    gl.uniform2f(this.thumbBlitLocs.uViewport, viewportW, viewportH);
+    gl.uniform4f(this.thumbBlitLocs.uRect, rect.x, rect.y, rect.w, rect.h);
+    gl.uniform2f(this.thumbBlitLocs.uRectSize, rect.w, rect.h);
+    gl.uniform1f(this.thumbBlitLocs.uCornerRadius, cornerRadius);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, entry.tex);
+    gl.uniform1i(this.thumbBlitLocs.uTex, 0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.bindVertexArray(null);
+    return { drawCalls: drawCalls + 1, baked, ready: true };
+  }
+
   renderToPixels(
     rawWidth: number,
     rawHeight: number,
@@ -1218,9 +1682,19 @@ export class GenerativeWallpaperRenderer {
     const gl = this.gl;
     if (this.swTex) gl.deleteTexture(this.swTex);
     if (this.swFbo) gl.deleteFramebuffer(this.swFbo);
+    if (this.thumbFbo) gl.deleteFramebuffer(this.thumbFbo);
+    for (const entry of this.thumbCache.values()) {
+      gl.deleteTexture(entry.tex);
+    }
+    this.thumbCache.clear();
+    for (const entry of this.feedCache.values()) {
+      gl.deleteTexture(entry.tex);
+    }
+    this.feedCache.clear();
     gl.deleteProgram(this.fsProgram);
     gl.deleteProgram(this.rectProgram);
     gl.deleteProgram(this.blitProgram);
+    gl.deleteProgram(this.thumbBlitProgram);
     gl.deleteVertexArray(this.vao);
   }
 }

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" translate="yes">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -130,34 +130,161 @@
       }
     </script>
     <script>
-      (function(){try{var d=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches;document.documentElement.dataset.theme=d?'dark':'light';var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',d?'#0d1310':'#f5f9f2');}catch(e){}})();
+      (function(){
+        try{
+          var d=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var seed='rimba',mode=d?'dark':'light',glass=5;
+          var raw=window.localStorage&&window.localStorage.getItem('yasvara_theme_v1');
+          if(raw){
+            var p=JSON.parse(raw);
+            if(p&&typeof p==='object'){
+              if(p.seed==='rimba'||p.seed==='batu'||p.seed==='senja'||p.seed==='sagara')seed=p.seed;
+              if(p.mode==='dark'||p.mode==='light')mode=p.mode;
+              if(typeof p.glass==='number'&&p.glass>=0&&p.glass<=6)glass=p.glass;
+            }
+          }
+          var T={
+            rimba:{
+              light:['#f5f9f2','#ffffff','#2e6a44','#b7f0c4','#0d381e','#3d6657','#171d18','rgba(112,121,113,.36)'],
+              dark:['#0d1310','#18211b','#8fd8a7','#14522d','#c8f7d3','#9ed1bd','#e4ece6','rgba(138,148,140,.28)']
+            },
+            batu:{
+              light:['#fbf6f3','#ffffff','#9c432b','#ffdacf','#3b0d02','#765836','#211a18','rgba(133,115,109,.36)'],
+              dark:['#140f0d','#241b18','#ffb49f','#7c2c17','#ffe2d8','#e3c196','#efe0dc','rgba(154,137,131,.28)']
+            },
+            senja:{
+              light:['#faf7ef','#ffffff','#7c5800','#ffe09b','#271900','#5a6337','#1f1b13','rgba(128,118,101,.36)'],
+              dark:['#13110b','#211d15','#f5bf4f','#5e4100','#ffe6b0','#c4cc97','#ece4d7','rgba(148,138,121,.28)']
+            },
+            sagara:{
+              light:['#f3f8fc','#ffffff','#166389','#c5e7ff','#001e2e','#555986','#161c21','rgba(112,120,127,.36)'],
+              dark:['#0c1216','#162027','#8bcfff','#004b6e','#d2ecff','#bec2f0','#e1e9f0','rgba(136,146,154,.28)']
+            }
+          };
+          var pal=(T[seed]||T.rimba)[mode];
+          var gMode=glass===0?'matte':(glass===1||glass===2||glass===3?'frost':'liquid');
+          var blur=glass===0?'0px':(glass===1?'28px':(glass===4?'14px':'22px'));
+          var sAlpha=glass===0?1:(gMode==='frost'?(mode==='dark'?.74:.8):(glass===4?(mode==='dark'?.44:.54):(mode==='dark'?.58:.68)));
+          var h=pal[1].replace('#','');
+          var sr=parseInt(h.slice(0,2),16),sg=parseInt(h.slice(2,4),16),sb=parseInt(h.slice(4,6),16);
+          var r=document.documentElement;
+          r.dataset.theme=mode;r.dataset.seed=seed;r.dataset.glassMode=gMode;
+          r.style.setProperty('--yv-bg',pal[0]);
+          r.style.setProperty('--yv-surface',sAlpha>=1?pal[1]:'rgba('+sr+','+sg+','+sb+','+sAlpha+')');
+          r.style.setProperty('--yv-primary',pal[2]);
+          r.style.setProperty('--yv-primary-c',pal[3]);
+          r.style.setProperty('--yv-on-primary-c',pal[4]);
+          r.style.setProperty('--yv-tertiary',pal[5]);
+          r.style.setProperty('--yv-on-surface',pal[6]);
+          r.style.setProperty('--yv-outline',pal[7]);
+          r.style.setProperty('--yv-glass-blur',blur);
+          var m=document.querySelector('meta[name="theme-color"]');
+          if(m)m.setAttribute('content',pal[0]);
+          var boot={pct:8,obs:null,tmr:null,wd:null,disconnect:function(){try{if(boot.obs)boot.obs.disconnect();if(boot.tmr){clearInterval(boot.tmr);boot.tmr=null;}if(boot.wd){clearTimeout(boot.wd);boot.wd=null;}}catch(e){}}};
+          window.__YV_BOOT__=boot;
+          function bump(delta,label){
+            boot.pct=Math.min(34,boot.pct+delta);
+            var el=document.getElementById('yasvara-loader');
+            if(!el||el.dataset.stage!=='boot')return;
+            var f=(boot.pct/100).toFixed(3);
+            el.style.setProperty('--yv-progress',f);
+            var pe=document.getElementById('yasvara-loader-pct');if(pe)pe.textContent=Math.round(boot.pct)+'%';
+            var st=document.getElementById('yasvara-loader-status');if(st&&label)st.textContent=label;
+          }
+          function showBootRetry(msg){
+            var el=document.getElementById('yasvara-loader');
+            if(!el||el.dataset.done==='1'||el.dataset.stage!=='boot')return;
+            el.dataset.error='1';
+            var st=document.getElementById('yasvara-loader-status');
+            if(st)st.textContent=msg||'Slow connection · Tap to reload';
+            var pe=document.getElementById('yasvara-loader-pct');
+            if(pe){pe.textContent='Reload';pe.style.cursor='pointer';}
+            el.style.cursor='pointer';
+            el.onclick=function(){window.location.reload();};
+          }
+          if(typeof PerformanceObserver!=='undefined'){
+            try{
+              boot.obs=new PerformanceObserver(function(list){
+                var n=list.getEntries().length;
+                if(n>0)bump(Math.min(5.5,n*1.9),boot.pct>20?'Preparing render engine…':'Loading web bundle…');
+              });
+              boot.obs.observe({type:'resource',buffered:true});
+            }catch(e){}
+          }
+          boot.tmr=setInterval(function(){
+            var rem=34-boot.pct;
+            if(rem<=0.25){if(boot.tmr){clearInterval(boot.tmr);boot.tmr=null;}return;}
+            bump(Math.max(0.45,rem*0.14),boot.pct>22?'Preparing render engine…':null);
+          },130);
+          boot.wd=setTimeout(function(){showBootRetry('Loading timed out · Tap to reload');},16000);
+          window.addEventListener('error',function(){showBootRetry('Asset load failed · Tap to reload');},{once:true});
+          document.addEventListener('DOMContentLoaded',function(){bump(4.0,'Preparing render engine…');},{once:true});
+        }catch(e){}
+      })();
     </script>
     <style>
+      :root{--yv-bg:#f5f9f2;--yv-surface:rgba(255,255,255,.68);--yv-primary:#2e6a44;--yv-primary-c:#b7f0c4;--yv-on-primary-c:#0d381e;--yv-tertiary:#3d6657;--yv-on-surface:#171d18;--yv-outline:rgba(112,121,113,.36);--yv-glass-blur:22px;--yv-progress:.08}
       html,body,canvas{margin:0;padding:0;width:100%;height:100%;overflow:hidden;display:block;touch-action:none;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
-      html{background:#f5f9f2;color:#171d18;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-      html[data-theme="dark"]{background:#0d1310;color:#e4ece6}
-      #yasvara-loader{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:inherit;transition:opacity .26s cubic-bezier(.22,1,.36,1),transform .26s cubic-bezier(.22,1,.36,1)}
-      #yasvara-loader[data-done="1"]{opacity:0;transform:scale(1.02);pointer-events:none}
-      #yasvara-loader .yv-mark{width:54px;height:54px;display:grid;place-items:center;border-radius:16px;color:#2e6a44;background:rgba(46,106,68,.12);border:1px solid rgba(46,106,68,.22)}
-      html[data-theme="dark"] #yasvara-loader .yv-mark{color:#8fd8a7;background:rgba(143,216,167,.12);border-color:rgba(143,216,167,.24)}
-      #yasvara-loader .yv-track{width:176px;height:4px;border-radius:999px;overflow:hidden;background:rgba(46,106,68,.16)}
-      html[data-theme="dark"] #yasvara-loader .yv-track{background:rgba(143,216,167,.18)}
-      #yasvara-loader-bar{width:100%;height:100%;border-radius:999px;background:#2e6a44;transform-origin:left center;transform:scaleX(.12);transition:transform .22s cubic-bezier(.22,1,.36,1)}
-      html[data-theme="dark"] #yasvara-loader-bar{background:#8fd8a7}
-      #yasvara-loader-status{font-size:12.5px;letter-spacing:.01em;opacity:.72}
-      #yasvara-loader[data-error="1"] #yasvara-loader-bar{background:#ba1a1a}
-      @media(prefers-reduced-motion:reduce){#yasvara-loader,#yasvara-loader-bar{transition:none}}
+      html{background:var(--yv-bg);color:var(--yv-on-surface);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+      #yasvara-loader{position:fixed;inset:0;z-index:20;display:grid;place-items:center;background:var(--yv-bg);color:var(--yv-on-surface);overflow:hidden;transition:opacity .38s cubic-bezier(.22,1,.36,1),transform .42s cubic-bezier(.22,1,.36,1),filter .38s cubic-bezier(.22,1,.36,1)}
+      #yasvara-loader[data-done="1"]{opacity:0;transform:scale(1.06);filter:blur(10px);pointer-events:none}
+      #yasvara-loader .yv-aurora{position:absolute;inset:-24%;pointer-events:none;opacity:.52;transform:translateZ(0)}
+      #yasvara-loader .yv-blob{position:absolute;border-radius:50%;will-change:transform}
+      #yasvara-loader .yv-blob-a{width:min(74vw,560px);height:min(74vw,560px);top:8%;left:14%;background:radial-gradient(circle,var(--yv-primary-c) 0%,color-mix(in srgb,var(--yv-primary-c) 38%,transparent) 38%,transparent 70%);animation:yvDriftA 5.8s cubic-bezier(.45,0,.55,1) infinite alternate}
+      #yasvara-loader .yv-blob-b{width:min(66vw,500px);height:min(66vw,500px);bottom:6%;right:12%;background:radial-gradient(circle,var(--yv-tertiary) 0%,color-mix(in srgb,var(--yv-tertiary) 30%,transparent) 36%,transparent 72%);opacity:.42;animation:yvDriftB 6.6s cubic-bezier(.45,0,.55,1) infinite alternate}
+      html[data-glass-mode="matte"] #yasvara-loader .yv-aurora{opacity:.24}
+      #yasvara-loader .yv-stage{position:relative;display:flex;flex-direction:column;align-items:center;gap:18px;padding:28px 32px 24px;min-width:236px;border-radius:32px;background:var(--yv-surface);border:1px solid var(--yv-outline);backdrop-filter:blur(var(--yv-glass-blur)) saturate(1.45);-webkit-backdrop-filter:blur(var(--yv-glass-blur)) saturate(1.45);box-shadow:0 22px 54px -22px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.32);animation:yvCardEnter .55s cubic-bezier(.16,1,.3,1) both}
+      html[data-theme="dark"] #yasvara-loader .yv-stage{box-shadow:0 26px 64px -20px rgba(0,0,0,.62),inset 0 1px 0 rgba(255,255,255,.12)}
+      html[data-glass-mode="matte"] #yasvara-loader .yv-stage{backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:0 12px 32px -18px rgba(0,0,0,.22)}
+      #yasvara-loader .yv-emblem{position:relative;width:76px;height:76px;display:grid;place-items:center}
+      #yasvara-loader .yv-cookie{position:absolute;inset:0;color:var(--yv-primary-c);filter:drop-shadow(0 6px 18px rgba(0,0,0,.14));animation:yvM3eMorph 3.2s cubic-bezier(.34,1.35,.64,1) infinite}
+      #yasvara-loader .yv-ring{position:absolute;inset:-6px;border-radius:50%;border:1.5px solid var(--yv-primary);opacity:.26;animation:yvRingPulse 2.4s cubic-bezier(.22,1,.36,1) infinite}
+      #yasvara-loader .yv-y{position:relative;z-index:1;color:var(--yv-on-primary-c);animation:yvBreath 2.4s cubic-bezier(.34,1.35,.64,1) infinite}
+      #yasvara-loader .yv-track{position:relative;width:196px;height:10px;border-radius:999px;overflow:hidden;background:color-mix(in srgb,var(--yv-primary) 16%,transparent)}
+      #yasvara-loader-bar{position:relative;width:100%;height:100%;clip-path:inset(0 calc((1 - var(--yv-progress)) * 100%) 0 0 round 999px);transition:clip-path .26s cubic-bezier(.22,1,.36,1);overflow:hidden}
+      #yasvara-loader .yv-wave-svg{position:absolute;top:0;left:0;width:240px;height:10px;color:var(--yv-primary);animation:yvWaveFlow 1.05s linear infinite}
+      #yasvara-loader .yv-meta{width:196px;display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:12px;letter-spacing:.01em}
+      #yasvara-loader-status{opacity:.78;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      #yasvara-loader-pct{font-variant-numeric:tabular-nums;font-weight:600;color:var(--yv-primary);opacity:.92}
+      #yasvara-loader[data-error="1"] .yv-wave-svg,#yasvara-loader[data-error="1"] #yasvara-loader-pct{color:#ba1a1a}
+      @keyframes yvCardEnter{0%{opacity:0;transform:translateY(10px) scale(.94)}100%{opacity:1;transform:translateY(0) scale(1)}}
+      @keyframes yvM3eMorph{0%{transform:rotate(0deg) scale(.94)}28%{transform:rotate(96deg) scale(1.06)}55%{transform:rotate(188deg) scale(.96)}82%{transform:rotate(278deg) scale(1.05)}100%{transform:rotate(360deg) scale(.94)}}
+      @keyframes yvBreath{0%,100%{transform:scale(.95)}50%{transform:scale(1.05)}}
+      @keyframes yvRingPulse{0%{transform:scale(.82);opacity:.38}70%{transform:scale(1.22);opacity:0}100%{transform:scale(1.22);opacity:0}}
+      @keyframes yvWaveFlow{0%{transform:translateX(0)}100%{transform:translateX(-28px)}}
+      @keyframes yvDriftA{0%{transform:translate(-6%,-4%) scale(.96)}100%{transform:translate(8%,6%) scale(1.08)}}
+      @keyframes yvDriftB{0%{transform:translate(6%,4%) scale(1.04)}100%{transform:translate(-8%,-6%) scale(.94)}}
+      @media(prefers-reduced-motion:reduce){#yasvara-loader,#yasvara-loader-bar,#yasvara-loader .yv-stage,#yasvara-loader .yv-cookie,#yasvara-loader .yv-ring,#yasvara-loader .yv-y,#yasvara-loader .yv-wave-svg,#yasvara-loader .yv-blob{animation:none!important;transition:none!important}}
     </style>
   </head>
   <body>
     <div id="yasvara-loader" role="status" aria-live="polite" data-stage="boot">
-      <div class="yv-mark" aria-hidden="true">
-        <svg width="30" height="30" viewBox="0 0 32 32" fill="none">
-          <path d="M8.5 7.5Q12 14.5 16 17Q20 14.5 23.5 7.5M16 17V24.5" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
+      <div class="yv-aurora" aria-hidden="true">
+        <div class="yv-blob yv-blob-a"></div>
+        <div class="yv-blob yv-blob-b"></div>
       </div>
-      <div class="yv-track"><div id="yasvara-loader-bar"></div></div>
-      <div id="yasvara-loader-status">Loading engine…</div>
+      <div class="yv-stage">
+        <div class="yv-emblem" aria-hidden="true">
+          <div class="yv-ring"></div>
+          <svg class="yv-cookie" viewBox="0 0 80 80" fill="currentColor">
+            <path d="M40 4C46.4 4 49.4 9.5 55.2 11.9C61 14.3 67.3 12.1 71.8 16.6C76.3 21.1 74.1 27.4 76.5 33.2C78.9 39 80 42 76.5 47.8C74.1 53.6 76.3 59.9 71.8 64.4C67.3 68.9 61 66.7 55.2 69.1C49.4 71.5 46.4 76 40 76C33.6 76 30.6 71.5 24.8 69.1C19 66.7 12.7 68.9 8.2 64.4C3.7 59.9 5.9 53.6 3.5 47.8C1.1 42 0 39 3.5 33.2C5.9 27.4 3.7 21.1 8.2 16.6C12.7 12.1 19 14.3 24.8 11.9C30.6 9.5 33.6 4 40 4Z"/>
+          </svg>
+          <svg class="yv-y" width="32" height="32" viewBox="0 0 32 32" fill="none">
+            <path d="M8.5 7.5Q12 14.5 16 17Q20 14.5 23.5 7.5M16 17V24.5" stroke="currentColor" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div class="yv-track">
+          <div id="yasvara-loader-bar">
+            <svg class="yv-wave-svg" viewBox="0 0 240 10" preserveAspectRatio="none" fill="none">
+              <path d="M0 5Q7 1 14 5T28 5T42 5T56 5T70 5T84 5T98 5T112 5T126 5T140 5T154 5T168 5T182 5T196 5T210 5T224 5T238 5" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"/>
+            </svg>
+          </div>
+        </div>
+        <div class="yv-meta">
+          <span id="yasvara-loader-status">Loading web bundle…</span>
+          <span id="yasvara-loader-pct">8%</span>
+        </div>
+      </div>
     </div>
     <canvas id="yasvara" aria-label="Yasvara AOSP Interactive Application">
       <!-- Standard HTML5 Canvas Fallback Content: Crawlable by Search Engines & Accessible to Screen Readers -->
@@ -169,6 +296,7 @@
             <a href="/features/">Features</a> ·
             <a href="/devices/">Devices</a> ·
             <a href="/wallpapers/">Wallpapers</a> ·
+            <a href="/docs/">Docs</a> ·
             <a href="/team/">Team</a>
           </nav>
           <p>
@@ -226,6 +354,13 @@
             <strong>Mohammad Farid Hendianto</strong> (<a href="https://github.com/IRedDragonICY">@IRedDragonICY</a>) —
             Founder &amp; Solo Maintainer of Yasvara AOSP, framefx, and Rust system tooling.
           </p>
+          <p>
+            Support development:
+            <a href="https://saweria.co/IRedDragonICY">Saweria</a> ·
+            <a href="https://github.com/sponsors/IRedDragonICY">GitHub Sponsors</a> ·
+            <a href="https://ko-fi.com/ireddragonicy">Ko-fi</a> ·
+            <a href="https://paypal.me/IRedDragonICY">PayPal</a>
+          </p>
         </section>
 
         <footer>
@@ -241,6 +376,7 @@
         </footer>
       </main>
     </canvas>
+    <!-- DOCS_SSR_SLOT -->
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

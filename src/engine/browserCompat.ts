@@ -90,6 +90,19 @@ export function resolveBrowserCompat(input: BrowserCompatInput): BrowserCompatDe
     };
   }
 
+  // Mobile browsers (Android Chrome, iOS Safari, mobile WebViews) avoid double ESM worker
+  // module waterfalls and OffscreenCanvas WebGL2 transfer stalls by running on main thread.
+  const isMobileUa = /Android|iPhone|iPad|iPod|Mobi/i.test(input.userAgent);
+  if (isMobileUa) {
+    return {
+      browserFamily: family,
+      useRenderWorker: false,
+      reason: 'mobile-main-thread-stability',
+      maxDpr,
+      allowWebGpuProbe,
+    };
+  }
+
   // Brave Shields Farbling & Opera/Opera GX OffscreenCanvas Worker GPU sandbox are
   // prone to tab/GPU-process crashes when transferring WebGL2 + 2D OffscreenCanvas into a Worker.
   // Safari/Firefox also have inconsistent OffscreenCanvas WebGL2 + FontFace worker support.

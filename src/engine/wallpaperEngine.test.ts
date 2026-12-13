@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { generateM3Palette } from './m3Color';
 import {
+  buildThemePreviewConfig,
   buildWallpaperFilename,
   clampExportDimensions,
   computePreviewFrameRect,
@@ -23,26 +24,27 @@ import {
   WALLPAPER_THEMES,
 } from './wallpaperEngine';
 
-test('v2 engine catalog exposes 4 engines, 18 distinct themes, 6 colorways, and 6 sliders', () => {
+test('v2 engine catalog exposes 4 engines, 24 distinct themes (6 per engine), 6 colorways, and 6 sliders', () => {
   assert.equal(WALLPAPER_ENGINES.length, 4);
-  assert.equal(WALLPAPER_THEMES.length, 18);
+  assert.equal(WALLPAPER_THEMES.length, 24);
   assert.equal(WALLPAPER_PALETTES.length, 6);
   assert.equal(WALLPAPER_SLIDERS.length, 6);
 
   assert.equal(getThemesForEngine('expressive').length, 6);
-  assert.equal(getThemesForEngine('paper').length, 4);
-  assert.equal(getThemesForEngine('glass').length, 4);
-  assert.equal(getThemesForEngine('caustic').length, 4);
+  assert.equal(getThemesForEngine('paper').length, 6);
+  assert.equal(getThemesForEngine('glass').length, 6);
+  assert.equal(getThemesForEngine('caustic').length, 6);
 });
 
 test('v2 seed code encode/decode round-trips with variant and supports v1 legacy codes', () => {
-  const code = encodeSeedCode('paper', 0x4db6ac, 2);
-  assert.equal(code, 'YSV-P2-4DB6AC');
-  assert.deepEqual(decodeSeedCode(code), { engine: 'paper', variant: 2, seed: 0x4db6ac });
-  assert.deepEqual(decodeSeedCode('  ysv-e5-00ff12 '), { engine: 'expressive', variant: 5, seed: 0x00ff12 });
+  const code = encodeSeedCode('paper', 0x4db6ac, 5);
+  assert.equal(code, 'YSV-P5-4DB6AC');
+  assert.deepEqual(decodeSeedCode(code), { engine: 'paper', variant: 5, seed: 0x4db6ac });
+  assert.deepEqual(decodeSeedCode('  ysv-g4-00ff12 '), { engine: 'glass', variant: 4, seed: 0x00ff12 });
+  assert.deepEqual(decodeSeedCode('YSV-C5-E66834'), { engine: 'caustic', variant: 5, seed: 0xe66834 });
 
   assert.deepEqual(decodeSeedCode('YSV-G-9F4C2A'), { engine: 'glass', variant: 0, seed: 0x9f4c2a });
-  assert.deepEqual(decodeSeedCode('9f4c2a', 'caustic', 3), { engine: 'caustic', variant: 3, seed: 0x9f4c2a });
+  assert.deepEqual(decodeSeedCode('9f4c2a', 'caustic', 4), { engine: 'caustic', variant: 4, seed: 0x9f4c2a });
   assert.equal(decodeSeedCode('not-a-seed'), null);
 });
 
@@ -107,4 +109,26 @@ test('serialization round-trips v2 configs and safely upgrades v1 JSON', () => {
     buildWallpaperFilename(DEFAULT_WALLPAPER_CONFIG, 1280, 2772),
     'yasvara-exp-capsule-stack-ysv-e0-2a8f54-1280x2772.png',
   );
+});
+
+test('buildThemePreviewConfig mirrors active config on selected theme and applies active colorway to all theme previews', () => {
+  const customActive = {
+    ...DEFAULT_WALLPAPER_CONFIG,
+    engine: 'expressive' as const,
+    variant: 4,
+    seed: 0x84c270,
+    paletteId: 'mint' as const,
+    complexity: 0.82,
+  };
+  const pixelSweep = WALLPAPER_THEMES.find((t) => t.engine === 'expressive' && t.variant === 4)!;
+  const capsuleStack = WALLPAPER_THEMES.find((t) => t.engine === 'expressive' && t.variant === 0)!;
+
+  assert.equal(buildThemePreviewConfig(pixelSweep, customActive), customActive);
+
+  const otherPreview = buildThemePreviewConfig(capsuleStack, customActive);
+  assert.equal(otherPreview.engine, 'expressive');
+  assert.equal(otherPreview.variant, 0);
+  assert.equal(otherPreview.seed, capsuleStack.defaultSeed);
+  assert.equal(otherPreview.paletteId, 'mint');
+  assert.equal(otherPreview.complexity, capsuleStack.defaultComplexity);
 });

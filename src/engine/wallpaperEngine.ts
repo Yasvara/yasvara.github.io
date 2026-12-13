@@ -148,7 +148,7 @@ export const WALLPAPER_ENGINES: readonly WallpaperEngineSpec[] = [
     index: 1,
     label: 'Paper & Geo',
     shortLabel: 'Paper',
-    detail: 'Cut-paper ridges, shadow ribbons, material planes & contour isolines',
+    detail: 'Cut-paper ridges, shadow ribbons, origami creases, arches & contour isolines',
   },
   {
     id: 'glass',
@@ -156,7 +156,7 @@ export const WALLPAPER_ENGINES: readonly WallpaperEngineSpec[] = [
     index: 2,
     label: 'Blown Glass',
     shortLabel: 'Glass',
-    detail: 'Raymarched borosilicate folds, crystal prisms, optic torus & fluted kaca',
+    detail: 'Raymarched borosilicate folds, crystal prisms, dichroic lenses & dew spheres',
   },
   {
     id: 'caustic',
@@ -164,7 +164,7 @@ export const WALLPAPER_ENGINES: readonly WallpaperEngineSpec[] = [
     index: 3,
     label: 'Liquid Caustic',
     shortLabel: 'Caustic',
-    detail: 'Iridescent silk caustics, opal thin-film, aurora curtains & liquid chrome',
+    detail: 'Iridescent silk, opal film, aurora, chrome, bio-reef caustics & solar corona',
   },
 ] as const;
 
@@ -320,6 +320,36 @@ export const WALLPAPER_THEMES: readonly WallpaperThemeSpec[] = [
     swatches: ['#DCEDC8', '#388E3C', '#102A14'],
   },
   {
+    id: 'pap-origami-fold',
+    engine: 'paper',
+    variant: 4,
+    label: 'Origami Fold',
+    subtitle: 'Faceted paper creases & crisp light',
+    defaultSeed: 0x8b46cc,
+    defaultPalette: 'plum',
+    defaultComplexity: 0.58,
+    defaultRefraction: 0.70,
+    defaultScale: 0.50,
+    defaultAngle: 0.04,
+    defaultGrain: 0.22,
+    swatches: ['#F3E5F5', '#8E24AA', '#311B92'],
+  },
+  {
+    id: 'pap-arch-pavilion',
+    engine: 'paper',
+    variant: 5,
+    label: 'Arch Pavilion',
+    subtitle: 'Layered M3 arches & sunlit portals',
+    defaultSeed: 0xd26a3b,
+    defaultPalette: 'terra',
+    defaultComplexity: 0.54,
+    defaultRefraction: 0.66,
+    defaultScale: 0.52,
+    defaultAngle: 0.0,
+    defaultGrain: 0.20,
+    swatches: ['#FFCCBC', '#D84315', '#3E1C0B'],
+  },
+  {
     id: 'gls-borofloat-fold',
     engine: 'glass',
     variant: 0,
@@ -380,6 +410,36 @@ export const WALLPAPER_THEMES: readonly WallpaperThemeSpec[] = [
     swatches: ['#B2DFDB', '#00897B', '#092B28'],
   },
   {
+    id: 'gls-dichroic-lens',
+    engine: 'glass',
+    variant: 4,
+    label: 'Dichroic Lens',
+    subtitle: 'Concentric optic rings & dispersion',
+    defaultSeed: 0x3e6ee8,
+    defaultPalette: 'cobalt',
+    defaultComplexity: 0.56,
+    defaultRefraction: 0.84,
+    defaultScale: 0.50,
+    defaultAngle: 0.04,
+    defaultGrain: 0.12,
+    swatches: ['#BBDEFB', '#2563EB', '#0C1C45'],
+  },
+  {
+    id: 'gls-dew-spheres',
+    engine: 'glass',
+    variant: 5,
+    label: 'Dew Spheres',
+    subtitle: 'Sculpted liquid glass orbs & glow',
+    defaultSeed: 0x62b89a,
+    defaultPalette: 'mint',
+    defaultComplexity: 0.58,
+    defaultRefraction: 0.80,
+    defaultScale: 0.52,
+    defaultAngle: 0.06,
+    defaultGrain: 0.12,
+    swatches: ['#B2DFDB', '#14B8A6', '#0A2C2A'],
+  },
+  {
     id: 'cau-silk-caustic',
     engine: 'caustic',
     variant: 0,
@@ -438,6 +498,36 @@ export const WALLPAPER_THEMES: readonly WallpaperThemeSpec[] = [
     defaultAngle: 0.09,
     defaultGrain: 0.14,
     swatches: ['#ECEFF1', '#607D8B', '#14181F'],
+  },
+  {
+    id: 'cau-bio-reef',
+    engine: 'caustic',
+    variant: 4,
+    label: 'Bio Caustics',
+    subtitle: 'Luminous Voronoi ocean light web',
+    defaultSeed: 0x22c8a8,
+    defaultPalette: 'site',
+    defaultComplexity: 0.62,
+    defaultRefraction: 0.78,
+    defaultScale: 0.50,
+    defaultAngle: 0.05,
+    defaultGrain: 0.12,
+    swatches: ['#A7FFEB', '#00897B', '#052924'],
+  },
+  {
+    id: 'cau-solar-corona',
+    engine: 'caustic',
+    variant: 5,
+    label: 'Solar Corona',
+    subtitle: 'Sweeping magnetic light ribbons',
+    defaultSeed: 0xe66834,
+    defaultPalette: 'terra',
+    defaultComplexity: 0.58,
+    defaultRefraction: 0.80,
+    defaultScale: 0.52,
+    defaultAngle: 0.08,
+    defaultGrain: 0.14,
+    swatches: ['#FFE0B2', '#EA580C', '#3A1406'],
   },
 ] as const;
 
@@ -992,4 +1082,30 @@ export function buildWallpaperFilename(config: WallpaperConfig, width: number, h
   const code = encodeSeedCode(config.engine, config.seed, config.variant).toLowerCase();
   const theme = getThemeSpec(config.engine, config.variant);
   return `yasvara-${theme.id}-${code}-${width}x${height}.png`;
+}
+
+/**
+ * Builds the procedural shader config for a miniature theme-card preview.
+ * Mirrors the active live stage config for the currently selected theme while
+ * showcasing each unselected theme's curated signature composition in the active colorway.
+ */
+export function buildThemePreviewConfig(
+  theme: WallpaperThemeSpec,
+  activeConfig: WallpaperConfig,
+): WallpaperConfig {
+  if (theme.engine === activeConfig.engine && theme.variant === activeConfig.variant) {
+    return activeConfig;
+  }
+  return {
+    engine: theme.engine,
+    variant: theme.variant,
+    seed: theme.defaultSeed,
+    paletteId: activeConfig.paletteId,
+    complexity: theme.defaultComplexity,
+    refraction: theme.defaultRefraction,
+    scale: theme.defaultScale,
+    colorShift: 0,
+    angle: theme.defaultAngle,
+    grain: theme.defaultGrain * 0.5,
+  };
 }

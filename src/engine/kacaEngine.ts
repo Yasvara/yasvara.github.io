@@ -39,9 +39,9 @@ export const KACA_ARCHETYPE_SPECS: readonly KacaArchetypeSpec[] = [
     key: 'liquid_regular',
     label: 'Liquid Regular',
     shortLabel: 'Liquid',
-    detail: 'Borosilicate clear · caustic shadow',
+    detail: 'iOS optical meniscus · caustic depth',
     path: KacaShaderPath.LiquidGlass,
-    blurRadiusPx: 5,
+    blurRadiusPx: 14,
   },
   {
     id: KacaArchetype.LiquidClear,
@@ -50,7 +50,7 @@ export const KACA_ARCHETYPE_SPECS: readonly KacaArchetypeSpec[] = [
     shortLabel: 'Clear',
     detail: 'Pure optical quartz · razor rim',
     path: KacaShaderPath.LiquidGlass,
-    blurRadiusPx: 2,
+    blurRadiusPx: 3,
   },
   {
     id: KacaArchetype.PrismaticCrown,
@@ -59,7 +59,7 @@ export const KACA_ARCHETYPE_SPECS: readonly KacaArchetypeSpec[] = [
     shortLabel: 'Prismatic',
     detail: 'Curved-bevel CIE prism dispersion',
     path: KacaShaderPath.LiquidGlass,
-    blurRadiusPx: 4,
+    blurRadiusPx: 6,
   },
   {
     id: KacaArchetype.HyperFrost,
@@ -302,59 +302,59 @@ export function solveKacaUniforms(archetype: KacaArchetype, palette: M3Palette):
 
   switch (archetype) {
     case KacaArchetype.LiquidRegular:
-      // Optical Borosilicate Clear (Schott Borofloat 33: IOR 1.474, Abbe Vd 65.4)
-      // Dark Mode uses smoked-obsidian tint & tight lumaCeiling so subtitles stay >= 4.5:1 WCAG AA
+      // Hyper-Realistic iOS 26 Liquid Glass Regular:
+      // Silky micro-frosted optical interior + razor-sharp convex meniscus refraction rim + dual-lobe specular
       cornerExponent = 4.0;
-      bevelRatio = 0.21;
-      refractionPx = 34.0;
-      falloffP = 2.1;
-      rimSharpMix = 0.86;
-      dispersion = 0.11;
-      saturation = 1.16;
-      rimIntensity = 0.96;
-      lumaCeiling = isDark ? 0.25 : 0.99;
-      tintAlpha = isDark ? 0.22 : 0.045;
-      blurRadiusPx = 5;
+      bevelRatio = 0.25;
+      refractionPx = 46.0;
+      falloffP = 2.0;
+      rimSharpMix = 0.48;
+      dispersion = 0.115;
+      saturation = 1.24;
+      rimIntensity = 0.98;
+      lumaCeiling = isDark ? 0.24 : 0.995;
+      tintAlpha = isDark ? 0.24 : 0.14;
+      blurRadiusPx = 14;
       break;
     case KacaArchetype.LiquidClear:
-      // Ultra-pure water-white optical quartz / borosilicate
+      // Ultra-pure water-white optical quartz / sapphire drop
       cornerExponent = 4.0;
-      bevelRatio = 0.24;
-      refractionPx = 40.0;
-      falloffP = 2.2;
-      rimSharpMix = 0.98;
-      dispersion = 0.13;
-      saturation = 1.12;
-      rimIntensity = 0.99;
-      lumaCeiling = isDark ? 0.29 : 0.995;
-      tintAlpha = isDark ? 0.14 : 0.02;
-      blurRadiusPx = 2;
+      bevelRatio = 0.27;
+      refractionPx = 52.0;
+      falloffP = 2.1;
+      rimSharpMix = 0.96;
+      dispersion = 0.14;
+      saturation = 1.16;
+      rimIntensity = 1.0;
+      lumaCeiling = isDark ? 0.28 : 0.995;
+      tintAlpha = isDark ? 0.14 : 0.035;
+      blurRadiusPx = 3;
       break;
     case KacaArchetype.FluentAcrylic:
       cornerExponent = 2.8;
       bevelRatio = 0.16;
-      refractionPx = 20.0;
+      refractionPx = 22.0;
       falloffP = 1.8;
       rimSharpMix = 0.22;
       dispersion = 0.06;
       saturation = 1.38;
-      rimIntensity = 0.64;
+      rimIntensity = 0.68;
       lumaCeiling = isDark ? 0.24 : 0.96;
       tintAlpha = isDark ? 0.32 : 0.32;
       blurRadiusPx = 28;
       break;
     case KacaArchetype.PrismaticCrown:
       cornerExponent = 4.0;
-      bevelRatio = 0.26;
-      refractionPx = 44.0;
-      falloffP = 2.0;
-      rimSharpMix = 0.92;
+      bevelRatio = 0.28;
+      refractionPx = 54.0;
+      falloffP = 1.95;
+      rimSharpMix = 0.88;
       dispersion = 0.34;
       saturation = 1.32;
-      rimIntensity = 0.98;
-      lumaCeiling = isDark ? 0.27 : 0.99;
-      tintAlpha = isDark ? 0.18 : 0.03;
-      blurRadiusPx = 4;
+      rimIntensity = 1.0;
+      lumaCeiling = isDark ? 0.26 : 0.995;
+      tintAlpha = isDark ? 0.18 : 0.05;
+      blurRadiusPx = 6;
       break;
   }
 
