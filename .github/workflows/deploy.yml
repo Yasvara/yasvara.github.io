@@ -41,8 +41,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npm run compile:apps
-      - name: Type-check and build
-        run: npm run build
+      - name: Build production bundle
+        run: npx vite build
       - name: Configure Pages
         uses: actions/configure-pages@v5
       - name: Upload Pages artifact

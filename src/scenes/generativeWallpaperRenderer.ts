@@ -363,9 +363,41 @@ export class GenerativeWallpaperRenderer {
       targetH = Math.max(96, Math.round(targetH * k));
     }
 
-    const srcTarget = this.ensureTarget('postSrc', targetW, targetH);
+    const isStatic = (config.motionMode ?? 'static') === 'static';
+    const previewKey = isStatic
+      ? [
+          targetW,
+          targetH,
+          config.engine,
+          config.variant,
+          config.seed,
+          config.paletteId,
+          config.toneOverride ?? 'auto',
+          config.complexity.toFixed(3),
+          config.refraction.toFixed(3),
+          config.scale.toFixed(3),
+          config.colorShift.toFixed(3),
+          config.angle.toFixed(3),
+          config.grain.toFixed(3),
+          parallaxX.toFixed(3),
+          parallaxY.toFixed(3),
+          palette.mode,
+          palette.primary[0].toFixed(3),
+          palette.primary[1].toFixed(3),
+          palette.primary[2].toFixed(3),
+        ].join('|')
+      : '';
+
     const target = this.ensureTarget('preview', targetW, targetH);
-    if (!target || !srcTarget) return 0;
+    if (!target) return 0;
+
+    if (isStatic && previewKey === this.previewContentKey) {
+      this.blitRoundedTexture(viewportW, viewportH, rect, cornerRadius, target.tex);
+      return 1;
+    }
+
+    const srcTarget = this.ensureTarget('postSrc', targetW, targetH);
+    if (!srcTarget) return 0;
 
     const prevFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
     const prevVp = gl.getParameter(gl.VIEWPORT) as Int32Array;
@@ -390,6 +422,8 @@ export class GenerativeWallpaperRenderer {
       resolvedPal.mode === 'dark',
       config.grain,
     );
+
+    this.previewContentKey = previewKey;
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo);
     gl.viewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3]);
