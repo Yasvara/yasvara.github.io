@@ -322,9 +322,17 @@ export class WallpaperSimPipeline {
 }
 
 export function getSimModeForStyle(engine: string, variant: number): WallpaperSimMode | null {
-  if (engine !== 'genesis') return null;
-  if (variant === 4) return 'turing';
-  if (variant === 5) return 'fluid';
-  if (variant === 6) return 'wave';
+  if (engine === 'genesis') {
+    if (variant === 4) return 'turing';
+    if (variant === 5) return 'fluid';
+    if (variant === 6) return 'wave';
+    return null;
+  }
+  if (engine === 'archipelago') {
+    if (variant === 10) return 'fluid';
+    if (variant === 12) return 'wave';
+    if (variant === 17) return 'turing';
+    return null;
+  }
   return null;
 }

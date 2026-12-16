@@ -78,20 +78,26 @@ void main() {
   vec2 scaledUv = uv;
   bool insideImage = true;
 
+  vec2 coverUv = uv;
+  if (texAspect > rectAspect) {
+    float scaleX = rectAspect / texAspect;
+    coverUv.x = (uv.x - 0.5) * scaleX + 0.5;
+  } else {
+    float scaleY = texAspect / rectAspect;
+    coverUv.y = (uv.y - 0.5) * scaleY + 0.5;
+  }
+
+  float innerDistPx = 999.0;
   if (uFitMode > 0.5) {
     // Aspect-preserving cover (avatars / thumbnails)
-    if (texAspect > rectAspect) {
-      float scaleX = rectAspect / texAspect;
-      scaledUv.x = (uv.x - 0.5) * scaleX + 0.5;
-    } else {
-      float scaleY = texAspect / rectAspect;
-      scaledUv.y = (uv.y - 0.5) * scaleY + 0.5;
-    }
+    scaledUv = coverUv;
   } else {
     // Aspect-preserving contain inside rounded theater frame (zero cropping of on-device HUD)
     if (texAspect > rectAspect) {
       float scaleY = rectAspect / texAspect;
       float pad = (1.0 - scaleY) * 0.5;
+      float edgeDist = min(abs(uv.y - pad), abs(uv.y - (1.0 - pad))) * uRectSize.y;
+      innerDistPx = edgeDist;
       if (uv.y < pad || uv.y > 1.0 - pad) {
         insideImage = false;
       } else {
@@ -100,6 +106,8 @@ void main() {
     } else {
       float scaleX = texAspect / rectAspect;
       float pad = (1.0 - scaleX) * 0.5;
+      float edgeDist = min(abs(uv.x - pad), abs(uv.x - (1.0 - pad))) * uRectSize.x;
+      innerDistPx = edgeDist;
       if (uv.x < pad || uv.x > 1.0 - pad) {
         insideImage = false;
       } else {
@@ -111,6 +119,33 @@ void main() {
   vec4 col = uBgColor;
   if (insideImage) {
     col = texture(uTex, clamp(scaledUv, vec2(0.0), vec2(1.0)));
+    // Ultra-subtle inner hairline framing the sharp 16:9 gameplay capture inside the ambient matte
+    if (uFitMode < 0.5 && innerDistPx < 1.35) {
+      float sep = 1.0 - smoothstep(0.0, 1.35, innerDistPx);
+      col.rgb = mix(col.rgb, vec3(1.0), sep * 0.14);
+    }
+  } else {
+    // Wide 13-tap dual-ring Ambilight blur derived from the capture itself (melts grid seams into creamy glow)
+    vec2 ambUv = clamp(coverUv, vec2(0.06), vec2(0.94));
+    vec2 r1 = vec2(0.075, 0.095);
+    vec2 r2 = vec2(0.155, 0.190);
+    vec3 acc = texture(uTex, ambUv).rgb * 0.14;
+    acc += texture(uTex, clamp(ambUv + vec2( r1.x, 0.0), vec2(0.02), vec2(0.98))).rgb * 0.085;
+    acc += texture(uTex, clamp(ambUv + vec2(-r1.x, 0.0), vec2(0.02), vec2(0.98))).rgb * 0.085;
+    acc += texture(uTex, clamp(ambUv + vec2(0.0,  r1.y), vec2(0.02), vec2(0.98))).rgb * 0.085;
+    acc += texture(uTex, clamp(ambUv + vec2(0.0, -r1.y), vec2(0.02), vec2(0.98))).rgb * 0.085;
+    acc += texture(uTex, clamp(ambUv + vec2( r1.x,  r1.y), vec2(0.02), vec2(0.98))).rgb * 0.07;
+    acc += texture(uTex, clamp(ambUv + vec2(-r1.x,  r1.y), vec2(0.02), vec2(0.98))).rgb * 0.07;
+    acc += texture(uTex, clamp(ambUv + vec2( r1.x, -r1.y), vec2(0.02), vec2(0.98))).rgb * 0.07;
+    acc += texture(uTex, clamp(ambUv + vec2(-r1.x, -r1.y), vec2(0.02), vec2(0.98))).rgb * 0.07;
+    acc += texture(uTex, clamp(ambUv + vec2( r2.x,  r2.y * 0.5), vec2(0.02), vec2(0.98))).rgb * 0.06;
+    acc += texture(uTex, clamp(ambUv + vec2(-r2.x,  r2.y * 0.5), vec2(0.02), vec2(0.98))).rgb * 0.06;
+    acc += texture(uTex, clamp(ambUv + vec2( r2.x, -r2.y * 0.5), vec2(0.02), vec2(0.98))).rgb * 0.06;
+    acc += texture(uTex, clamp(ambUv + vec2(-r2.x, -r2.y * 0.5), vec2(0.02), vec2(0.98))).rgb * 0.06;
+    float edgeShadow = smoothstep(0.0, 22.0, innerDistPx);
+    vec3 ambient = mix(uBgColor.rgb, acc * (0.38 + 0.14 * edgeShadow), 0.68);
+    float vig = 1.0 - dot(vUv - 0.5, vUv - 0.5) * 0.62;
+    col = vec4(ambient * clamp(vig, 0.68, 1.0), 1.0);
   }
 
   // Subtle crisp inner border along rounded outer contour
@@ -176,7 +211,7 @@ export class FramefxMediaRenderer {
 
     this.slots = {
       gbuffer: this.createSlot('gbuffer', 'assets/framefx/lapis-gbuffer.jpg', false),
-      luwes: this.createSlot('luwes', 'assets/framefx/luwes-30v60.gif', true),
+      luwes: this.createSlot('luwes', 'assets/framefx/luwes-30v60.webp', true),
       hud: this.createSlot('hud', 'assets/framefx/lapis-hud.jpg', false),
       maintainer: this.createSlot('maintainer', FOUNDER_PROFILE.avatarUrl, false),
     };
@@ -262,10 +297,11 @@ export class FramefxMediaRenderer {
         const buf = await res.arrayBuffer();
         if (this.destroyed) return;
 
+        const mimeType = slot.relPath.toLowerCase().endsWith('.webp') ? 'image/webp' : 'image/gif';
         const Decoder = (globalThis as unknown as { ImageDecoder?: ImageDecoderCtor }).ImageDecoder;
         if (Decoder) {
           try {
-            const decoder = new Decoder({ data: new Uint8Array(buf), type: 'image/gif' });
+            const decoder = new Decoder({ data: new Uint8Array(buf), type: mimeType });
             await decoder.tracks.ready;
             const total = Math.min(180, decoder.tracks.selectedTrack?.frameCount ?? 1);
             // Decode first frame immediately so user sees content right away
@@ -304,7 +340,7 @@ export class FramefxMediaRenderer {
           }
         }
 
-        const fallbackBmp = await createImageBitmap(new Blob([buf], { type: 'image/gif' }));
+        const fallbackBmp = await createImageBitmap(new Blob([buf], { type: mimeType }));
         if (this.destroyed) {
           fallbackBmp.close();
           return;

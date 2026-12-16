@@ -45,6 +45,7 @@ export interface WallpaperStudioRenderState {
   readonly focusedField: null | 'seed' | 'width' | 'height';
   readonly editBuffer: string;
   readonly loopExportProgress: number | null;
+  readonly seedCopied?: boolean;
 }
 
 export interface WallpaperThemeThumbnail {
@@ -331,6 +332,7 @@ export function pushWallpaperStudioUI(
   const cp = wp.seedCopyBtn;
   const cpY = cp.y + offY;
   const cpHover = ctx.getHover('wp-seed-copy');
+  const cpCopied = Boolean(state.seedCopied);
   ctx.pushInteractivePill(
     'wp-seed-copy',
     cp.x,
@@ -338,12 +340,19 @@ export function pushWallpaperStudioUI(
     cp.w,
     cp.h,
     12,
-    lerpRgba(controlFill, controlHoverFill, cpHover),
-    strokeIdle,
-    1,
+    cpCopied ? p.primaryContainer : lerpRgba(controlFill, controlHoverFill, cpHover),
+    cpCopied ? withAlpha(p.primary, 0.72) : strokeIdle,
+    cpCopied ? 1.3 : 1,
     0.78,
   );
-  ctx.pushAnimatedIcon(SdfIconId.Copy, cp.x + cp.w * 0.5, cpY + cp.h * 0.5, 14, p.onSurface, 'wp-seed-copy');
+  ctx.pushAnimatedIcon(
+    cpCopied ? SdfIconId.Check : SdfIconId.Copy,
+    cp.x + cp.w * 0.5,
+    cpY + cp.h * 0.5,
+    14,
+    cpCopied ? p.primary : p.onSurface,
+    'wp-seed-copy',
+  );
 
   const rb = wp.randomizeBtn;
   const rbY = rb.y + offY;

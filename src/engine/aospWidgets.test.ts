@@ -15,20 +15,20 @@ test('AOSP widget state defaults to active Rust Native and Vulkan framefx tiles 
 
   const initialCopy = getAospWidgetCopy(initial);
   assert.equal(initialCopy.rustTitle, 'Rust Native');
-  assert.equal(initialCopy.rustSub, 'Full core · Active');
+  assert.equal(initialCopy.rustSub, 'Rust system core');
   assert.equal(initialCopy.framefxTitle, 'Vulkan framefx');
-  assert.equal(initialCopy.framefxSub, '120 FPS · Hooked');
+  assert.equal(initialCopy.framefxSub, '120 FPS Vulkan');
   assert.equal(initialCopy.qssiTitle, 'QSSI 17.0');
   assert.equal(initialCopy.qssiSub, 'Android 17 base · CodeLinaro');
 
   const toggledRust = toggleRustWidget(initial);
   assert.equal(toggledRust.rustActive, false);
   assert.equal(toggledRust.framefxActive, true);
-  assert.equal(getAospWidgetCopy(toggledRust).rustSub, 'Core · Standby');
+  assert.equal(getAospWidgetCopy(toggledRust).rustSub, 'Core standby');
 
   const toggledFramefx = toggleFramefxWidget(toggledRust);
   assert.equal(toggledFramefx.framefxActive, false);
-  assert.equal(getAospWidgetCopy(toggledFramefx).framefxSub, '60 FPS · Native');
+  assert.equal(getAospWidgetCopy(toggledFramefx).framefxSub, '60 FPS native');
 });
 
 test('computeQsTileCornerRadius morphs smoothly between Android 17 pill (active) and squircle (inactive)', () => {

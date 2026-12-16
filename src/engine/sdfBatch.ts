@@ -1072,12 +1072,12 @@ vec3 evaluateKacaGlass(
 
   // Signature iOS 26 wet-glass upper crown specular band (soft overhead reflection across upper meniscus)
   float topCrown = smoothstep(0.25, -0.92, normLocal.y) * smoothstep(0.0, 0.55, bevelCurve) * (0.45 + 0.55 * df);
-  float domeSheen = smoothstep(0.55, -0.90, dot(normLocal, lightDir)) * (isDark > 0.5 ? 0.022 : 0.042);
+  float domeSheen = smoothstep(0.55, -0.90, dot(normLocal, lightDir)) * (isDark > 0.5 ? 0.018 : 0.042);
 
-  vec3 specTint = isDark > 0.5 ? vec3(0.95, 0.985, 1.0) : vec3(1.0);
-  rgb += specTint * (ggxKey + ggxCurBevel * 1.45 + curTightGlint * 0.15 + topCrown * (isDark > 0.5 ? 0.10 : 0.14) + domeSheen)
-    * uKacaOptical.w * glassStrength * (isDark > 0.5 ? 0.84 : 0.94);
-  rgb = mix(rgb, specTint, clamp(curFaceReflect * glassStrength, 0.0, isDark > 0.5 ? 0.30 : 0.30));
+  vec3 specTint = isDark > 0.5 ? vec3(0.92, 0.965, 1.0) : vec3(1.0);
+  rgb += specTint * (ggxKey + ggxCurBevel * 1.40 + curTightGlint * 0.14 + topCrown * (isDark > 0.5 ? 0.072 : 0.14) + domeSheen)
+    * uKacaOptical.w * glassStrength * (isDark > 0.5 ? 0.72 : 0.94);
+  rgb = mix(rgb, specTint, clamp(curFaceReflect * glassStrength, 0.0, isDark > 0.5 ? 0.24 : 0.30));
 
   // iOS 26 RAZOR-SHARP DUAL-LOBE SPECULAR RIM + INTERNAL TIR SECONDARY DOUBLE-EDGE + CURSOR CATCHLIGHT
   float df2 = df * df;
@@ -1102,9 +1102,9 @@ vec3 evaluateKacaGlass(
   ) * uKacaOptical.w * glassStrength;
 
   if (isDark > 0.5) {
-    // Gleaming platinum-silver iOS 26 dark-mode glass perimeter (crisp continuous 1px wrap + intense key/bounce arcs)
-    float darkWrap = outerRim * (0.24 + 0.34 * df + 0.22 * db + 0.52 * curRimGlow);
-    rgb += (vec3(0.97, 0.992, 1.0) - rgb) * clamp(rimLight * 0.96 + darkWrap + fresnel * 0.16 * uKacaOptical.w, 0.0, 0.97);
+    // Refined obsidian-platinum dark-mode glass perimeter (crisp directional catchlights without white washout)
+    float darkWrap = outerRim * (0.12 + 0.24 * df + 0.14 * db + 0.44 * curRimGlow) * (0.35 + 0.65 * glassStrength);
+    rgb += (vec3(0.94, 0.975, 1.0) - rgb) * clamp(rimLight * 0.68 + darkWrap + fresnel * 0.10 * uKacaOptical.w, 0.0, 0.82);
   } else {
     // Luminous pearl-white iOS 26 light-mode specular rim + ultra-delicate cool-silver hairline separation (never muddy!)
     float lightWrap = outerRim * (0.30 + 0.48 * df + 0.28 * db + 0.60 * curRimGlow);

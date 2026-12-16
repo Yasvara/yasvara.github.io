@@ -17,6 +17,7 @@ import {
   DNA_TOTAL_GRAPH_TOPOLOGIES,
   encodeSeedCode,
   formatAspectRatio,
+  getNusantaraThemes,
   getStyleModule,
   getThemesForEngine,
   isRuntimeDnaStyle,
@@ -32,26 +33,28 @@ import {
 import { composeStyleFragmentShader } from '../wallpaper/gl/shaderComposer';
 import { WALLPAPER_STYLE_MODULES } from '../wallpaper/registry';
 
-test('v4 modular shader catalog exposes 13 families, 130 distinct shaders (10 per family), 12 colorways, and 6 sliders', () => {
-  assert.equal(WALLPAPER_ENGINES.length, 13);
-  assert.equal(WALLPAPER_THEMES.length, 130);
+test('v4 modular shader catalog exposes 15 families, 174 distinct shaders (77+ Nusantara), 12 colorways, and 6 sliders', () => {
+  assert.equal(WALLPAPER_ENGINES.length, 15);
+  assert.equal(WALLPAPER_THEMES.length, 174);
+  assert.ok(getNusantaraThemes().length >= 77, `expected at least 77 Nusantara shaders, got ${getNusantaraThemes().length}`);
   assert.equal(WALLPAPER_PALETTES.length, 12);
   assert.equal(WALLPAPER_SLIDERS.length, 6);
 
   const ids = new Set<string>();
   for (const eng of WALLPAPER_ENGINES) {
     const familyThemes = getThemesForEngine(eng.id);
-    assert.equal(familyThemes.length, 10, `${eng.id} must have exactly 10 shader styles`);
-    for (let v = 0; v < 10; v++) {
+    const expectedCount = eng.id === 'batik' || eng.id === 'archipelago' ? 22 : 10;
+    assert.equal(familyThemes.length, expectedCount, `${eng.id} must have exactly ${expectedCount} shader styles`);
+    for (let v = 0; v < expectedCount; v++) {
       assert.equal(familyThemes[v].variant, v);
       assert.ok(!ids.has(familyThemes[v].id), `duplicate theme id ${familyThemes[v].id}`);
       ids.add(familyThemes[v].id);
     }
   }
-  assert.equal(ids.size, 130);
+  assert.equal(ids.size, 174);
 
   // Every single modular shader must compose into a complete GLSL ES 3.00 fragment shader
-  assert.equal(WALLPAPER_STYLE_MODULES.length, 130);
+  assert.equal(WALLPAPER_STYLE_MODULES.length, 174);
   for (const s of WALLPAPER_STYLE_MODULES) {
     const src = composeStyleFragmentShader(s);
     assert.ok(src.startsWith('#version 300 es'), `${s.spec.id} missing GLSL 300 es header`);
@@ -102,14 +105,26 @@ test('Runtime GLSL DNA Compiler deterministically synthesizes diverse valid GLSL
   assert.ok(graphKeys.size >= 18, `expected diverse DNA graph topologies across 20 seeds, got ${graphKeys.size}`);
 });
 
-test('v4 seed code encode/decode round-trips across all 13 families (including Genesis Z) and supports v1/v2 legacy codes', () => {
+test('v4 seed code encode/decode round-trips across all 15 families (including Wayang W, Pusaka U, 2-digit variants & Genesis Z) and supports v1/v2 legacy codes', () => {
   const codeBatik = encodeSeedCode('batik', 0x4db6ac, 2);
   assert.equal(codeBatik, 'YSV-B2-4DB6AC');
   assert.deepEqual(decodeSeedCode(codeBatik), { engine: 'batik', variant: 2, seed: 0x4db6ac });
 
-  const codeArchipelago = encodeSeedCode('archipelago', 0x1a9888, 9);
-  assert.equal(codeArchipelago, 'YSV-A9-1A9888');
-  assert.deepEqual(decodeSeedCode(codeArchipelago), { engine: 'archipelago', variant: 9, seed: 0x1a9888 });
+  const codeBatik2Digit = encodeSeedCode('batik', 0xc4922f, 15);
+  assert.equal(codeBatik2Digit, 'YSV-B15-C4922F');
+  assert.deepEqual(decodeSeedCode(codeBatik2Digit), { engine: 'batik', variant: 15, seed: 0xc4922f });
+
+  const codeArchipelago = encodeSeedCode('archipelago', 0x1a9888, 21);
+  assert.equal(codeArchipelago, 'YSV-A21-1A9888');
+  assert.deepEqual(decodeSeedCode(codeArchipelago), { engine: 'archipelago', variant: 21, seed: 0x1a9888 });
+
+  const codeWayang = encodeSeedCode('wayang', 0xf08c2b, 0);
+  assert.equal(codeWayang, 'YSV-W0-F08C2B');
+  assert.deepEqual(decodeSeedCode(codeWayang), { engine: 'wayang', variant: 0, seed: 0xf08c2b });
+
+  const codePusaka = encodeSeedCode('pusaka', 0x94b211, 9);
+  assert.equal(codePusaka, 'YSV-U9-94B211');
+  assert.deepEqual(decodeSeedCode(codePusaka), { engine: 'pusaka', variant: 9, seed: 0x94b211 });
 
   const codeGenesis = encodeSeedCode('genesis', 0x7c3aed, 0);
   assert.equal(codeGenesis, 'YSV-Z0-7C3AED');

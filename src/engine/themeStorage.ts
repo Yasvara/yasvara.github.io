@@ -1,4 +1,4 @@
-import { KacaArchetype, parseKacaArchetype } from './kacaEngine';
+import { KacaArchetype, parseKacaArchetype } from './kacaArchetypes';
 import { generateM3Palette, RGBA, SeedId, ThemeMode } from './m3Color';
 
 export const THEME_STORAGE_KEY = 'yasvara_theme_v1';
@@ -124,12 +124,32 @@ export function resolveLoaderCssThemeVars(prefs: PersistedThemePrefs): LoaderCss
   };
 }
 
+const SEED_DISPLAY_NAMES: Record<SeedId, string> = {
+  rimba: 'Rimba',
+  batu: 'Batu',
+  senja: 'Senja',
+  sagara: 'Sagara',
+};
+
+const ARCHETYPE_LOADER_META: Record<KacaArchetype, { key: string; label: string }> = {
+  [KacaArchetype.Off]: { key: 'stock', label: 'Stock AOSP' },
+  [KacaArchetype.StockAosp]: { key: 'stock', label: 'Stock AOSP' },
+  [KacaArchetype.FrostedHaze]: { key: 'frosted_haze', label: 'Frosted Haze' },
+  [KacaArchetype.HyperFrost]: { key: 'hyper_frost', label: 'HyperOS Frost' },
+  [KacaArchetype.LiquidRegular]: { key: 'liquid_regular', label: 'Liquid Glass' },
+  [KacaArchetype.LiquidClear]: { key: 'liquid_clear', label: 'Liquid Clear' },
+  [KacaArchetype.FluentAcrylic]: { key: 'fluent_acrylic', label: 'Fluent Acrylic' },
+  [KacaArchetype.PrismaticCrown]: { key: 'prismatic_crown', label: 'Prismatic Crown' },
+};
+
 export function applyLoaderThemeVarsToDocument(doc: Document, prefs: PersistedThemePrefs): void {
   const vars = resolveLoaderCssThemeVars(prefs);
+  const meta = ARCHETYPE_LOADER_META[prefs.glass] ?? ARCHETYPE_LOADER_META[KacaArchetype.LiquidRegular];
   const root = doc.documentElement;
   root.dataset.theme = prefs.mode;
   root.dataset.seed = prefs.seed;
   root.dataset.glassMode = vars.glassMode;
+  root.dataset.glassArchetype = meta.key;
   root.style.setProperty('--yv-bg', vars.bg);
   root.style.setProperty('--yv-surface', vars.surface);
   root.style.setProperty('--yv-surface-solid', vars.surfaceSolid);
@@ -142,6 +162,10 @@ export function applyLoaderThemeVarsToDocument(doc: Document, prefs: PersistedTh
   root.style.setProperty('--yv-on-surface-variant', vars.onSurfaceVariant);
   root.style.setProperty('--yv-outline', vars.outline);
   root.style.setProperty('--yv-glass-blur', `${vars.glassBlurPx}px`);
+  const themeEl = doc.getElementById('yasvara-loader-theme');
+  if (themeEl) {
+    themeEl.textContent = `${SEED_DISPLAY_NAMES[prefs.seed] ?? 'Rimba'} · ${meta.label}`;
+  }
   const metaTheme = doc.querySelector('meta[name="theme-color"]');
   if (metaTheme) metaTheme.setAttribute('content', vars.bg);
 }

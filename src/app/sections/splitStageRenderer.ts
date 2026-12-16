@@ -54,9 +54,9 @@ export function pushSplitStageUI(
       rBR,
       rBL,
       lerpRgba(p.surfaceContainerHigh, p.surfaceContainerHighest, h),
-      undefined,
-      0,
-      0.94,
+      withAlpha(p.outlineVariant, p.mode === 'light' ? 0.34 : 0.24),
+      0.75,
+      0.32 + h * 0.24,
     );
   }
   ctx.pushLiquidBarCapsule(tabPrefix, stage.chapterTabs, offsetY, {

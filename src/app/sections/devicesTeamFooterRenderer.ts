@@ -2,7 +2,6 @@ import {
   BrandIconKey,
   DeviceRelease,
   PageTab,
-  RepoEntry,
   TEAM_CREDITS,
   TEAM_DONATE_LINKS,
   TeamMemberSpec,
@@ -21,7 +20,6 @@ import {
   FONT_BODY_SM,
   FONT_BTN,
   FONT_CARD_TITLE,
-  FONT_MONO_MD,
   FONT_MONO_SM,
 } from '../appTypography';
 
@@ -84,15 +82,15 @@ export function renderPageHeader(ctx: YasvaraRenderContext): void {
     },
     devices: {
       title: 'Devices',
-      subtitle: 'Official yasvara-17.0 builds & source manifest.',
+      subtitle: 'Signed yasvara-17.0 builds, partition images, and source manifest.',
     },
     wallpapers: {
       title: 'Wallpapers',
-      subtitle: 'Endless procedural wallpapers, or tune any seed in Studio.',
+      subtitle: 'Procedural WebGL2 wallpapers — browse live or customize any seed in Studio.',
     },
     team: {
       title: 'Team',
-      subtitle: 'Maintainer, community sponsorship, and ecosystem credits.',
+      subtitle: 'Project maintainer, sponsorship links, and upstream open-source credits.',
     },
   };
   const meta = pageMeta[tab];
@@ -120,6 +118,7 @@ export interface DevicesRenderState {
   readonly maintainer: TeamMemberSpec;
   readonly deviceDownloadOpen: boolean;
   readonly deviceModalT: number;
+  readonly repoCopied?: boolean;
 }
 
 export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRenderState): Rect | null {
@@ -150,14 +149,16 @@ export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRe
   if (manFly.visible) {
     const ma = manFly.alpha;
     ctx.text.drawText('Source Manifest', ctx.layout.contentX + manFly.dx, relTopScreen + manFly.dy, FONT_CARD_TITLE, withAlpha(p.onSurface, ma));
-    ctx.text.drawText(
-      `${dev.branch} · ${dev.androidVersion}`,
-      ctx.layout.contentX + ctx.layout.contentW + manFly.dx,
-      relTopScreen + 4 + manFly.dy,
-      FONT_MONO_SM,
-      withAlpha(p.primary, ma),
-      'right',
-    );
+    if (bp !== 'mobile') {
+      ctx.text.drawText(
+        `${dev.branch} · ${dev.androidVersion}`,
+        ctx.layout.contentX + ctx.layout.contentW + manFly.dx,
+        relTopScreen + 4 + manFly.dy,
+        FONT_MONO_SM,
+        withAlpha(p.primary, ma),
+        'right',
+      );
+    }
 
     if (rcy + rc.h > -40 && rcy < h + 40) {
       const fRc = manFly.rect;
@@ -178,8 +179,19 @@ export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRe
       const codeWellY = rcy + 20;
       const codeWellH = bp === 'mobile' ? 68 : 44;
       const fWell = transformChildWithFlyAway({ x: rc.x + pad, y: codeWellY, w: rc.w - pad * 2, h: codeWellH }, manOrigRect, manFly);
-      const wellFill = p.mode === 'light' ? p.surfaceContainerLow : p.surfaceContainerHigh;
-      ctx.sdf.push({ x: fWell.x, y: fWell.y, w: fWell.w, h: fWell.h, radius: 14 * manFly.scale, fill: withAlpha(wellFill, wellFill[3] * ma), glass: 0.7 * ma });
+      const wellFill = p.mode === 'light' ? withAlpha(p.surfaceContainerLow, 0.92) : withAlpha(p.surfaceContainerLow, 0.96);
+      const wellStroke = withAlpha(p.outlineVariant, (p.mode === 'light' ? 0.42 : 0.28) * ma);
+      ctx.sdf.push({
+        x: fWell.x,
+        y: fWell.y,
+        w: fWell.w,
+        h: fWell.h,
+        radius: 14 * manFly.scale,
+        borderWidth: 1.0,
+        fill: withAlpha(wellFill, wellFill[3] * ma),
+        stroke: wellStroke,
+        glass: 0,
+      });
       if (bp === 'mobile') {
         ctx.text.drawWrappedText(
           dev.sha256,
@@ -226,12 +238,13 @@ export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRe
       );
       drawCenteredIconLabel(ctx, fDl, 0, SdfIconId.GitHub, 16 * manFly.scale, 'View Manifest', FONT_BTN, withAlpha(p.onPrimary, ma), 'release-download', 8);
 
+      const cpCopied = Boolean(state.repoCopied);
       const cp = ctx.layout.releases.copyShaBtn;
       const cpHover = ctx.getHover('release-copy-sha');
       const cpOuter = lerp(22, 15, cpHover) * manFly.scale;
       const cpInner = lerp(7, 13, cpHover) * manFly.scale;
       const fCp = transformChildWithFlyAway({ x: cp.x, y: cp.y - sy + manRev.translateY, w: cp.w, h: cp.h }, manOrigRect, manFly);
-      const cpBg = lerpRgba(p.secondaryContainer, p.primaryContainer, cpHover);
+      const cpBg = cpCopied ? p.primaryContainer : lerpRgba(p.secondaryContainer, p.primaryContainer, cpHover);
       ctx.pushInteractiveCorners(
         'release-copy-sha',
         fCp.x,
@@ -243,12 +256,23 @@ export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRe
         cpOuter,
         bp === 'mobile' ? cpOuter : cpInner,
         withAlpha(cpBg, cpBg[3] * ma),
-        undefined,
-        0,
-        0.94 * ma,
+        cpCopied ? withAlpha(p.primary, 0.65 * ma) : undefined,
+        cpCopied ? 1.2 : 0,
+        0.72 * ma,
       );
-      const cpCol = withAlpha(lerpRgba(p.onSecondaryContainer, p.onPrimaryContainer, cpHover), ma);
-      drawCenteredIconLabel(ctx, fCp, 0, SdfIconId.Copy, 15 * manFly.scale, 'Copy repo init', FONT_BTN, cpCol, 'release-copy-sha', 8);
+      const cpCol = withAlpha(cpCopied ? p.primary : lerpRgba(p.onSecondaryContainer, p.onPrimaryContainer, cpHover), ma);
+      drawCenteredIconLabel(
+        ctx,
+        fCp,
+        0,
+        cpCopied ? SdfIconId.Check : SdfIconId.Copy,
+        15 * manFly.scale,
+        cpCopied ? 'Copied!' : 'Copy repo init',
+        FONT_BTN,
+        cpCol,
+        'release-copy-sha',
+        8,
+      );
 
       if (bp !== 'mobile') {
         ctx.text.drawText(
@@ -269,14 +293,16 @@ export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRe
   const devHdrFly = computeBackgroundFlyAway({ x: ctx.layout.contentX, y: devHdrY, w: ctx.layout.contentW, h: 36 }, w, h, deviceModalT, 0.95);
   if (devHdrFly.visible) {
     ctx.text.drawText('Supported Devices', ctx.layout.contentX + devHdrFly.dx, devHdrY + devHdrFly.dy, FONT_CARD_TITLE, withAlpha(p.onSurface, devHdrFly.alpha));
-    ctx.text.drawText(
-      'Official roster · Open for maintainers',
-      ctx.layout.contentX + ctx.layout.contentW + devHdrFly.dx,
-      devHdrY + 4 + devHdrFly.dy,
-      FONT_BODY_SM,
-      withAlpha(p.onSurfaceVariant, devHdrFly.alpha),
-      'right',
-    );
+    if (bp !== 'mobile') {
+      ctx.text.drawText(
+        'Official roster · Open for maintainers',
+        ctx.layout.contentX + ctx.layout.contentW + devHdrFly.dx,
+        devHdrY + 4 + devHdrFly.dy,
+        FONT_BODY_SM,
+        withAlpha(p.onSurfaceVariant, devHdrFly.alpha),
+        'right',
+      );
+    }
   }
 
   // Card 1: POCO F7 (onyx)
@@ -299,7 +325,17 @@ export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRe
 
     const dm = ctx.layout.releases.deviceMockupRect;
     const dmy = dm.y - sy + devRev1.translateY;
-    ctx.sdf.push({ x: dm.x, y: dmy, w: dm.w, h: dm.h, radius: 18, fill: p.surfaceContainerLow, glass: 0.55 });
+    ctx.sdf.push({
+      x: dm.x,
+      y: dmy,
+      w: dm.w,
+      h: dm.h,
+      radius: 18,
+      borderWidth: 1.0,
+      fill: p.mode === 'light' ? withAlpha(p.surfaceContainerLow, 0.92) : withAlpha(p.surfaceContainerLowest, 0.88),
+      stroke: withAlpha(p.outlineVariant, p.mode === 'light' ? 0.36 : 0.24),
+      glass: 0,
+    });
     deviceMockupScreenRect = { x: dm.x + 6, y: dmy + 6, w: dm.w - 12, h: dm.h - 12 };
 
     const infoX = bp === 'mobile' ? dc.x + 18 : dm.x + dm.w + 22;
@@ -312,9 +348,9 @@ export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRe
 
     const deviceSpecs: readonly [string, string][] = [
       ['Base', dev.androidVersion],
-      ['Branch', dev.branch],
-      ['Maintainer', `@${state.maintainer.login}`],
-      ['Install', 'yv A/B CoW super'],
+      ['Security', 'ASB 2026-12-05 · Signed'],
+      ['Variants', 'VANILLA · GMS'],
+      ['Install', 'Pulih · Pasang CoW'],
     ];
     let specY = infoY + 60;
     for (let i = 0; i < deviceSpecs.length; i++) {
@@ -365,7 +401,17 @@ export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRe
     const cm = ctx.layout.releases.communityMockupRect;
     const cmy = cm.y - sy + devRev2.translateY;
     const fCm = transformChildWithFlyAway({ x: cm.x, y: cmy, w: cm.w, h: cm.h }, ccOrigRect, ccFly);
-    ctx.sdf.push({ x: fCm.x, y: fCm.y, w: fCm.w, h: fCm.h, radius: 18 * ccFly.scale, fill: withAlpha(p.surfaceContainer, p.surfaceContainer[3] * ca), glass: 0.55 * ca });
+    ctx.sdf.push({
+      x: fCm.x,
+      y: fCm.y,
+      w: fCm.w,
+      h: fCm.h,
+      radius: 18 * ccFly.scale,
+      borderWidth: 1.0,
+      fill: withAlpha(p.surfaceContainerLowest, (p.mode === 'light' ? 0.84 : 0.86) * ca),
+      stroke: withAlpha(p.outlineVariant, (p.mode === 'light' ? 0.34 : 0.22) * ca),
+      glass: 0,
+    });
     ctx.pushAnimatedIcon(SdfIconId.PhoneOutline, fCm.x + fCm.w * 0.5, fCm.y + fCm.h * 0.5, (bp === 'mobile' ? 40 : 62) * ccFly.scale, withAlpha(p.onSurfaceVariant, ca), 'device-submit');
 
     const cInfoX = fCm.x + fCm.w + (bp === 'mobile' ? 14 : 18) * ccFly.scale;
@@ -388,7 +434,7 @@ export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRe
     const cRowsY = bp === 'mobile' ? fCm.y + fCm.h + 18 * ccFly.scale : cInfoY + 60 * ccFly.scale;
     const openSpecs: readonly [string, string][] = [
       ['Base', 'CodeLinaro QSSI 17.0'],
-      ['Arch', 'arm64-v8a · A/B'],
+      ['Charter', 'AVB 2.0 · Enforcing'],
       ['Graphics', 'Vulkan 1.3 · framefx'],
       ['Status', 'Accepting maintainers'],
     ];
@@ -417,7 +463,6 @@ export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRe
 }
 
 export interface TeamRenderState {
-  readonly repos: readonly RepoEntry[];
   readonly maintainer: TeamMemberSpec;
   readonly maintainerAvatarReady: boolean;
 }
@@ -428,58 +473,16 @@ export function renderTeamSection(ctx: YasvaraRenderContext, state: TeamRenderSt
   const sy = ctx.scrollY;
   const h = ctx.viewportH;
 
-  // 1. Repositories List
-  const reposHdrY = ctx.layout.releases.reposHeaderY - sy;
-  const reposBotScreen = ctx.layout.bounds.releasesEnd - sy;
-  if (reposBotScreen > -40 && reposHdrY < h + 40) {
-    ctx.text.drawText('Repositories', ctx.layout.contentX, reposHdrY, FONT_CARD_TITLE, p.onSurface);
-    const repoLen = state.repos.length;
-    for (let i = 0; i < repoLen; i++) {
-      const repo = state.repos[i];
-      const rr = ctx.layout.releases.repoRows[i];
-      if (!rr) continue;
-      const rry = rr.y - sy;
-      if (rry + rr.h < -20 || rry > h + 20) continue;
-
-      const hover = ctx.getHover(`repo-${i}`);
-      const topR = i === 0 ? 24 : lerp(6, 16, hover);
-      const botR = i === repoLen - 1 ? 24 : lerp(6, 16, hover);
-      ctx.pushInteractiveCorners(
-        `repo-${i}`,
-        rr.x,
-        rry,
-        rr.w,
-        rr.h,
-        topR,
-        topR,
-        botR,
-        botR,
-        lerpRgba(p.surfaceContainerLow, p.surfaceContainerHigh, hover),
-      );
-
-      if (bp === 'mobile') {
-        ctx.text.drawText(repo.name.replace('Yasvara/', ''), rr.x + 18, rry + 14, FONT_MONO_MD, lerpRgba(p.onSurface, p.primary, hover), 'left', rr.w - 64);
-        ctx.text.drawText(repo.role, rr.x + 18, rry + 40, FONT_BODY_SM, p.onSurfaceVariant, 'left', rr.w - 36);
-        ctx.pushAnimatedIcon(SdfIconId.ExternalArrow, rr.x + rr.w - 24, rry + 24, 13, lerpRgba(p.onSurfaceVariant, p.primary, hover), `repo-${i}`);
-      } else {
-        const nameW = Math.min(260, rr.w * 0.28);
-        const midY = rry + (rr.h - 14) * 0.5;
-        ctx.text.drawText(repo.name, rr.x + 22, midY, FONT_MONO_MD, lerpRgba(p.onSurface, p.primary, hover), 'left', nameW);
-        ctx.text.drawText(repo.role, rr.x + 22 + nameW + 16, midY, FONT_BODY_SM, p.onSurfaceVariant, 'left', rr.w - nameW - 170);
-        ctx.text.drawText(repo.branch, rr.x + rr.w - 46, midY + 1, FONT_MONO_SM, p.onSurfaceVariant, 'right');
-        ctx.pushAnimatedIcon(SdfIconId.ExternalArrow, rr.x + rr.w - 24, rry + rr.h * 0.5, 13, lerpRgba(p.onSurfaceVariant, p.primary, hover), `repo-${i}`);
-      }
-    }
-  }
-
-  // 2. Solo Maintainer Card
+  // 1. Solo Maintainer Card
   let teamAvatarScreenRect: Rect | null = null;
   const teamHdrY = ctx.layout.team.headerY - sy;
   const teamCard = ctx.layout.team.card;
   const teamCardY = teamCard.y - sy;
   if (teamCardY + teamCard.h > -60 && teamHdrY < h + 60) {
     ctx.text.drawText('Maintainer', ctx.layout.contentX, teamHdrY, FONT_CARD_TITLE, p.onSurface);
-    ctx.text.drawText('Independent project', ctx.layout.contentX + ctx.layout.contentW, teamHdrY + 4, FONT_BODY_SM, p.onSurfaceVariant, 'right');
+    if (bp !== 'mobile') {
+      ctx.text.drawText('Independent project', ctx.layout.contentX + ctx.layout.contentW, teamHdrY + 4, FONT_BODY_SM, p.onSurfaceVariant, 'right');
+    }
 
     const teamHover = ctx.getHover('team-github');
     ctx.pushInteractivePill(

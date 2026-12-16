@@ -289,6 +289,7 @@ export function attachStartupOverlay(doc: Document): StartupOverlayHandle {
   const barEl = doc.getElementById('yasvara-loader-bar');
   const pctEl = doc.getElementById('yasvara-loader-pct');
   const text = doc.getElementById('yasvara-loader-status');
+  const stepEls = doc.querySelectorAll<HTMLElement>('#yasvara-loader-steps .yv-step');
   const reducedMotion =
     typeof win?.matchMedia === 'function' &&
     win.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -305,6 +306,24 @@ export function attachStartupOverlay(doc: Document): StartupOverlayHandle {
     barEl.style.transition = 'none';
   }
 
+  const stageToStepIndex = (stage: StartupMilestone): number => {
+    switch (stage) {
+      case 'boot':
+      case 'worker':
+        return 0;
+      case 'kernel':
+        return 1;
+      case 'webgl':
+        return 2;
+      case 'shaders':
+      case 'fonts':
+        return 3;
+      case 'ready':
+      case 'error':
+        return 4;
+    }
+  };
+
   const applyVisualState = (state: VisualLoaderState): void => {
     if (!root || disposed) return;
     const frac = Math.max(0.06, Math.min(1, state.exactPercent / 100));
@@ -316,6 +335,13 @@ export function attachStartupOverlay(doc: Document): StartupOverlayHandle {
       text.textContent = state.label;
     }
     root.dataset.stage = state.stage;
+    if (stepEls.length > 0) {
+      const activeIdx = stageToStepIndex(state.stage);
+      const isDone = state.stage === 'ready';
+      for (let i = 0; i < stepEls.length; i++) {
+        stepEls[i].dataset.s = isDone ? 'done' : i < activeIdx ? 'done' : i === activeIdx ? 'active' : 'idle';
+      }
+    }
 
     if (state.shouldDismiss && !dismissed) {
       dismissed = true;
@@ -394,6 +420,7 @@ export function attachStartupOverlay(doc: Document): StartupOverlayHandle {
         return;
       }
     }
+    applyVisualState(tracker.stepVisual(0, reducedMotion));
     ensureLoop();
   };
 

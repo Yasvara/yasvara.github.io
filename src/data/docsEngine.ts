@@ -89,6 +89,8 @@ function blockToPlainText(block: DocBlock): string {
         block.headers.join(' '),
         ...block.rows.map((row) => row.join(' ').replace(/`/g, '')),
       ].join(' ');
+    case 'portal':
+      return block.fallbackText;
   }
 }
 
@@ -270,6 +272,8 @@ function renderBlockHtml(block: DocBlock, codeIndexRef: { n: number }): string {
   </table>
 </div>`;
     }
+    case 'portal':
+      return `<div class="yv-portal-mount" data-portal="${escapeHtml(block.widget)}"><p class="yv-doc-p">${escapeHtml(block.fallbackText)}</p></div>`;
   }
 }
 
@@ -318,11 +322,11 @@ export function renderDocArticleInnerHtml(page: DocPage): string {
     <p class="yv-doc-lead" itemprop="description">${formatInlineRichText(page.summary)}</p>
     <div class="yv-doc-meta">
       <span>${escapeHtml(categoryLabel)}</span>
-      <span aria-hidden="true">·</span>
+      <span class="yv-doc-meta-sep" aria-hidden="true">·</span>
       <span>${escapeHtml(page.readTime)}</span>
-      <span aria-hidden="true">·</span>
+      <span class="yv-doc-meta-sep" aria-hidden="true">·</span>
       <span>Updated <time datetime="${escapeHtml(page.updatedAt)}">${escapeHtml(page.updatedAt)}</time></span>
-      <span aria-hidden="true">·</span>
+      <span class="yv-doc-meta-sep" aria-hidden="true">·</span>
       <a class="yv-doc-source-link notranslate" translate="no" href="${escapeHtml(page.sourceRepo.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(page.sourceRepo.label)}</a>
     </div>
   </header>

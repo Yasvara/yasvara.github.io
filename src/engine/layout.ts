@@ -101,8 +101,12 @@ export type HitTargetKind =
   | 'wp-explore-sticky-toggle'
   | 'wp-explore-compact-tone'
   | 'wp-explore-sticky-backdrop'
+  | 'wp-explore-search'
+  | 'wp-explore-search-clear'
+  | 'wp-explore-saved'
   | 'wp-feed-filter'
   | 'wp-feed-shuffle'
+  | 'wp-feed-fav'
   | 'wp-feed-card'
   | 'wp-engine'
   | 'wp-inspector-tab'
@@ -284,8 +288,13 @@ export interface WallpaperSliderLayout {
 export interface WallpaperExploreLayout {
   readonly sectionTop: number;
   readonly sectionEnd: number;
+  readonly filtersOpen: boolean;
   readonly modeBar: Rect;
   readonly modeTabs: readonly Rect[];
+  readonly searchBar: Rect | null;
+  readonly searchClearBtn: Rect | null;
+  readonly filterToggleBtn: Rect;
+  readonly savedToggleBtn: Rect;
   readonly toneBar: Rect;
   readonly toneTabs: readonly Rect[];
   readonly shuffleBtn: Rect;
@@ -295,6 +304,7 @@ export interface WallpaperExploreLayout {
   readonly statusRowY: number;
   readonly columns: number;
   readonly cards: readonly Rect[];
+  readonly cardFavBtns: readonly Rect[];
   readonly autoScrollHintY: number;
 }
 
@@ -432,7 +442,7 @@ export function getBreakpoint(width: number): Breakpoint {
 export function computePageLayout(
   width: number,
   height: number,
-  repoCount: number,
+  _repoCount: number,
   activeTab: PageTab = 'home',
   searchFiltering = false,
   searchResultCount = 0,
@@ -440,6 +450,7 @@ export function computePageLayout(
   wpViewMode: WallpaperViewMode = 'explore',
   wpFeedCount = WALLPAPER_FEED_INITIAL_COUNT,
   wpThemePage = 0,
+  wpExploreFiltersOpen = false,
 ): PageLayout {
   const w = Math.max(320, width);
   const h = Math.max(540, height);
@@ -730,7 +741,7 @@ export function computePageLayout(
   // Clean editorial page header for Features / Devices / Wallpapers / Team tabs
   const pageHeaderTitleY = topSafe + (bp === 'mobile' ? 8 : 28);
   const pageHeaderSubtitleY = pageHeaderTitleY + (bp === 'mobile' ? 34 : 46);
-  const pageHeaderEndY = pageHeaderSubtitleY + (bp === 'mobile' ? 26 : 40);
+  const pageHeaderEndY = pageHeaderSubtitleY + (bp === 'mobile' ? 44 : 40);
   const pageHeader: PageHeaderLayout = {
     titleY: pageHeaderTitleY,
     subtitleY: pageHeaderSubtitleY,
@@ -923,13 +934,13 @@ export function computePageLayout(
   const securityEnd = curY + 36;
 
   // ---- Devices Tab: Top Source Manifest + Supported Devices Roster (with Hardware Mockups) + Lepas Table ----
-  const releasesStart = activeTab === 'devices' ? pageHeaderEndY + 14 : securityEnd + 72;
+  const releasesStart = activeTab === 'devices' ? pageHeaderEndY + (bp === 'desktop' ? 6 : 14) : securityEnd + 72;
   const releasesHeaderY = releasesStart;
-  const releaseCardY = releasesStart + 36;
-  const releaseCardH = bp === 'mobile' ? 236 : 154;
+  const releaseCardY = releasesStart + (bp === 'desktop' ? 30 : 36);
+  const releaseCardH = bp === 'mobile' ? 236 : bp === 'desktop' ? 144 : 154;
   const releaseCard: Rect = { x: contentX, y: releaseCardY, w: contentW, h: releaseCardH };
 
-  const btnY = bp === 'mobile' ? releaseCardY + 122 : releaseCardY + 88;
+  const btnY = bp === 'mobile' ? releaseCardY + 122 : bp === 'desktop' ? releaseCardY + 80 : releaseCardY + 88;
   const downloadBtn: Rect = {
     x: contentX + (bp === 'mobile' ? 18 : 26),
     y: btnY,
@@ -941,8 +952,8 @@ export function computePageLayout(
       ? { x: contentX + 18, y: btnY + 44 + 3, w: contentW - 36, h: 44 }
       : { x: downloadBtn.x + downloadBtn.w + 3, y: btnY, w: 176, h: 44 };
 
-  const devicesHeaderY = releaseCardY + releaseCardH + 40;
-  const devicesGridY = devicesHeaderY + 38;
+  const devicesHeaderY = releaseCardY + releaseCardH + (bp === 'desktop' ? 26 : 40);
+  const devicesGridY = devicesHeaderY + (bp === 'desktop' ? 32 : 38);
   let deviceCard: Rect;
   let deviceMockupRect: Rect;
   let deviceDownloadBtn: Rect;
@@ -955,9 +966,9 @@ export function computePageLayout(
     const gap = 18;
     const primaryW = Math.round((contentW - gap) * 0.58);
     const secondaryW = contentW - gap - primaryW;
-    const cardH = 312;
+    const cardH = 294;
     deviceCard = { x: contentX, y: devicesGridY, w: primaryW, h: cardH };
-    deviceMockupRect = { x: deviceCard.x + 18, y: deviceCard.y + 18, w: 168, h: cardH - 36 };
+    deviceMockupRect = { x: deviceCard.x + 18, y: deviceCard.y + 18, w: 164, h: cardH - 36 };
     const infoX = deviceMockupRect.x + deviceMockupRect.w + 22;
     const infoW = deviceCard.x + deviceCard.w - infoX - 22;
     const halfBtn = Math.floor((infoW - 3) / 2);
@@ -1007,7 +1018,7 @@ export function computePageLayout(
   const lepasTableRect: Rect = { x: contentX, y: devicesGridEndY, w: contentW, h: 0 };
   const lepasEndY = devicesGridEndY;
 
-  // ---- Team Tab: Solo Maintainer Dynamic GitHub Card + Core Repositories ----
+  // ---- Team Tab: Solo Maintainer Dynamic GitHub Card ----
   const teamHeaderY = activeTab === 'team' ? pageHeaderEndY + 14 : lepasEndY + 44;
   const teamCardY = teamHeaderY + 42;
   const teamCardH = bp === 'mobile' ? 228 : 120;
@@ -1084,22 +1095,15 @@ export function computePageLayout(
   }
   const creditsEndY = creditCurY + 24;
 
-  const reposHeaderY = creditsEndY + 32;
+  // Repositories list intentionally excluded from Team so the page stays focused on Maintainer, Support, and Credits.
+  const reposHeaderY = creditsEndY;
   const repoRows: Rect[] = [];
-  let ry = reposHeaderY + 38;
-  const repoRowH = bp === 'mobile' ? 76 : 60;
-  const repoGap = 3; // Android 17 M3 Expressive Grouped List Card seam
-  const safeRepoCount = Math.max(1, repoCount);
-  for (let i = 0; i < safeRepoCount; i++) {
-    repoRows.push({ x: contentX, y: ry, w: contentW, h: repoRowH });
-    ry += repoRowH + (i < safeRepoCount - 1 ? repoGap : 0);
-  }
-  const releasesEnd = ry + 32;
+  const releasesEnd = creditsEndY;
 
   // ---- Wallpapers Tab: Unified Explore Endless Grid + Studio Editor Mode Switcher ----
-  const wpSectionTop = pageHeaderEndY + (bp === 'mobile' ? 14 : 6);
-  const wpModeBarH = bp === 'mobile' ? 42 : 40;
-  const wpModeBarW = bp === 'mobile' ? contentW : 212;
+  const wpSectionTop = pageHeaderEndY + (bp === 'mobile' ? 10 : 6);
+  const wpModeBarH = bp === 'mobile' ? 38 : 40;
+  const wpModeBarW = bp === 'mobile' ? contentW : bp === 'desktop' ? 204 : 176;
   const wpModeBar: Rect = { x: contentX, y: wpSectionTop, w: wpModeBarW, h: wpModeBarH };
   const wpModePad = 4;
   const wpModeInnerW = wpModeBarW - wpModePad * 2;
@@ -1112,7 +1116,7 @@ export function computePageLayout(
     h: wpModeBarH - wpModePad * 2,
   }));
 
-  // Explore Toolbar: Tone Switcher (Auto | Dark | Light) + Shuffle + 12 Family Chips + Circular Colorway Swatch Rail
+  // Explore Toolbar: Compact Single/Dual Row by Default + Expandable 17-Family & Colorway Drawer
   const buildSegmentedInBar = (bar: Rect, count: number, pad = 3): Rect[] => {
     const innerW = bar.w - pad * 2;
     const tabW = Math.floor(innerW / count);
@@ -1126,6 +1130,10 @@ export function computePageLayout(
 
   const filterCount = WALLPAPER_FEED_FILTERS.length;
   const explorePalCount = WALLPAPER_EXPLORE_PALETTES.length;
+  let wpExploreSearchBar: Rect | null = null;
+  let wpExploreSearchClear: Rect | null = null;
+  let wpFilterToggleBtn: Rect;
+  let wpExploreSavedBtn: Rect;
   let wpToneBar: Rect;
   let wpToneTabs: Rect[];
   let wpShuffleBtn: Rect;
@@ -1136,17 +1144,24 @@ export function computePageLayout(
   let wpGridStartY: number;
 
   if (bp === 'mobile') {
-    const actionY = wpSectionTop + wpModeBarH + 10;
-    const shuffleW = 96;
-    const toneW = contentW - shuffleW - 8;
-    wpToneBar = { x: contentX, y: actionY, w: toneW, h: 36 };
+    const actionY = wpSectionTop + wpModeBarH + 8;
+    const actionH = 38;
+    const gap = 6;
+    const shuffleW = 82;
+    const savedW = 74;
+    const toggleW = Math.max(120, contentW - shuffleW - savedW - gap * 2);
+    wpFilterToggleBtn = { x: contentX, y: actionY, w: toggleW, h: actionH };
+    wpExploreSavedBtn = { x: wpFilterToggleBtn.x + wpFilterToggleBtn.w + gap, y: actionY, w: savedW, h: actionH };
+    wpShuffleBtn = { x: contentX + contentW - shuffleW, y: actionY, w: shuffleW, h: actionH };
+
+    const toneY = actionY + actionH + 8;
+    wpToneBar = { x: contentX, y: toneY, w: contentW, h: 36 };
     wpToneTabs = buildSegmentedInBar(wpToneBar, WALLPAPER_TONE_MODES.length, 3);
-    wpShuffleBtn = { x: contentX + contentW - shuffleW, y: actionY, w: shuffleW, h: 36 };
 
     const filterCols = 4;
     const filterGap = 6;
     const filterH = 34;
-    const filterStartY = actionY + 36 + 10;
+    const filterStartY = toneY + 36 + 8;
     const filterW = Math.floor((contentW - filterGap * (filterCols - 1)) / filterCols);
     wpFilterChips = WALLPAPER_FEED_FILTERS.map((_, idx) => {
       const col = idx % filterCols;
@@ -1161,7 +1176,7 @@ export function computePageLayout(
     const filterRows = Math.ceil(filterCount / filterCols);
     const filterBottom = filterStartY + filterRows * filterH + (filterRows - 1) * filterGap;
 
-    wpPaletteBar = { x: contentX, y: filterBottom + 10, w: contentW, h: 46 };
+    wpPaletteBar = { x: contentX, y: filterBottom + 8, w: contentW, h: 44 };
     const dotSize = 24;
     const dotPadX = 10;
     const availDotW = wpPaletteBar.w - dotPadX * 2;
@@ -1173,16 +1188,42 @@ export function computePageLayout(
       h: dotSize,
     }));
 
-    wpExploreStatusY = wpPaletteBar.y + wpPaletteBar.h + 12;
+    const toolbarBottomY = wpExploreFiltersOpen ? wpPaletteBar.y + wpPaletteBar.h : actionY + actionH;
+    wpExploreStatusY = toolbarBottomY + 12;
     wpGridStartY = wpExploreStatusY + 22;
   } else {
-    const shuffleW = 108;
-    const toneW = 186;
-    wpShuffleBtn = { x: contentX + contentW - shuffleW, y: wpSectionTop, w: shuffleW, h: wpModeBarH };
-    wpToneBar = { x: wpShuffleBtn.x - 10 - toneW, y: wpSectionTop, w: toneW, h: wpModeBarH };
-    wpToneTabs = buildSegmentedInBar(wpToneBar, WALLPAPER_TONE_MODES.length, 3);
+    const gap = 8;
+    const shuffleW = bp === 'desktop' ? 104 : 88;
+    const toneW = bp === 'desktop' ? 176 : 148;
+    const savedW = bp === 'desktop' ? 94 : 78;
+    const toggleW = bp === 'desktop' ? 112 : 96;
 
-    const filterCols = bp === 'desktop' ? 8 : 5;
+    wpShuffleBtn = { x: contentX + contentW - shuffleW, y: wpSectionTop, w: shuffleW, h: wpModeBarH };
+    wpToneBar = { x: wpShuffleBtn.x - gap - toneW, y: wpSectionTop, w: toneW, h: wpModeBarH };
+    wpToneTabs = buildSegmentedInBar(wpToneBar, WALLPAPER_TONE_MODES.length, 3);
+    wpExploreSavedBtn = { x: wpToneBar.x - gap - savedW, y: wpSectionTop, w: savedW, h: wpModeBarH };
+    wpFilterToggleBtn = { x: wpExploreSavedBtn.x - gap - toggleW, y: wpSectionTop, w: toggleW, h: wpModeBarH };
+
+    const midLeft = wpModeBar.x + wpModeBar.w + 10;
+    const midRight = wpFilterToggleBtn.x - gap;
+    const midSpan = Math.max(0, midRight - midLeft);
+    const searchW = Math.min(bp === 'desktop' ? 280 : 210, midSpan);
+    if (searchW >= 120) {
+      wpExploreSearchBar = {
+        x: midRight - searchW,
+        y: wpSectionTop,
+        w: searchW,
+        h: wpModeBarH,
+      };
+      wpExploreSearchClear = {
+        x: wpExploreSearchBar.x + wpExploreSearchBar.w - 30,
+        y: wpExploreSearchBar.y + Math.round((wpModeBarH - 24) * 0.5),
+        w: 24,
+        h: 24,
+      };
+    }
+
+    const filterCols = bp === 'desktop' ? 9 : 6;
     const filterGap = bp === 'desktop' ? 6 : 5;
     const filterRowGap = bp === 'desktop' ? 7 : 5;
     const filterH = bp === 'desktop' ? 34 : 31;
@@ -1212,7 +1253,8 @@ export function computePageLayout(
       h: dotSize,
     }));
 
-    wpExploreStatusY = wpPaletteBar.y + wpPaletteBar.h + 14;
+    const toolbarBottomY = wpExploreFiltersOpen ? wpPaletteBar.y + wpPaletteBar.h : wpSectionTop + wpModeBarH;
+    wpExploreStatusY = toolbarBottomY + 14;
     wpGridStartY = wpExploreStatusY + 24;
   }
 
@@ -1220,9 +1262,12 @@ export function computePageLayout(
   const wpExploreGap = bp === 'mobile' ? 12 : 18;
   const wpExploreCardW = Math.floor((contentW - wpExploreGap * (wpExploreCols - 1)) / wpExploreCols);
   const wpExploreCardH = Math.round(wpExploreCardW * (bp === 'mobile' ? 1.56 : 1.5));
-  const safeFeedCount = Math.max(1, wpFeedCount);
+  const safeFeedCount = Math.max(0, wpFeedCount);
   const wpExploreCards: Rect[] = [];
-  let wpExploreGridBottom = wpGridStartY;
+  const wpCardFavBtns: Rect[] = [];
+  const favSize = bp === 'mobile' ? 28 : 30;
+  const favInset = bp === 'mobile' ? 8 : 10;
+  let wpExploreGridBottom = wpGridStartY + (safeFeedCount === 0 ? 180 : 0);
   for (let i = 0; i < safeFeedCount; i++) {
     const col = i % wpExploreCols;
     const row = Math.floor(i / wpExploreCols);
@@ -1231,6 +1276,12 @@ export function computePageLayout(
     const wCard =
       col === wpExploreCols - 1 ? contentW - (wpExploreCardW + wpExploreGap) * col : wpExploreCardW;
     wpExploreCards.push({ x, y, w: wCard, h: wpExploreCardH });
+    wpCardFavBtns.push({
+      x: x + wCard - favInset - favSize,
+      y: y + favInset,
+      w: favSize,
+      h: favSize,
+    });
     wpExploreGridBottom = Math.max(wpExploreGridBottom, y + wpExploreCardH);
   }
   const wpAutoScrollHintY = wpExploreGridBottom + 24;
@@ -1238,8 +1289,13 @@ export function computePageLayout(
   const wallpaperExplore: WallpaperExploreLayout = {
     sectionTop: wpSectionTop,
     sectionEnd: wpExploreSectionEnd,
+    filtersOpen: wpExploreFiltersOpen,
     modeBar: wpModeBar,
     modeTabs: wpModeTabs,
+    searchBar: wpExploreSearchBar,
+    searchClearBtn: wpExploreSearchClear,
+    filterToggleBtn: wpFilterToggleBtn,
+    savedToggleBtn: wpExploreSavedBtn,
     toneBar: wpToneBar,
     toneTabs: wpToneTabs,
     shuffleBtn: wpShuffleBtn,
@@ -1249,6 +1305,7 @@ export function computePageLayout(
     statusRowY: wpExploreStatusY,
     columns: wpExploreCols,
     cards: wpExploreCards,
+    cardFavBtns: wpCardFavBtns,
     autoScrollHintY: wpAutoScrollHintY,
   };
 
@@ -1312,7 +1369,7 @@ export function computePageLayout(
   const wpInnerW = wpDockW - wpDockPad * 2;
   let wpCy = wpDockY + wpDockPad;
 
-  // 1. 13-Family Engine Selector Grid (3 compact rows × 5 cols desktop/tablet, 4 cols mobile)
+  // 1. 15-Family Engine Selector Grid (3 exact rows × 5 cols desktop/tablet, 4 cols mobile)
   const wpEngCols = bp === 'mobile' ? 4 : 5;
   const wpEngRows = Math.ceil(WALLPAPER_ENGINES.length / wpEngCols);
   const wpEngH = bp === 'mobile' ? 32 : 25;
@@ -1632,7 +1689,7 @@ export function computePageLayout(
       contentBottomY = (wpViewMode === 'explore' ? wpExploreSectionEnd : wpSectionEnd) + 16;
       break;
     case 'team':
-      contentBottomY = releasesEnd + 28;
+      contentBottomY = creditsEndY + 32;
       break;
   }
   const footerStart = isHomeFullPage ? h - footerH : Math.max(h - footerH - 24, contentBottomY);
@@ -1904,7 +1961,7 @@ export function computePageLayout(
 
 export function buildHitTargets(
   layout: PageLayout,
-  repos: readonly { readonly url: string }[],
+  _repos: readonly { readonly url: string }[],
   modalOpen: boolean,
   glassMenuOpen = false,
   deviceDownloadOpen = false,
@@ -2200,15 +2257,49 @@ export function buildHitTargets(
     }
 
     if (wpViewMode === 'explore') {
-      for (let i = 0; i < we.toneTabs.length; i++) {
+      if (we.searchBar) {
         targets.push({
-          id: `wp-explore-tone-${i}`,
-          kind: 'wp-explore-tone',
-          rect: we.toneTabs[i],
+          id: 'wp-explore-search',
+          kind: 'wp-explore-search',
+          rect: we.searchBar,
           fixed: false,
-          index: i,
           cursor: 'pointer',
         });
+      }
+      if (we.searchClearBtn) {
+        targets.push({
+          id: 'wp-explore-search-clear',
+          kind: 'wp-explore-search-clear',
+          rect: we.searchClearBtn,
+          fixed: false,
+          cursor: 'pointer',
+        });
+      }
+      targets.push({
+        id: 'wp-explore-sticky-toggle',
+        kind: 'wp-explore-sticky-toggle',
+        rect: we.filterToggleBtn,
+        fixed: false,
+        cursor: 'pointer',
+      });
+      targets.push({
+        id: 'wp-explore-saved',
+        kind: 'wp-explore-saved',
+        rect: we.savedToggleBtn,
+        fixed: false,
+        cursor: 'pointer',
+      });
+      if (layout.breakpoint !== 'mobile' || we.filtersOpen) {
+        for (let i = 0; i < we.toneTabs.length; i++) {
+          targets.push({
+            id: `wp-explore-tone-${i}`,
+            kind: 'wp-explore-tone',
+            rect: we.toneTabs[i],
+            fixed: false,
+            index: i,
+            cursor: 'pointer',
+          });
+        }
       }
       targets.push({
         id: 'wp-feed-shuffle',
@@ -2217,31 +2308,44 @@ export function buildHitTargets(
         fixed: false,
         cursor: 'pointer',
       });
-      for (let i = 0; i < we.filterChips.length; i++) {
-        targets.push({
-          id: `wp-feed-filter-${i}`,
-          kind: 'wp-feed-filter',
-          rect: we.filterChips[i],
-          fixed: false,
-          index: i,
-          cursor: 'pointer',
-        });
-      }
-      for (let i = 0; i < we.paletteDots.length; i++) {
-        targets.push({
-          id: `wp-explore-palette-${i}`,
-          kind: 'wp-explore-palette',
-          rect: we.paletteDots[i],
-          fixed: false,
-          index: i,
-          cursor: 'pointer',
-        });
+      if (we.filtersOpen) {
+        for (let i = 0; i < we.filterChips.length; i++) {
+          targets.push({
+            id: `wp-feed-filter-${i}`,
+            kind: 'wp-feed-filter',
+            rect: we.filterChips[i],
+            fixed: false,
+            index: i,
+            cursor: 'pointer',
+          });
+        }
+        for (let i = 0; i < we.paletteDots.length; i++) {
+          targets.push({
+            id: `wp-explore-palette-${i}`,
+            kind: 'wp-explore-palette',
+            rect: we.paletteDots[i],
+            fixed: false,
+            index: i,
+            cursor: 'pointer',
+          });
+        }
       }
       for (let i = 0; i < we.cards.length; i++) {
         targets.push({
           id: `wp-feed-card-${i}`,
           kind: 'wp-feed-card',
           rect: we.cards[i],
+          fixed: false,
+          index: i,
+          cursor: 'pointer',
+        });
+      }
+      // Favorite buttons sit ON TOP of cards' top-right corners; register AFTER cards so reverse-order WASM SIMD hit test wins
+      for (let i = 0; i < we.cardFavBtns.length; i++) {
+        targets.push({
+          id: `wp-feed-fav-${i}`,
+          kind: 'wp-feed-fav',
+          rect: we.cardFavBtns[i],
           fixed: false,
           index: i,
           cursor: 'pointer',
@@ -2511,17 +2615,6 @@ export function buildHitTargets(
         cursor: 'pointer',
       });
     }
-    for (let i = 0; i < layout.releases.repoRows.length; i++) {
-      targets.push({
-        id: `repo-${i}`,
-        kind: 'repo-row',
-        rect: layout.releases.repoRows[i],
-        fixed: false,
-        index: i,
-        url: repos[i]?.url ?? 'https://github.com/Yasvara',
-        cursor: 'pointer',
-      });
-    }
   }
   if (layout.activeTab === 'features') {
     targets.push({
@@ -2631,9 +2724,10 @@ export function computeWallpaperExploreStickyState(
   const pinned = scrollY > pinScrollY + 0.5;
   const dockProgress = Math.max(0, Math.min(1, (scrollY - (pinScrollY - 24)) / 36));
   const offsetY = Math.max(-scrollY, stickyTopY - we.sectionTop);
+  const filtersVisible = we.filtersOpen && !collapsed;
 
   if (bp === 'mobile') {
-    if (pinned && collapsed) {
+    if (pinned && !filtersVisible) {
       const dockH = 48;
       const dockRect: Rect = { x: layout.contentX, y: stickyTopY, w: layout.contentW, h: dockH };
       const pad = 5;
@@ -2663,23 +2757,33 @@ export function computeWallpaperExploreStickyState(
     const padY = 10;
     const doneBtnH = 34;
     const doneBtnGap = 10;
-    const toolbarBottom = we.paletteBar.y + we.paletteBar.h;
-    const toolbarH = toolbarBottom - we.sectionTop + (pinned ? doneBtnGap + doneBtnH : 0);
+    const toolbarBottom = filtersVisible
+      ? we.paletteBar.y + we.paletteBar.h
+      : we.filterToggleBtn.y + we.filterToggleBtn.h;
+    const toolbarH = toolbarBottom - we.sectionTop + (pinned && filtersVisible ? doneBtnGap + doneBtnH : 0);
     const dockRect: Rect = {
       x: Math.max(8, layout.contentX - padX),
       y: we.sectionTop + offsetY - padY,
       w: Math.min(layout.width - 16, layout.contentW + padX * 2),
       h: toolbarH + padY * 2,
     };
-    const toggleBtn: Rect = {
-      x: layout.contentX,
-      y: toolbarBottom + offsetY + doneBtnGap,
-      w: layout.contentW,
-      h: doneBtnH,
-    };
+    const toggleBtn: Rect =
+      pinned && filtersVisible
+        ? {
+            x: layout.contentX,
+            y: toolbarBottom + offsetY + doneBtnGap,
+            w: layout.contentW,
+            h: doneBtnH,
+          }
+        : {
+            x: we.filterToggleBtn.x,
+            y: we.filterToggleBtn.y + offsetY,
+            w: we.filterToggleBtn.w,
+            h: we.filterToggleBtn.h,
+          };
     return {
       pinned,
-      collapsed: false,
+      collapsed: !filtersVisible,
       dockProgress,
       offsetY,
       stickyTopY,
@@ -2690,17 +2794,16 @@ export function computeWallpaperExploreStickyState(
     };
   }
 
-  // Desktop & Tablet
+  // Desktop & Tablet: filterToggleBtn occupies its own dedicated non-overlapping Row 1 slot
   const padX = 14;
   const padY = 10;
-  const toggleW = bp === 'desktop' ? 92 : 84;
   const toggleBtn: Rect = {
-    x: we.toneBar.x - 10 - toggleW,
-    y: we.toneBar.y + offsetY,
-    w: toggleW,
-    h: we.toneBar.h,
+    x: we.filterToggleBtn.x,
+    y: we.filterToggleBtn.y + offsetY,
+    w: we.filterToggleBtn.w,
+    h: we.filterToggleBtn.h,
   };
-  const toolbarBottom = pinned && collapsed ? we.modeBar.y + we.modeBar.h : we.paletteBar.y + we.paletteBar.h;
+  const toolbarBottom = filtersVisible ? we.paletteBar.y + we.paletteBar.h : we.modeBar.y + we.modeBar.h;
   const toolbarH = toolbarBottom - we.sectionTop;
   const dockRect: Rect = {
     x: Math.max(12, layout.contentX - padX),
@@ -2710,7 +2813,7 @@ export function computeWallpaperExploreStickyState(
   };
   return {
     pinned,
-    collapsed: pinned && collapsed,
+    collapsed: !filtersVisible,
     dockProgress,
     offsetY,
     stickyTopY,
@@ -2808,28 +2911,56 @@ export function hitTestLayout(
             cursor: 'pointer',
           };
         }
+        const rowToggleR = shiftY(we.filterToggleBtn);
+        if (pointInRect(clientX, clientY, rowToggleR)) {
+          return {
+            id: 'wp-explore-sticky-toggle',
+            kind: 'wp-explore-sticky-toggle',
+            rect: rowToggleR,
+            fixed: true,
+            cursor: 'pointer',
+          };
+        }
         for (let i = 0; i < we.modeTabs.length; i++) {
           const r = shiftY(we.modeTabs[i]);
           if (pointInRect(clientX, clientY, r)) {
             return { id: `wp-view-mode-${i}`, kind: 'wp-view-mode', rect: r, fixed: true, index: i, cursor: 'pointer' };
           }
         }
-        for (let i = 0; i < we.toneTabs.length; i++) {
-          const r = shiftY(we.toneTabs[i]);
-          if (pointInRect(clientX, clientY, r)) {
-            return {
-              id: `wp-explore-tone-${i}`,
-              kind: 'wp-explore-tone',
-              rect: r,
-              fixed: true,
-              index: i,
-              cursor: 'pointer',
-            };
+        if (layout.breakpoint !== 'mobile' || !sticky.collapsed) {
+          for (let i = 0; i < we.toneTabs.length; i++) {
+            const r = shiftY(we.toneTabs[i]);
+            if (pointInRect(clientX, clientY, r)) {
+              return {
+                id: `wp-explore-tone-${i}`,
+                kind: 'wp-explore-tone',
+                rect: r,
+                fixed: true,
+                index: i,
+                cursor: 'pointer',
+              };
+            }
           }
         }
         const shR = shiftY(we.shuffleBtn);
         if (pointInRect(clientX, clientY, shR)) {
           return { id: 'wp-feed-shuffle', kind: 'wp-feed-shuffle', rect: shR, fixed: true, cursor: 'pointer' };
+        }
+        const savR = shiftY(we.savedToggleBtn);
+        if (pointInRect(clientX, clientY, savR)) {
+          return { id: 'wp-explore-saved', kind: 'wp-explore-saved', rect: savR, fixed: true, cursor: 'pointer' };
+        }
+        if (we.searchClearBtn) {
+          const cr = shiftY(we.searchClearBtn);
+          if (pointInRect(clientX, clientY, cr)) {
+            return { id: 'wp-explore-search-clear', kind: 'wp-explore-search-clear', rect: cr, fixed: true, cursor: 'pointer' };
+          }
+        }
+        if (we.searchBar) {
+          const sr = shiftY(we.searchBar);
+          if (pointInRect(clientX, clientY, sr)) {
+            return { id: 'wp-explore-search', kind: 'wp-explore-search', rect: sr, fixed: true, cursor: 'pointer' };
+          }
         }
         if (!sticky.collapsed) {
           for (let i = 0; i < we.filterChips.length; i++) {

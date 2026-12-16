@@ -88,7 +88,7 @@ export const FOUNDER_PROFILE: TeamMemberSpec = {
   login: 'IRedDragonICY',
   name: 'Mohammad Farid Hendianto',
   role: 'Founder & Maintainer',
-  summary: 'Architecting Yasvara AOSP, framefx Vulkan graphics, and Rust Android core.',
+  summary: 'Creator and maintainer of Yasvara AOSP, framefx Vulkan, and the Rust system core.',
   profileUrl: 'https://github.com/IRedDragonICY',
   avatarUrl: 'https://avatars.githubusercontent.com/IRedDragonICY?size=256',
 } as const;
@@ -405,7 +405,7 @@ export const NAV_ITEMS: readonly NavItemSpec[] = [
     path: '/team/',
     title: 'Team & Credits — Yasvara AOSP (@IRedDragonICY)',
     description:
-      'Independent maintainer Mohammad Farid Hendianto (@IRedDragonICY), community support, ecosystem credits, and official repositories.',
+      'Independent maintainer Mohammad Farid Hendianto (@IRedDragonICY), sponsorship links, and upstream open-source credits.',
     act: 7,
   },
 ] as const;
@@ -433,7 +433,7 @@ export const HERO_SPEC = {
   kicker: '',
   headline: 'Yasvara AOSP',
   subline:
-    'CodeLinaro QSSI 17.0 custom ROM crafted with Rust system services, framefx Vulkan frame generation, and native 120 FPS unlocking.',
+    'Android 17 custom ROM built on CodeLinaro QSSI 17.0 with native Rust system services, in-process Vulkan frame generation, and 120 FPS unlocking.',
   primaryCta: 'Get Yasvara AOSP',
   secondaryCta: 'GitHub',
 } as const;
@@ -645,21 +645,21 @@ export const FALLBACK_DEVICES: readonly DeviceRelease[] = [
     codename: 'onyx',
     branch: 'yasvara-17.0',
     androidVersion: 'QSSI 17.0 (cp2a)',
-    securityPatch: 'LA.QSSI.17.0.r1',
-    buildType: 'user',
-    buildDate: '2026-12-06',
+    securityPatch: '2026-12-05 · LA.QSSI.17.0.r1',
+    buildType: 'user · signed',
+    buildDate: '2026-12-13',
     size: 'A/B CoW · user',
-    installPath: 'yv CoW super flash / Clean Flash',
+    installPath: 'Pulih Recovery · Pasang Live CoW OTA',
     sha256: 'repo init -u https://github.com/Yasvara/android -b yasvara-17.0 --git-lfs',
-    downloadUrl: 'https://github.com/Yasvara/android/releases/tag/yasvara-17.0-onyx-20261206',
+    downloadUrl: 'https://github.com/Yasvara/android/releases/tag/yasvara-17.0-onyx-20261213',
     zipArtifact: {
-      filename: 'yasvara-17.0-20261206-OFFICIAL-onyx.zip',
-      sizeLabel: '2.18 GB',
-      sizeBytes: Math.round(2.18 * 1024 * 1024 * 1024),
-      sha256: '7c4e8a1b93f20d6e4c1a7f98d2b53e04a8c1f6e29b4d70a3e5c82f1b49d6a30e',
-      sideloadCmd: 'adb sideload yasvara-17.0-20261206-OFFICIAL-onyx.zip',
+      filename: 'yasvara-17.0-20261213-OFFICIAL-onyx-VANILLA.zip',
+      sizeLabel: '2.14 GB',
+      sizeBytes: Math.round(2.14 * 1024 * 1024 * 1024),
+      sha256: '4d8f2c91a7e35b06d914e2a8c57f31b60e49d8a2c7f135e90b24a6d8e3c1f704',
+      sideloadCmd: 'adb sideload yasvara-17.0-20261213-OFFICIAL-onyx-VANILLA.zip',
       downloadUrl:
-        'https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261206/yasvara-17.0-20261206-OFFICIAL-onyx.zip',
+        'https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261213/yasvara-17.0-20261213-OFFICIAL-onyx-VANILLA.zip',
     },
     partitionImages: [
       {
@@ -670,7 +670,7 @@ export const FALLBACK_DEVICES: readonly DeviceRelease[] = [
         sizeLabel: '64 MB',
         sizeBytes: 64 * 1024 * 1024,
         fastbootCmd: 'fastboot flash boot boot.img',
-        downloadUrl: 'https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261206/boot.img',
+        downloadUrl: 'https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261213/boot.img',
         cleanFlashDefault: true,
       },
       {
@@ -681,7 +681,7 @@ export const FALLBACK_DEVICES: readonly DeviceRelease[] = [
         sizeLabel: '8 MB',
         sizeBytes: 8 * 1024 * 1024,
         fastbootCmd: 'fastboot flash init_boot init_boot.img',
-        downloadUrl: 'https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261206/init_boot.img',
+        downloadUrl: 'https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261213/init_boot.img',
         cleanFlashDefault: true,
       },
       {
@@ -692,7 +692,7 @@ export const FALLBACK_DEVICES: readonly DeviceRelease[] = [
         sizeLabel: '96 MB',
         sizeBytes: 96 * 1024 * 1024,
         fastbootCmd: 'fastboot flash vendor_boot vendor_boot.img',
-        downloadUrl: 'https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261206/vendor_boot.img',
+        downloadUrl: 'https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261213/vendor_boot.img',
         cleanFlashDefault: true,
       },
       {
@@ -703,18 +703,18 @@ export const FALLBACK_DEVICES: readonly DeviceRelease[] = [
         sizeLabel: '24 MB',
         sizeBytes: 24 * 1024 * 1024,
         fastbootCmd: 'fastboot flash dtbo dtbo.img',
-        downloadUrl: 'https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261206/dtbo.img',
+        downloadUrl: 'https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261213/dtbo.img',
         cleanFlashDefault: true,
       },
       {
         id: 'recovery',
         filename: 'recovery.img',
         partition: 'recovery',
-        role: 'Yasvara AOSP recovery',
+        role: 'Pulih AOSP recovery',
         sizeLabel: '96 MB',
         sizeBytes: 96 * 1024 * 1024,
         fastbootCmd: 'fastboot flash recovery recovery.img',
-        downloadUrl: 'https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261206/recovery.img',
+        downloadUrl: 'https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261213/recovery.img',
         cleanFlashDefault: false,
       },
       {
@@ -725,7 +725,7 @@ export const FALLBACK_DEVICES: readonly DeviceRelease[] = [
         sizeLabel: '8 KB',
         sizeBytes: 8 * 1024,
         fastbootCmd: 'fastboot flash --disable-verity --disable-verification vbmeta vbmeta.img',
-        downloadUrl: 'https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261206/vbmeta.img',
+        downloadUrl: 'https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261213/vbmeta.img',
         cleanFlashDefault: false,
       },
       {
@@ -737,7 +737,7 @@ export const FALLBACK_DEVICES: readonly DeviceRelease[] = [
         sizeBytes: 4 * 1024,
         fastbootCmd: 'fastboot flash vbmeta_system vbmeta_system.img',
         downloadUrl:
-          'https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261206/vbmeta_system.img',
+          'https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261213/vbmeta_system.img',
         cleanFlashDefault: false,
       },
       {
@@ -749,11 +749,16 @@ export const FALLBACK_DEVICES: readonly DeviceRelease[] = [
         sizeBytes: 12 * 1024,
         fastbootCmd: 'fastboot wipe-super super_empty.img',
         downloadUrl:
-          'https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261206/super_empty.img',
+          'https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261213/super_empty.img',
         cleanFlashDefault: false,
       },
     ],
-    changelog: [],
+    changelog: [
+      'Merged December 2026 Android Security Bulletin (2026-12-05) and CodeLinaro LA.QSSI.17.0.r1-12300-qssi.0.',
+      'Upgraded Lapis Vulkan render graph HUD split classifier with zero false splits on UE5 titles.',
+      'Updated MiThermalEngine charging curves for POCO F7 (onyx) 90W PPS stability under 120 FPS load.',
+      'Hardened Akar Ed25519 capability broker mount namespace isolation and Pulih recovery AVB verification.',
+    ],
   },
 ];
 

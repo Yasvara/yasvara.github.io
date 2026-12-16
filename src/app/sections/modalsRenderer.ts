@@ -204,8 +204,7 @@ export function renderDeviceDownloadModal(
       const zip = dev.zipArtifact;
       const cPad = bp === 'mobile' ? 16 : 20;
       ctx.sdf.push({ x: zc.x, y: zc.y, w: zc.w, h: zc.h, radius: 22, borderWidth: 1, fill: p.surfaceContainerLow, stroke: withAlpha(p.outlineVariant, 0.55), glass: 0 });
-      ctx.sdf.push({ x: zc.x + cPad, y: zc.y + 22, w: 8, h: 8, radius: 4, fill: p.primary });
-      ctx.text.drawText('OFFICIAL FULL OTA · A/B CoW', zc.x + cPad + 14, zc.y + 18, FONT_MONO_SM, withAlpha(p.primary, alpha));
+      ctx.text.drawText('Official full OTA · Virtual A/B CoW', zc.x + cPad, zc.y + 18, FONT_MONO_SM, withAlpha(p.primary, alpha));
       ctx.text.drawText(zip.sizeLabel, zc.x + zc.w - cPad, zc.y + 18, { family: 'mono', weight: 700, size: 12 }, withAlpha(p.onSurface, alpha), 'right');
       ctx.text.drawText(zip.filename, zc.x + cPad, zc.y + 44, { family: 'mono', weight: 700, size: bp === 'mobile' ? 12.5 : 14.5 }, withAlpha(p.onSurface, alpha), 'left', zc.w - cPad * 2);
       ctx.text.drawText(`SHA-256 · ${zip.sha256.slice(0, 20)}...${zip.sha256.slice(-12)}`, zc.x + cPad, zc.y + 72, FONT_MONO_SM, withAlpha(p.onSurfaceVariant, alpha), 'left', zc.w - cPad * 2);
@@ -213,7 +212,7 @@ export function renderDeviceDownloadModal(
 
       const zdBtn = dm.zipDownloadBtn;
       const zdHover = ctx.getHover('device-zip-download');
-      ctx.pushInteractiveCorners('device-zip-download', zdBtn.x, zdBtn.y, zdBtn.w, zdBtn.h, lerp(22, 14, zdHover), 7, 7, lerp(22, 14, zdHover), p.primary, undefined, 0, 0, 0.96);
+      ctx.pushInteractiveCorners('device-zip-download', zdBtn.x, zdBtn.y, zdBtn.w, zdBtn.h, lerp(22, 14, zdHover), 7, 7, lerp(22, 14, zdHover), p.primary, undefined, 0, 0, 0.45);
       drawCenteredIconLabel(ctx, zdBtn, 0, SdfIconId.Download, 14, bp === 'mobile' ? 'Download ZIP' : 'Download ROM ZIP', FONT_BTN, withAlpha(p.onPrimary, bodyAlpha), 'device-zip-download', 7);
 
       const zsBtn = dm.zipCopyShaBtn;
@@ -226,7 +225,7 @@ export function renderDeviceDownloadModal(
       ctx.sdf.push({ x: sl.x, y: sl.y, w: sl.w, h: sl.h, radius: 18, borderWidth: 1, fill: p.surfaceContainerLow, stroke: withAlpha(p.outlineVariant, 0.52), glass: 0 });
       const slCopy = dm.zipCopySideloadBtn;
       const slHover = ctx.getHover('device-zip-copy-sideload');
-      ctx.text.drawText('RECOVERY SIDELOAD', sl.x + 16, sl.y + 13, { family: 'mono', weight: 600, size: 10.5 }, withAlpha(p.onSurfaceVariant, bodyAlpha));
+      ctx.text.drawText('Recovery sideload', sl.x + 16, sl.y + 13, { family: 'mono', weight: 600, size: 10.5 }, withAlpha(p.onSurfaceVariant, bodyAlpha));
       ctx.text.drawText(zip.sideloadCmd, sl.x + 16, sl.y + 34, FONT_MONO_SM, withAlpha(p.onSurface, bodyAlpha), 'left', slCopy.x - sl.x - 28);
       ctx.pushInteractivePill('device-zip-copy-sideload', slCopy.x, slCopy.y, slCopy.w, slCopy.h, slCopy.h * 0.5, lerpRgba(p.surfaceContainerHighest, p.primaryContainer, slHover), withAlpha(p.outlineVariant, 0.55), 1, 0);
       const col = withAlpha(lerpRgba(p.onSurface, p.onPrimaryContainer, slHover), bodyAlpha);

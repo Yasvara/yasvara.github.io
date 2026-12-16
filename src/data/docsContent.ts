@@ -1,5 +1,13 @@
+import {
+  DEVICE_BRINGUP_CHARTER,
+  POCO_F7_FEATURE_MATRIX,
+  POCO_F7_HARDWARE_SPECS,
+  ROM_ARCHITECTURE_COMPARISON,
+} from './aospPortalData';
+
 export type DocCategoryId =
   | 'getting-started'
+  | 'releases'
   | 'installation'
   | 'gaming'
   | 'customization'
@@ -40,6 +48,11 @@ export type DocBlock =
       readonly type: 'table';
       readonly headers: readonly string[];
       readonly rows: readonly (readonly string[])[];
+    }
+  | {
+      readonly type: 'portal';
+      readonly widget: 'builds-portal' | 'changelogs-portal';
+      readonly fallbackText: string;
     };
 
 export interface DocSection {
@@ -75,6 +88,7 @@ export interface DocPage {
 
 export const DOC_CATEGORIES: readonly DocCategoryMeta[] = [
   { id: 'getting-started', label: 'Getting Started' },
+  { id: 'releases', label: 'Releases & Device Wiki' },
   { id: 'installation', label: 'Installation & Tooling' },
   { id: 'gaming', label: 'Pentas & framefx' },
   { id: 'customization', label: 'Laras & Visuals' },
@@ -194,6 +208,246 @@ ro.yasvara.build.version=1.0
 ro.yasvara.variant=VANILLA        # or GMS when WITH_GMS=true
 ro.yasvara.releasetype=OFFICIAL   # OFFICIAL | RELEASE | NIGHTLY | SNAPSHOT | EXPERIMENTAL | UNOFFICIAL
 ro.yasvara.base=aosp-17`,
+          },
+        ],
+      },
+    ],
+  },
+  {
+    slug: 'builds-downloads',
+    category: 'releases',
+    navLabel: 'Builds & Verification',
+    title: 'Official Builds, Checksums & Flash Planner',
+    seoTitle: 'Yasvara AOSP Downloads — Signed Builds, SHA-256 Verifier & Flasher',
+    description:
+      'Download signed Yasvara AOSP 17.0 VANILLA and GMS builds for POCO F7 (onyx), verify SHA-256 integrity locally in browser, and generate safe clean or Pasang CoW flash commands.',
+    summary:
+      'Signed Android 17 QSSI 17.0 releases for POCO F7 (`onyx`) with AVB 2.0 / Ed25519 verification, local Web Crypto SHA-256 checking, and deterministic installation sequences.',
+    readTime: 'Interactive',
+    updatedAt: '2026-12-14',
+    sourceRepo: {
+      label: 'Yasvara/android Releases',
+      url: 'https://github.com/Yasvara/android/releases',
+    },
+    keywords: [
+      'downloads',
+      'builds',
+      'official',
+      'vanilla',
+      'gms',
+      'nightly',
+      'sha256',
+      'verify',
+      'checksum',
+      'poco f7',
+      'onyx',
+      'flasher',
+    ],
+    schemaKind: 'TechArticle',
+    sections: [
+      {
+        id: 'official-release-portal',
+        heading: 'Signed Builds, Verifier & Flash Planner',
+        blocks: [
+          {
+            type: 'portal',
+            widget: 'builds-portal',
+            fallbackText:
+              'Official signed Yasvara AOSP 17.0 VANILLA and GMS builds for POCO F7 (onyx), SHA-256 verifier, and interactive installation planner.',
+          },
+        ],
+      },
+      {
+        id: 'variant-guide',
+        heading: 'Choosing VANILLA vs GMS Builds',
+        blocks: [
+          {
+            type: 'table',
+            headers: ['Variant', 'Included Services', 'Best For'],
+            rows: [
+              [
+                '`VANILLA`',
+                'Pure AOSP 17 + Yasvara Rust core, Laras, Pentas, Rekam. No proprietary Google apps.',
+                'Privacy-focused setups, microG users, or custom minimal GApps packages.',
+              ],
+              [
+                '`GMS`',
+                'Minimal curated Google Play Services & Play Store with `50-yasvara.sh` OTA survival.',
+                'Ready-to-use daily driver with banking apps, Play Integrity SSOT, and zero OEM bloat.',
+              ],
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    slug: 'changelogs',
+    category: 'releases',
+    navLabel: 'Changelogs & Security',
+    title: 'Live Git Changelogs & Security Bulletins',
+    seoTitle: 'Yasvara AOSP Live Git Changelogs — Yasvara & Yasvara-Devices',
+    description:
+      'Real-time GitHub commit history and repository activity across every Yasvara and Yasvara-Devices repository, plus Android Security Bulletin tracking.',
+    summary:
+      'Real-time commit feed synchronized directly from `github.com/Yasvara` and `github.com/Yasvara-Devices` with exact git timestamps, active branches, GPG verification, and per-repository history inspection.',
+    readTime: 'Live GitHub',
+    updatedAt: '2026-12-15',
+    sourceRepo: {
+      label: 'Yasvara & Yasvara-Devices',
+      url: 'https://github.com/Yasvara',
+    },
+    keywords: [
+      'changelog',
+      'git log',
+      'github commits',
+      'yasvara-devices',
+      'security patch',
+      'asb',
+      'commits',
+      'updates',
+      'release notes',
+      'framefx',
+      'pasang',
+      'onyx',
+    ],
+    schemaKind: 'TechArticle',
+    sections: [
+      {
+        id: 'commit-feed',
+        heading: 'Verified Subsystem Changes',
+        blocks: [
+          {
+            type: 'portal',
+            widget: 'changelogs-portal',
+            fallbackText:
+              'Filterable Yasvara AOSP commit changelog covering Android Security Bulletin 2026-12-05, framefx 2.4, Pasang Ed25519 OTA, and POCO F7 hardware fixes.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    slug: 'device-wiki-onyx',
+    category: 'releases',
+    navLabel: 'POCO F7 (onyx) Wiki',
+    title: 'POCO F7 (onyx) Device Wiki & Charter',
+    seoTitle: 'POCO F7 (onyx) Device Wiki — Specs, Support Matrix & Charter',
+    description:
+      'Complete LineageOS-grade device wiki for POCO F7 (onyx) on Yasvara AOSP 17.0: Snapdragon 8s Gen 4 specs, verified hardware matrix, and official Device Bringup Charter.',
+    summary:
+      'Hardware dossier, subsystem verification matrix, and official maintainer charter for POCO F7 (`onyx`) running Yasvara AOSP Android 17 (`yasvara-17.0`).',
+    readTime: '4 min read',
+    updatedAt: '2026-12-13',
+    sourceRepo: {
+      label: 'Yasvara/android_device_xiaomi_onyx',
+      url: 'https://github.com/Yasvara',
+    },
+    keywords: [
+      'poco f7',
+      'onyx',
+      'device wiki',
+      'hardware specs',
+      'snapdragon 8s gen 4',
+      'sm8735',
+      'maintainer charter',
+      'bringup',
+    ],
+    schemaKind: 'TechArticle',
+    sections: [
+      {
+        id: 'hardware-specifications',
+        heading: 'Hardware & Platform Dossier',
+        blocks: [
+          {
+            type: 'table',
+            headers: ['Specification', 'Details'],
+            rows: POCO_F7_HARDWARE_SPECS.map((r) => [r.label, r.value]),
+          },
+        ],
+      },
+      {
+        id: 'hardware-support-matrix',
+        heading: 'Verified Hardware Support Matrix',
+        blocks: [
+          {
+            type: 'paragraph',
+            text: 'Every hardware interface on POCO F7 (`onyx`) is validated against SELinux Enforcing policy and Rule 0 zero-idle overhead prior to promoting a build to the `OFFICIAL` channel.',
+          },
+          {
+            type: 'table',
+            headers: ['Component', 'Status', 'Implementation Notes'],
+            rows: POCO_F7_FEATURE_MATRIX.map((r) => [r.component, r.status, r.notes]),
+          },
+        ],
+      },
+      {
+        id: 'device-bringup-charter',
+        heading: 'Official Device Bringup Charter',
+        blocks: [
+          {
+            type: 'paragraph',
+            text: 'Contributors porting Yasvara AOSP to additional Qualcomm QSSI devices must satisfy five engineering standards modeled on disciplined open-source ROM governance:',
+          },
+          {
+            type: 'list',
+            ordered: true,
+            items: DEVICE_BRINGUP_CHARTER.map((c) => ({
+              lead: `${c.requirement}:`,
+              text: c.detail,
+            })),
+          },
+        ],
+      },
+    ],
+  },
+  {
+    slug: 'architecture-comparison',
+    category: 'releases',
+    navLabel: 'Architecture Matrix',
+    title: 'Platform Comparison: AOSP, LineageOS & Yasvara',
+    seoTitle: 'Yasvara AOSP vs LineageOS vs Stock AOSP — Engineering Matrix',
+    description:
+      'Objective engineering comparison of Stock AOSP 17, LineageOS, and Yasvara AOSP 17.0 across native Rust services, AutoFDO/R8, Vulkan framefx, and Virtual A/B CoW OTA.',
+    summary:
+      'Factual breakdown of how Yasvara AOSP diverges from stock Android 17 and traditional custom ROM distributions in compiler optimization, native Rust services, and graphics architecture.',
+    readTime: '3 min read',
+    updatedAt: '2026-12-13',
+    sourceRepo: {
+      label: 'Yasvara/android_vendor_yasvara',
+      url: 'https://github.com/Yasvara/android_vendor_yasvara',
+    },
+    keywords: [
+      'comparison',
+      'lineageos',
+      'stock aosp',
+      'architecture',
+      'rust core',
+      'autofdo',
+      'r8',
+      'framefx',
+    ],
+    schemaKind: 'TechArticle',
+    sections: [
+      {
+        id: 'engineering-matrix',
+        heading: 'Distribution Engineering Matrix',
+        blocks: [
+          {
+            type: 'table',
+            headers: ['Subsystem', 'Stock AOSP 17', 'LineageOS', 'Yasvara AOSP 17.0'],
+            rows: ROM_ARCHITECTURE_COMPARISON.map((r) => [
+              r.capability,
+              r.stockAosp,
+              r.lineageOs,
+              r.yasvaraAosp,
+            ]),
+          },
+          {
+            type: 'callout',
+            tone: 'tip',
+            title: 'Engineering Respect for Upstream',
+            text: 'Yasvara AOSP builds directly on AOSP and CodeLinaro QSSI while adopting disciplined open-source device bringup practices pioneered by LineageOS — replacing legacy Java/C++ middleware with zero-cost Rust services.',
           },
         ],
       },

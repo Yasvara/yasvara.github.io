@@ -80,19 +80,63 @@ export const WALLPAPER_FEED_AUTO_SCROLL_MAX = 400;
  * immediately spotlights Indonesian heritage alongside diverse generative families.
  */
 const SHOWCASE_ALL_ORDER: readonly string[] = [
-  'gen-infinite-dna',
+  'way-garuda-wisnu-3d',
+  'pus-surya-majapahit',
+  'arc-kawah-ijen-bluefire',
   'btk-parang-rusak',
+  'gen-infinite-dna',
+  'pus-borobudur-nirvana-3d',
+  'btk-parang-barong-prada',
   'gen-csg-sculpture',
   'atl-domain-alchemy',
   'gen-turing-coral',
   'sur-dream-portal',
   'arc-raja-ampat',
+  'way-kecak-trance-fire',
+  'pus-ulun-danu-mirror',
+  'btk-tenun-sumba-kuda',
+  'arc-komodo-pink-beach',
+  'way-barong-ket-gold',
+  'pus-keris-naga-emas',
+  'btk-tapis-lampung-gold',
+  'arc-wakatobi-turing-coral',
+  'way-cenderawasih-aurora',
+  'pus-sriwijaya-filigree',
+  'btk-mega-mendung',
+  'arc-padar-tri-bay',
+  'way-reog-ponorogo-peacock',
+  'pus-gamelan-chladni-gold',
+  'btk-lasem-phoenix',
+  'arc-puncak-jaya-glacier',
+  'way-naga-basuki-cosmos',
+  'pus-rumah-gadang-spire',
+  'btk-tujuh-rupa-pekalongan',
+  'arc-derawan-jellyfish',
+  'way-wayang-kulit-kelir',
+  'pus-istana-bale-kambang',
+  'btk-sasirangan-banjar',
+  'arc-danau-kaolin-belitung',
+  'way-legong-prada-fan',
+  'pus-masjid-kudus-terracotta',
+  'btk-sidomukti-keraton',
+  'arc-rinjani-segara-anak',
+  'way-saman-aceh-kinetic',
+  'pus-kotagede-silver',
+  'btk-tenun-dayak-pua',
+  'arc-nusa-penida-kelingking',
+  'way-rangda-eclipse',
+  'btk-gentongan-madura',
+  'arc-lembah-baliem-mist',
+  'btk-sido-luhur-sawut',
+  'arc-banda-neira-spice',
+  'btk-karawo-gorontalo',
+  'arc-hutan-kalimantan-canopy',
+  'btk-kain-besurek',
   'gen-fluid-vortex',
   'gen-nusantara-dna',
   'cel-solar-eclipse',
   'gen-volumetric-world',
   'atl-monolith-cinema',
-  'btk-mega-mendung',
   'gen-wave-caustics',
   'sur-dune-mirage',
   'gen-fractal-manifold',
@@ -129,7 +173,13 @@ const SHOWCASE_ALL_ORDER: readonly string[] = [
   'sur-jade-terrace',
 ];
 
-function getThemesForFilter(filter: WallpaperFeedFilter): readonly WallpaperThemeSpec[] {
+function getThemesForFilter(
+  filter: WallpaperFeedFilter,
+  searchQuery = '',
+  savedOnly = false,
+  savedThemeIds?: ReadonlySet<string>,
+): readonly WallpaperThemeSpec[] {
+  let base: readonly WallpaperThemeSpec[];
   if (filter === 'all') {
     const byId = new Map(WALLPAPER_THEMES.map((t) => [t.id, t]));
     const ordered: WallpaperThemeSpec[] = [];
@@ -140,16 +190,40 @@ function getThemesForFilter(filter: WallpaperFeedFilter): readonly WallpaperThem
     for (const t of WALLPAPER_THEMES) {
       if (!ordered.some((o) => o.id === t.id)) ordered.push(t);
     }
-    return ordered;
+    base = ordered;
+  } else if (filter === 'nusantara') {
+    base = getNusantaraThemes();
+  } else {
+    base = getThemesForEngine(filter);
   }
-  if (filter === 'nusantara') {
-    return getNusantaraThemes();
+
+  let filtered = base;
+  if (savedOnly) {
+    filtered = savedThemeIds && savedThemeIds.size > 0
+      ? filtered.filter((t) => savedThemeIds.has(t.id))
+      : [];
   }
-  return getThemesForEngine(filter);
+
+  const q = searchQuery.trim().toLowerCase();
+  if (q.length > 0) {
+    const tokens = q.split(/\s+/).filter(Boolean);
+    filtered = filtered.filter((t) => {
+      const eng = getWallpaperEngineSpec(t.engine);
+      const hay = `${t.label} ${t.id} ${t.engine} ${eng.label} ${eng.shortLabel} ${t.defaultPalette}`.toLowerCase();
+      return tokens.every((tok) => hay.includes(tok));
+    });
+  }
+
+  return filtered;
 }
 
-export function getStyleCountForFilter(filter: WallpaperFeedFilter): number {
-  return getThemesForFilter(filter).length;
+export function getStyleCountForFilter(
+  filter: WallpaperFeedFilter,
+  searchQuery = '',
+  savedOnly = false,
+  savedThemeIds?: ReadonlySet<string>,
+): number {
+  return getThemesForFilter(filter, searchQuery, savedOnly, savedThemeIds).length;
 }
 
 function buildFeedItem(
@@ -222,9 +296,14 @@ export function createInitialWallpaperFeed(
   count = WALLPAPER_FEED_INITIAL_COUNT,
   paletteFilter: WallpaperExplorePaletteFilter = 'curated',
   toneOverride: WallpaperToneMode = 'auto',
+  searchQuery = '',
+  savedOnly = false,
+  savedThemeIds?: ReadonlySet<string>,
 ): WallpaperFeedItem[] {
-  const pool = getThemesForFilter(filter);
-  const safeCount = Math.max(1, Math.floor(count));
+  const pool = getThemesForFilter(filter, searchQuery, savedOnly, savedThemeIds);
+  if (pool.length === 0) return [];
+  const isConstrained = savedOnly || searchQuery.trim().length > 0;
+  const safeCount = isConstrained ? Math.min(Math.max(1, Math.floor(count)), pool.length) : Math.max(1, Math.floor(count));
   const items: WallpaperFeedItem[] = [];
   const offset = sessionSeed === 0 ? 0 : Math.abs(sessionSeed) % pool.length;
 
@@ -242,21 +321,33 @@ export function appendWallpaperFeedBatch(
   batchSize = WALLPAPER_FEED_BATCH_COUNT,
   paletteFilter: WallpaperExplorePaletteFilter = 'curated',
   toneOverride: WallpaperToneMode = 'auto',
+  searchQuery = '',
+  savedOnly = false,
+  savedThemeIds?: ReadonlySet<string>,
 ): WallpaperFeedItem[] {
-  const pool = getThemesForFilter(filter);
+  const pool = getThemesForFilter(filter, searchQuery, savedOnly, savedThemeIds);
+  if (pool.length === 0) return [...existing];
+  const isConstrained = savedOnly || searchQuery.trim().length > 0;
+  if (isConstrained && existing.length >= pool.length) return [...existing];
+
   const startIdx = existing.length;
-  const safeBatch = Math.max(1, Math.floor(batchSize));
+  const remaining = isConstrained ? Math.max(0, pool.length - existing.length) : Math.max(1, Math.floor(batchSize));
+  const safeBatch = Math.min(Math.max(1, Math.floor(batchSize)), remaining);
+  if (safeBatch <= 0) return [...existing];
   const next: WallpaperFeedItem[] = [...existing];
   const offset = sessionSeed === 0 ? 0 : Math.abs(sessionSeed) % pool.length;
 
-  const dnaThemes = filter === 'all' ? getThemesForEngine('genesis').filter((t) => t.variant === 0 || t.variant === 3 || t.variant === 7) : [];
+  const dnaThemes =
+    filter === 'all' && !isConstrained
+      ? getThemesForEngine('genesis').filter((t) => t.variant === 0 || t.variant === 3 || t.variant === 7)
+      : [];
 
   for (let i = 0; i < safeBatch; i++) {
     const slotIndex = startIdx + i;
     const pass = Math.floor(slotIndex / pool.length);
     let theme = pool[(slotIndex + offset + pass * 3) % pool.length];
     // On deep endless scroll waves in All mode, continually inject fresh Runtime-Compiled DNA topologies
-    if (filter === 'all' && pass >= 1 && dnaThemes.length > 0 && slotIndex % 4 === 0) {
+    if (filter === 'all' && !isConstrained && pass >= 1 && dnaThemes.length > 0 && slotIndex % 4 === 0) {
       theme = dnaThemes[(slotIndex + pass) % dnaThemes.length];
     }
     const item = buildFeedItem(

@@ -9,8 +9,10 @@ import { GENESIS_FAMILY } from './styles/genesis';
 import { GLASS_FAMILY } from './styles/glass';
 import { KINETIC_FAMILY } from './styles/kinetic';
 import { PAPER_FAMILY } from './styles/paper';
+import { PUSAKA_FAMILY } from './styles/pusaka';
 import { SCULPTURE_FAMILY } from './styles/sculpture';
 import { SURREAL_FAMILY } from './styles/surreal';
+import { WAYANG_FAMILY } from './styles/wayang';
 import {
   WallpaperEngineId,
   WallpaperEngineSpec,
@@ -22,6 +24,8 @@ import {
 export const WALLPAPER_FAMILY_PACKS: readonly WallpaperFamilyPack[] = [
   BATIK_FAMILY,
   ARCHIPELAGO_FAMILY,
+  WAYANG_FAMILY,
+  PUSAKA_FAMILY,
   GENESIS_FAMILY,
   ATELIER_FAMILY,
   SURREAL_FAMILY,

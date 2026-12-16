@@ -1,6 +1,7 @@
 import { defineConfig, Plugin } from 'vite';
 import fs from 'node:fs';
 import path from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { DOC_PAGES, DocPage } from './src/data/docsContent';
 import { buildDocSeoJsonLd, renderDocArticleInnerHtml } from './src/data/docsEngine';
 
@@ -36,9 +37,9 @@ const STATIC_ROUTES: readonly StaticRouteMeta[] = [
   {
     slug: 'team',
     path: '/team/',
-    title: 'Team & Source — Yasvara AOSP (@IRedDragonICY)',
+    title: 'Team & Credits — Yasvara AOSP (@IRedDragonICY)',
     description:
-      'Independent solo maintainer Mohammad Farid Hendianto (@IRedDragonICY) and official Yasvara AOSP open-source repositories on GitHub.',
+      'Independent maintainer Mohammad Farid Hendianto (@IRedDragonICY), sponsorship links, and upstream open-source credits.',
   },
 ];
 
@@ -207,9 +208,52 @@ function yasvaraStaticRoutes(): Plugin {
   };
 }
 
+function yasvaraCompressedDataPlugin(): Plugin {
+  let outDir = 'dist';
+  let devCache: { mtimeMs: number; payload: Buffer } | null = null;
+  return {
+    name: 'yasvara-compressed-data',
+    configResolved(config) {
+      outDir = config.build.outDir || 'dist';
+    },
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        if (req.url && req.url.split('?')[0] === '/data/compiled-apps.bin') {
+          const srcJson = path.resolve(process.cwd(), 'public/data/compiled-apps.json');
+          if (fs.existsSync(srcJson)) {
+            const stat = fs.statSync(srcJson);
+            if (!devCache || devCache.mtimeMs !== stat.mtimeMs) {
+              devCache = {
+                mtimeMs: stat.mtimeMs,
+                payload: gzipSync(fs.readFileSync(srcJson), { level: 6 }),
+              };
+            }
+            res.setHeader('Content-Type', 'application/octet-stream');
+            res.setHeader('Cache-Control', 'no-cache');
+            res.end(devCache.payload);
+            return;
+          }
+        }
+        next();
+      });
+    },
+    closeBundle() {
+      const distRoot = path.resolve(process.cwd(), outDir);
+      const distJson = path.join(distRoot, 'data/compiled-apps.json');
+      const distBin = path.join(distRoot, 'data/compiled-apps.bin');
+      if (fs.existsSync(distJson)) {
+        const raw = fs.readFileSync(distJson);
+        const compressed = gzipSync(raw, { level: 9 });
+        fs.writeFileSync(distBin, compressed);
+        fs.unlinkSync(distJson);
+      }
+    },
+  };
+}
+
 export default defineConfig({
   base: '/',
-  plugins: [yasvaraStaticRoutes()],
+  plugins: [yasvaraStaticRoutes(), yasvaraCompressedDataPlugin()],
   server: {
     port: 3000,
     host: '0.0.0.0',

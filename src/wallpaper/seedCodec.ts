@@ -3,6 +3,8 @@ import { WallpaperCodeChar, WallpaperEngineId } from './types';
 export const ENGINE_ORDER: readonly WallpaperEngineId[] = [
   'batik',
   'archipelago',
+  'wayang',
+  'pusaka',
   'atelier',
   'surreal',
   'expressive',
@@ -19,6 +21,8 @@ export const ENGINE_ORDER: readonly WallpaperEngineId[] = [
 const ENGINE_TO_CODE: Record<WallpaperEngineId, WallpaperCodeChar> = {
   batik: 'B',
   archipelago: 'A',
+  wayang: 'W',
+  pusaka: 'U',
   atelier: 'X',
   surreal: 'M',
   expressive: 'E',
@@ -35,6 +39,8 @@ const ENGINE_TO_CODE: Record<WallpaperEngineId, WallpaperCodeChar> = {
 const CODE_TO_ENGINE: Record<string, WallpaperEngineId> = {
   B: 'batik',
   A: 'archipelago',
+  W: 'wayang',
+  U: 'pusaka',
   X: 'atelier',
   M: 'surreal',
   E: 'expressive',
@@ -78,7 +84,7 @@ export function codeCharToEngine(ch: string): WallpaperEngineId | null {
 
 export function encodeSeedCode(engine: WallpaperEngineId, seed: number, variant = 0): string {
   const norm = normalizeWallpaperSeed(seed);
-  const v = Math.max(0, Math.min(9, Math.floor(variant)));
+  const v = Math.max(0, Math.min(99, Math.floor(variant)));
   const hex = norm.toString(16).toUpperCase().padStart(6, '0');
   return `YSV-${engineToCodeChar(engine)}${v}-${hex}`;
 }
@@ -91,17 +97,17 @@ export function decodeSeedCode(
   const cleaned = input.trim().toUpperCase();
   if (!cleaned) return null;
 
-  const v3 = /^(?:YSV-)?([BAXMEPGCRKSLZ])(\d)-([0-9A-F]{1,8})$/.exec(cleaned);
+  const v3 = /^(?:YSV-)?([BAWUXMEPGCRKSLZ])(\d{1,2})-([0-9A-F]{1,8})$/.exec(cleaned);
   if (v3) {
     const eng = codeCharToEngine(v3[1]);
     if (!eng) return null;
     const vRaw = parseInt(v3[2], 10);
-    const variant = Math.max(0, Math.min(9, Number.isFinite(vRaw) ? vRaw : 0));
+    const variant = Math.max(0, Math.min(99, Number.isFinite(vRaw) ? vRaw : 0));
     const seed = parseInt(v3[3], 16) & 0xffffff;
     return { engine: eng, variant, seed };
   }
 
-  const v1 = /^(?:YSV-)?([BAXMEPGCRKSLZ])-([0-9A-F]{1,8})$/.exec(cleaned);
+  const v1 = /^(?:YSV-)?([BAWUXMEPGCRKSLZ])-([0-9A-F]{1,8})$/.exec(cleaned);
   if (v1) {
     const eng = codeCharToEngine(v1[1]);
     if (!eng) return null;

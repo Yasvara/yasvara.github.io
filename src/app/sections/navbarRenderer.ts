@@ -14,6 +14,7 @@ import { FONT_BRAND, FONT_BRAND_SM, FONT_MONO_SM } from '../appTypography';
 
 export interface NavbarRenderState {
   readonly navScrollValue: number;
+  readonly scrollProgress: number;
   readonly seedMorphValues: readonly number[];
   readonly brandBounceValue: number;
   readonly brandRippleActive: boolean;
@@ -27,6 +28,7 @@ export function pushFloatingNavbarShell(ctx: YasvaraRenderContext, state: Navbar
   const nav = ctx.layout.nav;
   const morph = computeNavScrollMorph(state.navScrollValue, nav.compact);
 
+  let pillBounds: { x: number; y: number; w: number; h: number } | null = null;
   if (nav.compact) {
     if (morph.pillAlpha > 0.01) {
       const insetX = 6 * morph.progress;
@@ -35,6 +37,7 @@ export function pushFloatingNavbarShell(ctx: YasvaraRenderContext, state: Navbar
       const py = nav.pill.y + insetY;
       const pw = nav.pill.w - insetX * 2;
       const ph = nav.pill.h - insetY * 2;
+      pillBounds = { x: px, y: py, w: pw, h: ph };
       ctx.sdf.push({
         x: px,
         y: py,
@@ -55,6 +58,7 @@ export function pushFloatingNavbarShell(ctx: YasvaraRenderContext, state: Navbar
     const py = nav.pill.y + morph.heightDeltaPx * 0.5;
     const pw = nav.pill.w - morph.insetPx * 2;
     const ph = nav.pill.h - morph.heightDeltaPx;
+    pillBounds = { x: px, y: py, w: pw, h: ph };
     ctx.sdf.push({
       x: px,
       y: py,
@@ -71,16 +75,43 @@ export function pushFloatingNavbarShell(ctx: YasvaraRenderContext, state: Navbar
     });
   }
 
+  // Razor-thin reading/scroll progress hairline nestled inside the floating navbar's bottom rim
+  if (pillBounds && state.scrollProgress > 0.004 && !ctx.isAnyModalOpen) {
+    const prog = clamp(state.scrollProgress, 0, 1);
+    const padX = Math.min(pillBounds.h * 0.52, pillBounds.w * 0.14);
+    const trackW = Math.max(0, pillBounds.w - padX * 2);
+    const fillW = Math.max(6, trackW * prog);
+    const barY = pillBounds.y + pillBounds.h - 2.4;
+    if (trackW > 24) {
+      ctx.sdf.push({
+        x: pillBounds.x + padX,
+        y: barY,
+        w: trackW,
+        h: 2.0,
+        radius: 1.0,
+        fill: withAlpha(p.outlineVariant, p.mode === 'light' ? 0.24 : 0.2),
+      });
+      ctx.sdf.push({
+        x: pillBounds.x + padX,
+        y: barY,
+        w: fillW,
+        h: 2.0,
+        radius: 1.0,
+        fill: withAlpha(p.primary, 0.88),
+      });
+    }
+  }
+
   if (!nav.compact && nav.items.length > 0) {
     const navBar = ctx.getLiquidBar('desktop-nav');
-    const cap = computeLiquidCapsule(navBar.leadX.value, navBar.trailX.value, 16, 5.5, 160);
-    const dotY = nav.items[0].y + 2 + (5.5 - cap.h) * 0.5;
+    const cap = computeLiquidCapsule(navBar.leadX.value, navBar.trailX.value, 24, 2.2, 160);
+    const underlineY = nav.items[0].y + nav.items[0].h - 4.0;
     ctx.sdf.push({
       x: cap.x,
-      y: dotY,
+      y: underlineY,
       w: cap.w,
-      h: cap.h,
-      radius: cap.h * 0.5,
+      h: Math.min(2.2, cap.h),
+      radius: 1.1,
       fill: p.primary,
     });
 
@@ -93,8 +124,8 @@ export function pushFloatingNavbarShell(ctx: YasvaraRenderContext, state: Navbar
       ctx.text.drawText(
         NAV_ITEMS[i].label,
         r.x + r.w * 0.5,
-        r.y + (r.h - 12) * 0.5 + 2,
-        { family: 'sans', weight: active ? 700 : 500, size: 14 },
+        r.y + (r.h - 14) * 0.5,
+        { family: 'sans', weight: active ? 600 : 500, size: 13.5 },
         col,
         'center',
         r.w - 8,
@@ -321,18 +352,22 @@ export function pushFloatingNavbarControls(ctx: YasvaraRenderContext, state: Nav
   const gt = nav.glassToggle;
   const gHover = ctx.getHover('glass-toggle');
   const gOpenT = clamp(state.glassMenuValue, 0, 1);
-  const gtIdleFill = lerpRgba(p.surfaceContainerHigh, p.surfaceContainerHighest, gHover);
+  const gtIdleFill = lerpRgba(
+    p.mode === 'dark' ? withAlpha(p.surfaceContainerHigh, 0.84) : p.surfaceContainerHigh,
+    p.surfaceContainerHighest,
+    gHover,
+  );
   ctx.pushInteractivePill(
     'glass-toggle',
     gt.x,
     gt.y,
     gt.w,
     gt.h,
-    lerp(14, gt.h * 0.5, Math.max(gHover, gOpenT)),
+    10,
     lerpRgba(gtIdleFill, p.primaryContainer, gOpenT),
-    lerpRgba(withAlpha(p.outlineVariant, 0.45), withAlpha(p.primary, 0.55), gOpenT),
-    lerp(0.8, 1.2, gOpenT),
-    0.96,
+    lerpRgba(withAlpha(p.outlineVariant, p.mode === 'dark' ? 0.34 : 0.44), withAlpha(p.primary, 0.58), gOpenT),
+    1.0,
+    0.34,
   );
   if (nav.compact) {
     ctx.pushAnimatedIcon(
@@ -350,7 +385,7 @@ export function pushFloatingNavbarControls(ctx: YasvaraRenderContext, state: Nav
       SdfIconId.Glass,
       gt.x + 17,
       gt.y + gt.h * 0.5,
-      16,
+      15.5,
       lerpRgba(p.primary, p.onPrimaryContainer, gOpenT),
       'glass-toggle',
       { extraHover: gOpenT * 0.75 },
@@ -375,15 +410,22 @@ export function pushFloatingNavbarControls(ctx: YasvaraRenderContext, state: Nav
     mt.y,
     mt.w,
     mt.h,
-    lerp(14, mt.h * 0.5, mHover),
-    lerpRgba(p.surfaceContainerHigh, p.primaryContainer, mHover),
+    10,
+    lerpRgba(
+      p.mode === 'dark' ? withAlpha(p.surfaceContainerHigh, 0.84) : p.surfaceContainerHigh,
+      p.primaryContainer,
+      mHover,
+    ),
+    withAlpha(p.outlineVariant, p.mode === 'dark' ? 0.34 : 0.42),
+    1.0,
+    0.26,
   );
   const modeHoverShift = mHover * (p.mode === 'dark' ? -0.16 : 0.16);
   ctx.pushAnimatedIcon(
     SdfIconId.SunMoon,
     mt.x + mt.w * 0.5,
     mt.y + mt.h * 0.5,
-    19,
+    18,
     p.primary,
     'mode-toggle',
     { customParam: clamp(state.modeIconValue + modeHoverShift, 0, 1) },

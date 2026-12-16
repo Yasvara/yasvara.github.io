@@ -1,6 +1,8 @@
 export type WallpaperEngineId =
   | 'batik'
   | 'archipelago'
+  | 'wayang'
+  | 'pusaka'
   | 'atelier'
   | 'surreal'
   | 'expressive'
@@ -13,7 +15,22 @@ export type WallpaperEngineId =
   | 'celestial'
   | 'genesis';
 
-export type WallpaperCodeChar = 'B' | 'A' | 'X' | 'M' | 'E' | 'P' | 'G' | 'C' | 'R' | 'K' | 'S' | 'L' | 'Z';
+export type WallpaperCodeChar =
+  | 'B'
+  | 'A'
+  | 'W'
+  | 'U'
+  | 'X'
+  | 'M'
+  | 'E'
+  | 'P'
+  | 'G'
+  | 'C'
+  | 'R'
+  | 'K'
+  | 'S'
+  | 'L'
+  | 'Z';
 
 export type WallpaperPaletteId =
   | 'site'

@@ -16,7 +16,7 @@ import { clamp, lerp } from '../../engine/spring';
 import type { TextStyle } from '../../engine/textEngine';
 import type { HeroTitleDoodleRenderer } from '../../scenes/heroDoodleShader';
 import { drawCenteredIconLabel, YasvaraRenderContext } from '../appContext';
-import { FONT_BTN } from '../appTypography';
+import { FONT_BTN, FONT_MONO_SM } from '../appTypography';
 
 export interface HomeHeroRenderState {
   readonly heroOffsetY: number;
@@ -27,6 +27,7 @@ export interface HomeHeroRenderState {
   readonly aospWidgetState: AospWidgetState;
   readonly rustWidgetValue: number;
   readonly framefxWidgetValue: number;
+  readonly phoneHintAlpha: number;
   readonly kacaSharpTex: WebGLTexture | null;
   readonly kacaBlurTex: WebGLTexture | null;
 }
@@ -61,28 +62,19 @@ export function renderHomeHeroSection(
 
   const heroTitleHover = ctx.getHover('hero-title');
   const heroTitleBounce = clamp(state.heroTitleBounceValue, -0.3, 1.35);
-  const drawCalls =
-    bp === 'mobile'
-      ? 0
-      : state.heroDoodle.render(
-          doodleBounds,
-          headStyle.size,
-          ctx.viewportW,
-          ctx.viewportH,
-          state.heroDoodleState.spinAngle,
-          state.heroDoodleState.wavePhase,
-          state.heroDoodleMorphValue,
-          heroTitleHover,
-          state.heroDoodleState.pulseAge,
-          state.heroDoodleState.pulseOriginX,
-          state.heroDoodleState.pulseOriginY,
-          state.heroDoodleState.cursorNormX,
-          state.heroDoodleState.cursorNormY,
-          p,
-          ctx.kacaArchetype,
-          state.kacaSharpTex,
-          state.kacaBlurTex,
-        );
+  const drawCalls = 0;
+
+  if (bp !== 'mobile') {
+    ctx.text.drawText(
+      'Android 17  ·  CodeLinaro QSSI 17.0  ·  ASB 2026-12-05',
+      hx + 2,
+      headY - 22,
+      FONT_MONO_SM,
+      withAlpha(p.onSurfaceVariant, 0.86),
+      'left',
+      hl.w,
+    );
+  }
 
   ctx.drawYasvaraWordmark(
     hx,
@@ -111,8 +103,8 @@ export function renderHomeHeroSection(
   // M3 Expressive CTA Group (clean individual pills on mobile, connected seam on desktop/tablet)
   const pCta = ctx.layout.hero.primaryCta;
   const h1 = ctx.getHover('hero-download');
-  const pOuter = bp === 'mobile' ? 16 : lerp(pCta.h * 0.5, 16, h1);
-  const pInner = bp === 'mobile' ? 16 : lerp(8, 16, h1);
+  const pOuter = bp === 'mobile' ? 14 : lerp(18, 14, h1);
+  const pInner = bp === 'mobile' ? 14 : lerp(7, 12, h1);
   ctx.pushInteractiveCorners(
     'hero-download',
     pCta.x,
@@ -127,7 +119,7 @@ export function renderHomeHeroSection(
     undefined,
     0,
     0,
-    1.0,
+    0.42,
   );
   drawCenteredIconLabel(
     ctx,
@@ -144,8 +136,8 @@ export function renderHomeHeroSection(
 
   const sCta = ctx.layout.hero.secondaryCta;
   const h2 = ctx.getHover('hero-github');
-  const sOuter = bp === 'mobile' ? 16 : lerp(sCta.h * 0.5, 16, h2);
-  const sInner = bp === 'mobile' ? 16 : lerp(8, 16, h2);
+  const sOuter = bp === 'mobile' ? 14 : lerp(18, 14, h2);
+  const sInner = bp === 'mobile' ? 14 : lerp(7, 12, h2);
   ctx.pushInteractiveCorners(
     'hero-github',
     sCta.x,
@@ -250,8 +242,8 @@ export function renderHomeHeroSection(
         h: wellSize,
         radius: lerp(11, wellSize * 0.5, tile.activeVal),
         fill: isOn ? p.primary : p.surfaceContainerHighest,
-        glass: isOn ? 0 : 0.64,
-        thickGlass: isOn ? 0.94 : undefined,
+        glass: isOn ? 0 : 0.48,
+        thickGlass: isOn ? 0.36 : undefined,
       });
       ctx.pushAnimatedIcon(
         tile.icon,
@@ -335,8 +327,8 @@ export function renderHomeHeroSection(
       h: chipH,
       radius: chipH * 0.5,
       fill: lerpRgba(p.surfaceContainerHighest, p.primary, qssiHover),
-      glass: lerp(0.72, 0, qssiHover),
-      thickGlass: qssiHover > 0.35 ? 0.92 : undefined,
+      glass: lerp(0.55, 0, qssiHover),
+      thickGlass: qssiHover > 0.35 ? 0.36 : undefined,
     });
     ctx.text.drawText(
       copy.qssiChip,
@@ -377,12 +369,50 @@ export function renderHomeHeroSection(
     );
   }
 
-  // Connected Dual-Demo Dock inside Showcase Card: [ Laras Studio | Pentas HUD ]
+  // Grounded 3-layer soft elliptical ambient shadow + quiet "Drag to rotate 360°" affordance beneath 3D POCO F7 stage
+  const ps = ctx.layout.hero.phoneStage;
   const sb = ctx.layout.hero.sandboxBtn;
   const sbP = ctx.layout.hero.sandboxPentasBtn;
+  const sbY = sb.y + heroOffsetY;
+  const phoneCx = ps.x + ps.w * 0.5;
+  const breathe = ctx.reducedMotion ? 0 : Math.sin(ctx.elapsedSec * 1.45);
+  const shadowBaseW = bp === 'mobile' ? Math.min(156, ps.w * 0.48) : Math.min(198, ps.w * 0.40);
+  const shadowY = sbY - (bp === 'mobile' ? 14 : 30);
+  const shadowInk = p.mode === 'light' ? p.scrim : ([0, 0.01, 0.02, 1] as const);
+  const shadowLayers: readonly [number, number, number, number][] = [
+    [1.0 + breathe * 0.03, bp === 'mobile' ? 14 : 18, 0.028, 0.14],
+    [0.72 + breathe * 0.025, bp === 'mobile' ? 9 : 11, 0.042, 0.22],
+    [0.44 + breathe * 0.018, bp === 'mobile' ? 5 : 6, 0.055, 0.30],
+  ];
+  for (let i = 0; i < shadowLayers.length; i++) {
+    const [wMul, lh, aLight, aDark] = shadowLayers[i];
+    const lw = shadowBaseW * wMul;
+    ctx.sdf.push({
+      x: phoneCx - lw * 0.5,
+      y: shadowY - lh * 0.5,
+      w: lw,
+      h: lh,
+      radius: lh * 0.5,
+      fill: withAlpha(shadowInk, p.mode === 'light' ? aLight : aDark),
+    });
+  }
+
+  if (bp !== 'mobile' && state.phoneHintAlpha > 0.02) {
+    const hintAlpha = clamp(state.phoneHintAlpha, 0, 1);
+    ctx.text.drawText(
+      'Drag to rotate 360°',
+      phoneCx,
+      sbY - 17,
+      FONT_MONO_SM,
+      withAlpha(p.onSurfaceVariant, 0.54 * hintAlpha),
+      'center',
+      ps.w - 32,
+    );
+  }
+
+  // Connected Dual-Demo Dock inside Showcase Card: [ Laras Studio | Pentas HUD ]
   const larasHover = ctx.getHover('sandbox-launch');
   const pentasHover = ctx.getHover('sandbox-pentas');
-  const sbY = sb.y + heroOffsetY;
   const dockOuterR = bp === 'mobile' ? 18 : 22;
   const dockInnerR = 7;
 
@@ -393,7 +423,7 @@ export function renderHomeHeroSection(
       hover: larasHover,
       isLeft: true,
       primaryIcon: true,
-      title: bp === 'mobile' ? 'Laras Demo' : 'Laras Studio',
+      title: 'Laras Studio',
       sub: 'Live OKLab UI',
     },
     {
@@ -402,7 +432,7 @@ export function renderHomeHeroSection(
       hover: pentasHover,
       isLeft: false,
       primaryIcon: false,
-      title: bp === 'mobile' ? 'Pentas HUD' : 'Pentas Sidebar',
+      title: 'Pentas Sidebar',
       sub: 'Live game overlay',
     },
   ] as const;
@@ -433,8 +463,8 @@ export function renderHomeHeroSection(
       h: playSize,
       radius: lerp(11, playSize * 0.5, btn.hover),
       fill: btn.primaryIcon ? p.primary : lerpRgba(p.secondaryContainer, p.primary, btn.hover),
-      glass: btn.primaryIcon ? 0 : lerp(0.72, 0, btn.hover),
-      thickGlass: btn.primaryIcon || btn.hover > 0.35 ? 0.94 : undefined,
+      glass: btn.primaryIcon ? 0 : lerp(0.55, 0, btn.hover),
+      thickGlass: btn.primaryIcon || btn.hover > 0.35 ? 0.36 : undefined,
     });
     ctx.pushAnimatedIcon(
       SdfIconId.Play,
@@ -450,7 +480,7 @@ export function renderHomeHeroSection(
       btn.title,
       tx,
       sbY + (bp === 'mobile' ? 10 : 12),
-      { family: 'sans', weight: 700, size: bp === 'mobile' ? 13 : 14 },
+      { family: 'sans', weight: 700, size: bp === 'mobile' ? 12.5 : 14 },
       lerpRgba(p.onSurface, p.onPrimaryContainer, btn.hover),
       'left',
       tw,

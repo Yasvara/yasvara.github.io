@@ -551,6 +551,33 @@ export class SandboxOverlayRenderer {
         state.scrollY = 0;
       }
       this.maxScrollY = this.lastVmResult.maxScrollY;
+    } else {
+      sdf.push({
+        x: portraitScreenRect.x,
+        y: portraitScreenRect.y,
+        w: portraitScreenRect.w,
+        h: portraitScreenRect.h,
+        radius: portraitInnerRadius,
+        fill: p.surfaceContainer,
+      });
+      text.drawText(
+        'Loading Yasvara Sandbox…',
+        portraitScreenRect.x + portraitScreenRect.w * 0.5,
+        portraitScreenRect.y + portraitScreenRect.h * 0.46,
+        FONT_H2,
+        p.onSurface,
+        'center',
+        portraitScreenRect.w - 36,
+      );
+      text.drawText(
+        'Decompressing Compose IR',
+        portraitScreenRect.x + portraitScreenRect.w * 0.5,
+        portraitScreenRect.y + portraitScreenRect.h * 0.46 + 26,
+        FONT_SM,
+        p.onSurfaceVariant,
+        'center',
+        portraitScreenRect.w - 36,
+      );
     }
 
     // 5. Right Universal Kotlin Compose VM Inspector (desktop)

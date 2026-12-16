@@ -139,13 +139,13 @@ export function renderFeatureSearchSection(
         paintActiveBase
           ? p.primary
           : lerpRgba(
-              p.mode === 'light' ? withAlpha(p.surfaceContainerLowest, 0.9) : p.surfaceContainer,
+              p.mode === 'light' ? withAlpha(p.surfaceContainerLowest, 0.86) : p.surfaceContainer,
               p.surfaceContainerHigh,
               cHover,
             ),
-        paintActiveBase ? undefined : withAlpha(p.outlineVariant, 0.65),
+        paintActiveBase ? undefined : withAlpha(p.outlineVariant, p.mode === 'light' ? 0.44 : 0.34),
         paintActiveBase ? 0 : 1,
-        paintActiveBase ? 0 : 0.94,
+        paintActiveBase ? 0 : 0.28 + cHover * 0.24,
         paintActiveBase ? 0.96 : undefined,
       );
     }

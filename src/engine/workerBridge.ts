@@ -1,12 +1,11 @@
-import { DocsOverlayController } from '../app/docsOverlay';
+import type { DocsOverlayController } from '../app/docsOverlay';
 import type { YasvaraApp } from '../app/YasvaraApp';
 import type { SandboxAppId } from '../app/sandboxState';
 import { getNavItemByTab, PageTab, parseTabFromPathname } from '../data/content';
-import { parseDocsSlugFromPathname } from '../data/docsEngine';
 import type { FeatureCategoryFilter } from '../data/featureSearch';
 import { resolveBrowserCompat } from './browserCompat';
 import type { KacaArchetype } from './kacaEngine';
-import { M3Palette, SeedId, ThemeMode } from './m3Color';
+import type { M3Palette, SeedId, ThemeMode } from './m3Color';
 import type { MainToWorkerMsg, WorkerToMainMsg } from './renderWorker';
 import { attachStartupOverlay } from './startupLoader';
 import {
@@ -31,7 +30,6 @@ import type {
   WallpaperFeedFilter,
   WallpaperViewMode,
 } from './wallpaperFeed';
-import { exportSeamlessWallpaperLoopWebm } from '../wallpaper/loopExporter';
 
 declare global {
   interface Window {
@@ -268,16 +266,48 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
   const autostart = params.get('autostart') === '1' || reducedMotion;
   const initialTab = parseTabFromPathname(window.location.pathname);
 
-  const docsOverlay = new DocsOverlayController({
-    onCopyText: copyToClipboard,
-  });
+  let docsOverlay: DocsOverlayController | null = null;
+  let docsOverlayPromise: Promise<DocsOverlayController> | null = null;
+  let docsOpen = false;
+  let docsSlug = 'overview';
+  let docsGlassMenuOpen = false;
+
+  const parseDocsSlugFast = (pathname: string): string => {
+    const clean = pathname.replace(/\/+$/, '');
+    const m = /^\/docs\/([^/]+)$/i.exec(clean);
+    return m ? decodeURIComponent(m[1]).toLowerCase() : 'overview';
+  };
+
+  const ensureDocsOverlay = (): Promise<DocsOverlayController> => {
+    if (docsOverlay) return Promise.resolve(docsOverlay);
+    if (!docsOverlayPromise) {
+      docsOverlayPromise = import('../app/docsOverlay').then(({ DocsOverlayController: Ctor }) => {
+        const ctrl = new Ctor({ onCopyText: copyToClipboard });
+        if (disposed) {
+          ctrl.dispose();
+          return ctrl;
+        }
+        docsOverlay = ctrl;
+        ctrl.setGlassMenuOpen(docsGlassMenuOpen);
+        return ctrl;
+      });
+    }
+    return docsOverlayPromise;
+  };
 
   const syncDocsForTab = (tab: PageTab, pushHistory: boolean, explicitSlug?: string): void => {
     if (tab === 'docs') {
-      const slug = explicitSlug ?? parseDocsSlugFromPathname(window.location.pathname);
-      docsOverlay.setVisible(true, slug, pushHistory);
+      const slug = explicitSlug ?? parseDocsSlugFast(window.location.pathname);
+      docsOpen = true;
+      docsSlug = slug;
+      void ensureDocsOverlay().then((ctrl) => {
+        if (!disposed && docsOpen) {
+          ctrl.setVisible(true, docsSlug, pushHistory);
+        }
+      });
     } else {
-      docsOverlay.setVisible(false);
+      docsOpen = false;
+      docsOverlay?.setVisible(false);
       applyRouteMeta(tab, pushHistory);
     }
   };
@@ -469,16 +499,19 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
     config: WallpaperConfig,
     sitePalette: M3Palette,
   ): void => {
-    void exportSeamlessWallpaperLoopWebm({
-      config,
-      sitePalette,
-      width,
-      height,
-      fps: 30,
-      onProgress: (p) => {
-        dispatch({ type: 'setWallpaperLoopExportProgress', progress: p });
-      },
-    })
+    void import('../wallpaper/loopExporter')
+      .then(({ exportSeamlessWallpaperLoopWebm }) =>
+        exportSeamlessWallpaperLoopWebm({
+          config,
+          sitePalette,
+          width,
+          height,
+          fps: 30,
+          onProgress: (p) => {
+            dispatch({ type: 'setWallpaperLoopExportProgress', progress: p });
+          },
+        }),
+      )
       .then((res) => {
         if (!res) {
           dispatch({
@@ -688,7 +721,8 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
           onStateSync: (dataset, state) => {
             mirroredState = state;
             applyDataset(activeCanvas, dataset);
-            docsOverlay.setGlassMenuOpen(dataset.glassMenu === 'open');
+            docsGlassMenuOpen = dataset.glassMenu === 'open';
+            docsOverlay?.setGlassMenuOpen(docsGlassMenuOpen);
             if (dataset.ready === 'true') {
               loader.advance('ready');
             }
@@ -718,6 +752,20 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
       const offscreen = activeCanvas.transferControlToOffscreen();
       transferredToOffscreen = true;
       worker = new Worker(new URL('./renderWorker.ts', import.meta.url), { type: 'module' });
+      const clearWorkerWatchdog = (): void => {
+        if (workerWatchdog !== null) {
+          window.clearTimeout(workerWatchdog);
+          workerWatchdog = null;
+        }
+      };
+      const armWorkerWatchdog = (ms: number): void => {
+        clearWorkerWatchdog();
+        workerWatchdog = window.setTimeout(() => {
+          if (!workerReady && !mainApp && !disposed) {
+            bootMainThread(true);
+          }
+        }, ms);
+      };
       const recoverFromWorkerFailure = (): void => {
         if (!workerReady && !mainApp && !disposed) {
           bootMainThread(true);
@@ -732,10 +780,10 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
             loader.advance(msg.stage);
             if (msg.stage === 'ready') {
               workerReady = true;
-              if (workerWatchdog !== null) {
-                window.clearTimeout(workerWatchdog);
-                workerWatchdog = null;
-              }
+              clearWorkerWatchdog();
+            } else {
+              // Worker is actively advancing through boot stages; keep watchdog alive
+              armWorkerWatchdog(12000);
             }
             break;
           case 'cursor':
@@ -760,14 +808,12 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
           case 'state':
             mirroredState = msg.state;
             applyDataset(activeCanvas, msg.dataset);
-            docsOverlay.setGlassMenuOpen(msg.dataset.glassMenu === 'open');
+            docsGlassMenuOpen = msg.dataset.glassMenu === 'open';
+            docsOverlay?.setGlassMenuOpen(docsGlassMenuOpen);
             if (msg.dataset.ready === 'true') {
               workerReady = true;
               loader.advance('ready');
-              if (workerWatchdog !== null) {
-                window.clearTimeout(workerWatchdog);
-                workerWatchdog = null;
-              }
+              clearWorkerWatchdog();
             }
             break;
           case 'persistPrefs':
@@ -787,11 +833,8 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
             break;
         }
       };
-      workerWatchdog = window.setTimeout(() => {
-        if (!workerReady && !mainApp && !disposed) {
-          bootMainThread(true);
-        }
-      }, 4500);
+      // Allow generous initial worker module fetch on slower/dev networks without killing an active worker
+      armWorkerWatchdog(14000);
       worker.postMessage(
         {
           type: 'init',
@@ -819,7 +862,7 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
   }
 
   const onKeyDown = (e: KeyboardEvent): void => {
-    if (docsOverlay.isOpen()) {
+    if (docsOverlay?.isOpen() || docsOpen) {
       return;
     }
     const typingInput =
@@ -925,16 +968,18 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
       dispatch({ type: 'setTab', tab: 'docs', notifyHost: false });
     },
     openDocsSearch: (query?: string) => {
-      if (!docsOverlay.isOpen()) {
+      if (!docsOpen) {
         syncDocsForTab('docs', true);
         dispatch({ type: 'setTab', tab: 'docs', notifyHost: false });
       }
-      docsOverlay.openSearch(query);
+      void ensureDocsOverlay().then((ctrl) => {
+        if (!disposed) ctrl.openSearch(query);
+      });
     },
     getState: () => ({
       ...(mainApp ? mainApp.getState() : mirroredState),
-      docsOpen: docsOverlay.isOpen(),
-      docsSlug: docsOverlay.getCurrentSlug(),
+      docsOpen: docsOverlay ? docsOverlay.isOpen() : docsOpen,
+      docsSlug: docsOverlay ? docsOverlay.getCurrentSlug() : docsSlug,
     }),
   };
 
@@ -942,7 +987,7 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
     thread: worker ? 'worker' : 'main',
     dispose: () => {
       disposed = true;
-      docsOverlay.dispose();
+      docsOverlay?.dispose();
       loader.dispose();
       if (workerWatchdog !== null) {
         window.clearTimeout(workerWatchdog);

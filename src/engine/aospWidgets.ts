@@ -56,9 +56,9 @@ export function computeQsTileCornerRadius(
 export function getAospWidgetCopy(state: AospWidgetState): AospWidgetCopy {
   return {
     rustTitle: 'Rust Native',
-    rustSub: state.rustActive ? 'Full core · Active' : 'Core · Standby',
+    rustSub: state.rustActive ? 'Rust system core' : 'Core standby',
     framefxTitle: 'Vulkan framefx',
-    framefxSub: state.framefxActive ? '120 FPS · Hooked' : '60 FPS · Native',
+    framefxSub: state.framefxActive ? '120 FPS Vulkan' : '60 FPS native',
     qssiTitle: 'QSSI 17.0',
     qssiSub: 'Android 17 base · CodeLinaro',
     qssiChip: 'AOSP 17',

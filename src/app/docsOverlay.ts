@@ -1,4 +1,5 @@
 import './docsStyles.css';
+import { hydrateDocsPortals } from './aospPortalViews';
 import { DOC_PAGES, DocPage } from '../data/docsContent';
 import {
   buildDocSeoJsonLd,
@@ -34,6 +35,7 @@ const MENU_ICON_SVG =
 
 export class DocsOverlayController {
   private readonly root: HTMLDivElement;
+  private readonly progressBarEl: HTMLDivElement;
   private readonly sidebarNavEl: HTMLElement;
   private readonly mainEl: HTMLElement;
   private readonly tocListEl: HTMLUListElement;
@@ -75,6 +77,7 @@ export class DocsOverlayController {
     this.root.dataset.drawer = 'closed';
 
     this.root.innerHTML = `
+      <div class="yv-docs-progress-track" aria-hidden="true"><div class="yv-docs-progress-fill"></div></div>
       <div class="yv-drawer-backdrop" data-close-drawer="1" aria-hidden="true"></div>
       <div class="yv-docs-shell">
         <div class="yv-docs-mobile-bar">
@@ -87,6 +90,11 @@ export class DocsOverlayController {
         </div>
 
         <aside class="yv-docs-sidebar" aria-label="Documentation sections">
+          <div class="yv-sidebar-release-bar notranslate" translate="no">
+            <span class="yv-release-branch">yasvara-17.0</span>
+            <span class="yv-sep" aria-hidden="true">·</span>
+            <span class="yv-release-asb">ASB 2026-12-05</span>
+          </div>
           <button type="button" class="yv-docs-search-trigger" data-open-search="1" aria-label="Search documentation (Ctrl+K)">
             <span class="yv-search-trigger-left">${SEARCH_ICON_SVG}<span>Search docs…</span></span>
             <span class="yv-kbd notranslate" translate="no">Ctrl K</span>
@@ -101,6 +109,13 @@ export class DocsOverlayController {
             <h2 class="yv-toc-title">On this page</h2>
             <ul class="yv-toc-list"></ul>
             <div class="yv-toc-footer">
+              <div class="yv-toc-subhead">Release Portal</div>
+              <a class="yv-toc-ext-link" href="/docs/builds-downloads/" data-doc-slug="builds-downloads">Signed Builds &amp; SHA-256</a>
+              <a class="yv-toc-ext-link" href="/docs/changelogs/" data-doc-slug="changelogs">Changelogs &amp; ASB Feed</a>
+              <a class="yv-toc-ext-link" href="/docs/device-wiki-onyx/" data-doc-slug="device-wiki-onyx">POCO F7 (onyx) Wiki</a>
+            </div>
+            <div class="yv-toc-footer">
+              <div class="yv-toc-subhead">Source &amp; Project</div>
               <a class="yv-toc-ext-link notranslate" translate="no" data-toc-source="1" href="https://github.com/Yasvara" target="_blank" rel="noopener noreferrer">View source on GitHub ↗</a>
               <a class="yv-toc-ext-link" href="https://saweria.co/IRedDragonICY" target="_blank" rel="noopener noreferrer">Support @IRedDragonICY ↗</a>
             </div>
@@ -112,7 +127,7 @@ export class DocsOverlayController {
         <div class="yv-search-dialog">
           <div class="yv-search-input-row">
             ${SEARCH_ICON_SVG}
-            <input type="search" class="yv-search-input" placeholder="Search Yasvara AOSP, Pentas, Laras, POCO F7, commands…" aria-label="Search documentation" autocomplete="off" spellcheck="false" />
+            <input type="search" class="yv-search-input" placeholder="Search Yasvara AOSP, builds, changelogs, Pentas, Laras, POCO F7…" aria-label="Search documentation" autocomplete="off" spellcheck="false" />
             <button type="button" class="yv-search-close" data-close-search="1" aria-label="Close search">Esc</button>
           </div>
           <div class="yv-search-results" role="listbox" aria-label="Search results"></div>
@@ -124,6 +139,7 @@ export class DocsOverlayController {
       </div>
     `;
 
+    this.progressBarEl = this.root.querySelector('.yv-docs-progress-fill') as HTMLDivElement;
     this.sidebarNavEl = this.root.querySelector('.yv-sidebar-nav') as HTMLElement;
     this.mainEl = this.root.querySelector('.yv-docs-main') as HTMLElement;
     this.tocListEl = this.root.querySelector('.yv-toc-list') as HTMLUListElement;
@@ -275,6 +291,7 @@ export class DocsOverlayController {
   private renderCurrentArticle(): void {
     const page = this.currentPage;
     this.mainEl.innerHTML = renderDocArticleInnerHtml(page);
+    hydrateDocsPortals(this.mainEl, { onCopyText: this.options.onCopyText });
 
     this.tocListEl.innerHTML = page.sections
       .map(
@@ -285,6 +302,7 @@ export class DocsOverlayController {
     this.activeSectionId = page.sections[0]?.id ?? '';
     this.tocSourceLink.href = page.sourceRepo.url;
     this.tocSourceLink.textContent = `${page.sourceRepo.label} ↗`;
+    this.progressBarEl.style.transform = 'scaleX(0)';
   }
 
   private renderSearchResults(query: string): void {
@@ -445,6 +463,10 @@ export class DocsOverlayController {
 
   private updateActiveTocOnScroll(): void {
     if (!this.open) return;
+    const maxScroll = Math.max(1, this.root.scrollHeight - this.root.clientHeight);
+    const pct = Math.max(0, Math.min(1, this.root.scrollTop / maxScroll));
+    this.progressBarEl.style.transform = `scaleX(${pct.toFixed(4)})`;
+
     const rootRect = this.root.getBoundingClientRect();
     let active = this.currentPage.sections[0]?.id ?? '';
     for (const sec of this.currentPage.sections) {

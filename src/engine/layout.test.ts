@@ -57,8 +57,14 @@ test('computePageLayout produces strictly ordered non-overlapping layouts across
         assert.ok(layout.team.donateHeaderY > layout.team.card.y + layout.team.card.h, `${w}x${h} donate after maintainer`);
         assert.ok(layout.team.creditsHeaderY > layout.team.donateEndY, `${w}x${h} credits after donate`);
         assert.equal(layout.team.creditRows.length, TEAM_CREDITS.length, `${w}x${h} all credits rendered`);
-        assert.ok(layout.releases.reposHeaderY > layout.team.creditsEndY, `${w}x${h} repos after credits`);
-        assert.ok(b.footerStart >= b.releasesEnd, `${w}x${h} team footer after repos`);
+        assert.equal(layout.releases.repoRows.length, 0, `${w}x${h} repositories list excluded from team`);
+        assert.ok(b.footerStart >= layout.team.creditsEndY, `${w}x${h} team footer after credits`);
+        const teamTargets = buildHitTargets(layout, FALLBACK_REPOS, false);
+        assert.equal(
+          teamTargets.filter((t) => t.kind === 'repo-row').length,
+          0,
+          `${w}x${h} no repo-row hit targets on team`,
+        );
       }
 
       assert.ok(b.totalHeight >= h && b.totalHeight >= b.footerStart, `${w}x${h} ${tab} totalHeight covers footer`);
@@ -560,12 +566,44 @@ test('Wallpapers tab defaults to Explore endless grid (4/3/2 cols, no Load More 
   ];
 
   for (const [w, h, cols] of expectedCols) {
-    const exploreLayout = computePageLayout(w, h, FALLBACK_REPOS.length, 'wallpapers', false, 0, 'batik', 'explore', 12, 0);
+    // Default Explore state starts with filters collapsed so gallery cards sit high above the fold
+    const compactExplore = computePageLayout(w, h, FALLBACK_REPOS.length, 'wallpapers', false, 0, 'batik', 'explore', 12, 0, false);
+    const weCompact = compactExplore.wallpaperExplore;
+    assert.equal(weCompact.filtersOpen, false, `${w}x${h} filters default collapsed`);
+    const compactTargets = buildHitTargets(compactExplore, FALLBACK_REPOS, false, false, false, 'zip', 'themes', 'explore');
+    const toggleTopHit = hitTestLayout(
+      weCompact.filterToggleBtn.x + 16,
+      weCompact.filterToggleBtn.y + 14,
+      0,
+      compactExplore,
+      compactTargets,
+      false,
+      0,
+      false,
+      0,
+      false,
+      0,
+      true,
+    );
+    assert.equal(toggleTopHit?.kind, 'wp-explore-sticky-toggle', `${w}x${h} filter toggle works at scrollY=0`);
+    // Verify filterToggleBtn never overlaps savedToggleBtn
+    assert.ok(
+      weCompact.filterToggleBtn.x + weCompact.filterToggleBtn.w <= weCompact.savedToggleBtn.x,
+      `${w}x${h} filter toggle never overlaps Saved button`,
+    );
+
+    // Expanded filter drawer reveals all 17 family chips + 13 colorway swatch dots
+    const exploreLayout = computePageLayout(w, h, FALLBACK_REPOS.length, 'wallpapers', false, 0, 'batik', 'explore', 12, 0, true);
     const we = exploreLayout.wallpaperExplore;
+    assert.equal(we.filtersOpen, true, `${w}x${h} filters open`);
+    assert.ok(
+      weCompact.cards[0].y + 100 < we.cards[0].y,
+      `${w}x${h} collapsed filters reclaim >100px of vertical gallery space (${weCompact.cards[0].y} vs ${we.cards[0].y})`,
+    );
     assert.equal(we.columns, cols, `${w}x${h} explore grid column count`);
     assert.equal(we.modeTabs.length, 2, `${w}x${h} Explore | Studio mode tabs`);
     assert.equal(we.toneTabs.length, 3, `${w}x${h} Auto | Dark | Light tone tabs`);
-    assert.equal(we.filterChips.length, 15, `${w}x${h} 15 family filter chips`);
+    assert.equal(we.filterChips.length, 17, `${w}x${h} 17 family filter chips`);
     assert.equal(we.paletteDots.length, 13, `${w}x${h} 13 Explore colorway swatch dots`);
     assert.equal(we.cards.length, 12, `${w}x${h} 12 initial endless cards`);
     assert.ok(we.autoScrollHintY > we.cards[11].y + we.cards[11].h, `${w}x${h} seamless footer hint sits below cards`);
@@ -592,11 +630,11 @@ test('Wallpapers tab defaults to Explore endless grid (4/3/2 cols, no Load More 
     assert.equal(modeHit?.kind, 'wp-view-mode');
     assert.equal(modeHit?.index, 1);
 
-    // Studio mode exposes 13 families, 2-page pagination (6 on page 0, 4 on page 1), 12 colorways, and Static/Live loop controls
+    // Studio mode exposes 15 families, 4-page pagination for 22 Batik styles (6 on page 0, 4 on page 3), 12 colorways, and Static/Live loop controls
     const studioPage0 = computePageLayout(w, h, FALLBACK_REPOS.length, 'wallpapers', false, 0, 'batik', 'studio', 12, 0);
     const wp0 = studioPage0.wallpaperStudio;
-    assert.equal(wp0.engineTabs.length, 13, `${w}x${h} 13 family tabs`);
-    assert.equal(wp0.themePageCount, 2, `${w}x${h} 2 theme pages for 10 styles`);
+    assert.equal(wp0.engineTabs.length, 15, `${w}x${h} 15 family tabs`);
+    assert.equal(wp0.themePageCount, 4, `${w}x${h} 4 theme pages for 22 Batik styles`);
     assert.equal(wp0.themeCards.length, 6, `${w}x${h} page 0 shows 6 style cards`);
     assert.equal(wp0.paletteChips.length, 12, `${w}x${h} 12 colorway chips`);
     assert.equal(wp0.studioToneTabs.length, 3, `${w}x${h} 3 Studio tone tabs`);
@@ -607,8 +645,8 @@ test('Wallpapers tab defaults to Explore endless grid (4/3/2 cols, no Load More 
       `${w}x${h} Studio starts cleanly below mode bar`,
     );
 
-    const studioPage1 = computePageLayout(w, h, FALLBACK_REPOS.length, 'wallpapers', false, 0, 'batik', 'studio', 12, 1);
-    assert.equal(studioPage1.wallpaperStudio.themeCards.length, 4, `${w}x${h} page 1 shows remaining 4 style cards`);
+    const studioPage3 = computePageLayout(w, h, FALLBACK_REPOS.length, 'wallpapers', false, 0, 'batik', 'studio', 12, 3);
+    assert.equal(studioPage3.wallpaperStudio.themeCards.length, 4, `${w}x${h} page 3 shows remaining 4 style cards`);
 
     const studioTargets = buildHitTargets(studioPage0, FALLBACK_REPOS, false, false, false, 'zip', 'themes', 'studio');
     const dlBtn = wp0.downloadBtn;
@@ -628,7 +666,7 @@ test('Wallpapers tab defaults to Explore endless grid (4/3/2 cols, no Load More 
       stickyExpanded.dockRect.y >= exploreLayout.nav.pill.y + exploreLayout.nav.pill.h - 4,
       `${w}x${h} sticky dock sits cleanly below navbar`,
     );
-    const stickyCollapsed = computeWallpaperExploreStickyState(exploreLayout, scrollDeep, true);
+    const stickyCollapsed = computeWallpaperExploreStickyState(compactExplore, scrollDeep, true);
     assert.equal(stickyCollapsed.collapsed, true);
     assert.ok(
       stickyCollapsed.dockRect.h < stickyExpanded.dockRect.h,
@@ -677,8 +715,8 @@ test('Wallpapers tab defaults to Explore endless grid (4/3/2 cols, no Load More 
         stickyCollapsed.compactToneBtn!.x + 12,
         stickyCollapsed.compactToneBtn!.y + 12,
         scrollDeep,
-        exploreLayout,
-        exploreTargets,
+        compactExplore,
+        compactTargets,
         false,
         0,
         false,
