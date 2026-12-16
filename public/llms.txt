@@ -1,0 +1,33 @@
+# Yasvara AOSP
+
+> Rust-native Android 17 (CodeLinaro QSSI 17.0) custom ROM for POCO F7 (onyx) featuring framefx in-process Vulkan frame generation, Lepas 120 FPS unlocking, signed VANILLA/GMS builds, live GitHub changelogs, and a WebAssembly SIMD128 Browser WebUSB Fastboot Flasher.
+
+## Primary Pages
+- [Home](https://yasvara.github.io/): Yasvara AOSP overview, live Material 3 Expressive showcase, and quick links.
+- [Yasvara AOSP Subsystems & Rust Core](https://yasvara.github.io/features/): Explore Yasvara AOSP subsystems: Akar Rust capability broker, Saring DNS sinkhole, Laras Material 3 studio, framefx Vulkan 120 FPS, and MiThermalEngine.
+- [Supported Devices — POCO F7 (onyx)](https://yasvara.github.io/devices/): Download Yasvara AOSP 17.0 signed builds for POCO F7 (onyx). Includes Snapdragon 8s Gen 4 bringup, 120 FPS game list, SHA-256 checksums, and WebUSB flasher.
+- [Yasvara Algorithmic WebGL2 Wallpaper Studio](https://yasvara.github.io/wallpapers/): Generate custom Material 3 Expressive, 3D Blown Glass, and Liquid Caustic wallpapers for Android in real time using pure algorithmic WebGL2 shaders.
+- [Yasvara AOSP Maintainer & Open-Source Credits](https://yasvara.github.io/team/): Meet Yasvara AOSP founder and maintainer Mohammad Farid Hendianto (@IRedDragonICY), open-source repositories, and community sponsorship links.
+
+## Documentation & Tools
+- [Yasvara AOSP Architecture Overview](https://yasvara.github.io/docs/overview/) (Getting Started): Complete technical documentation for Yasvara AOSP: CodeLinaro QSSI 17.0 base, zero-dependency Rust subsystems, framefx Vulkan pipeline, Pentas GameSpace, and Laras Studio.
+- [Official Builds, Checksums & Flash Planner](https://yasvara.github.io/docs/builds-downloads/) (Releases & Device Wiki): Download signed Yasvara AOSP 17.0 VANILLA and GMS builds for POCO F7 (onyx), verify SHA-256 integrity locally in browser, and generate safe clean or Pasang CoW flash commands.
+- [Browser WebUSB Fastboot Flasher](https://yasvara.github.io/docs/webusb-flasher/) (Releases & Device Wiki): Flash signed Yasvara AOSP 17.0 partition images directly from Chrome, Edge, or Brave via W3C WebUSB Fastboot accelerated with WebAssembly SIMD128 sparse compression.
+- [Live Git Changelogs & Security Bulletins](https://yasvara.github.io/docs/changelogs/) (Releases & Device Wiki): Real-time GitHub commit history and repository activity across every Yasvara and Yasvara-Devices repository, plus Android Security Bulletin tracking.
+- [POCO F7 (onyx) Device Wiki & Charter](https://yasvara.github.io/docs/device-wiki-onyx/) (Releases & Device Wiki): Complete LineageOS-grade device wiki for POCO F7 (onyx) on Yasvara AOSP 17.0: Snapdragon 8s Gen 4 specs, verified hardware matrix, and official Device Bringup Charter.
+- [Platform Comparison: AOSP, LineageOS & Yasvara](https://yasvara.github.io/docs/architecture-comparison/) (Releases & Device Wiki): Objective engineering comparison of Stock AOSP 17, LineageOS, and Yasvara AOSP 17.0 across native Rust services, AutoFDO/R8, Vulkan framefx, and Virtual A/B CoW OTA.
+- [Flashing Yasvara AOSP on POCO F7 (onyx)](https://yasvara.github.io/docs/flashing-poco-f7/) (Installation & Tooling): Step-by-step clean flash, partition images, ADB sideload, and live in-OS Pasang Copy-on-Write OTA guide for installing Yasvara AOSP Android 17 on POCO F7 (onyx).
+- [Building Yasvara AOSP from Source](https://yasvara.github.io/docs/build-from-source/) (Installation & Tooling): Sync the Yasvara/android yasvara-17.0 manifest, adapt vendor/yasvara device makefiles, configure WITH_GMS and R8 optimization flags, and compile OTA builds.
+- [yv & kawal Rust Developer Tooling](https://yasvara.github.io/docs/yv-kawal-cli/) (Installation & Tooling): Reference for Yasvara zero-dependency Rust CLIs: yv in-OS Copy-on-Write super kernel flashing and bootloop guards, plus kawal 3-way kernel merges and rawdump forensics.
+- [Pentas GameSpace & In-Game Sidebar](https://yasvara.github.io/docs/pentas-gamespace/) (Pentas & framefx): Complete documentation for Pentas (org.yasvara.pentas): zero-RAM idle GameSpace sidebar, live Luwes/Kelir/Lepas/SGSR tuners, Pantau NEON HUD, thermal & JEITA charging curves.
+- [framefx In-Process Vulkan Pipeline](https://yasvara.github.io/docs/framefx-pipeline/) (Pentas & framefx): Deep technical guide to Yasvara framefx (libframefx.so): Lapis runtime Vulkan render-graph splitting, Luwes AFME/optical-flow frame generation, and Kelir depth ReShade.
+- [Lepas Zero-Offset 120 FPS Unlocker](https://yasvara.github.io/docs/lepas-120fps/) (Pentas & framefx): How Yasvara AOSP Lepas (lepasd) unlocks native 90/120 FPS across All Unreal Engine games, Delta Force, Roblox, Genshin Impact, Honkai: Star Rail, ZZZ, and Wuthering Waves.
+- [Laras Customization Studio & Kaca Optical Engine](https://yasvara.github.io/docs/laras-studio/) (Laras & Visuals): Full guide to Laras (org.yasvara.laras): Material 3 Expressive OKLab Monet theming, Kaca no_std Dual-Kawase glass, Lockscreen depth clocks, Layang, Swara, Raba, and Nada.
+- [Vendor Yasvara Rust Subsystems Reference](https://yasvara.github.io/docs/vendor-rust-subsystems/) (Vendor Rust Core): Authoritative reference of every Rust subsystem in android_vendor_yasvara: Akar root, ROM-native Zygisk, Kait hooking, Integrity SSOT, Tabir, Saring DNS, Samar, Tempel NFC, Padat, and Resik.
+- [FAQ, Security Rules & Troubleshooting](https://yasvara.github.io/docs/faq-troubleshooting/) (FAQ & Reference): Answers to common Yasvara AOSP questions: supported POCO F7 builds, Lepas 120 FPS behavior, Play Integrity & Keybox, Hide HUD, and automatic Google Translate support.
+
+## Source Code & Verification
+- [Yasvara GitHub Organization](https://github.com/Yasvara)
+- [Yasvara-Devices GitHub Organization](https://github.com/Yasvara-Devices)
+- [Maintainer @IRedDragonICY](https://github.com/IRedDragonICY)
+- [XML Sitemap](https://yasvara.github.io/sitemap.xml)

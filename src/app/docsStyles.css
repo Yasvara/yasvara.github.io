@@ -1309,6 +1309,395 @@ html[data-theme='dark'] .yv-changelog-verified {
   color: var(--yv-on-surface-variant, var(--yv-on-surface));
 }
 
+/* WebUSB Fastboot Flasher + Wasm SIMD128 Station */
+.yv-fb-device-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--yv-outline) 52%, transparent);
+}
+
+.yv-fb-notice {
+  padding: 10px 14px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--yv-outline) 78%, transparent);
+  background: color-mix(in srgb, var(--yv-bg) 72%, transparent);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--yv-on-surface);
+}
+
+.yv-fb-notice-ok {
+  border-color: color-mix(in srgb, #15803d 48%, var(--yv-outline));
+  background: color-mix(in srgb, #15803d 9%, var(--yv-surface-solid));
+}
+
+.yv-fb-notice-warn {
+  border-color: color-mix(in srgb, #b45309 48%, var(--yv-outline));
+  background: color-mix(in srgb, #b45309 10%, var(--yv-surface-solid));
+}
+
+.yv-fb-notice-err {
+  border-color: color-mix(in srgb, #b91c1c 48%, var(--yv-outline));
+  background: color-mix(in srgb, #b91c1c 10%, var(--yv-surface-solid));
+}
+
+.yv-fb-simd-bar {
+  padding: 14px 18px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--yv-outline) 74%, transparent);
+  background: color-mix(in srgb, var(--yv-surface-solid) 62%, transparent);
+}
+
+.yv-fb-simd-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.yv-fb-bench-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.75px;
+  line-height: 1.5;
+  color: var(--yv-on-surface-variant, var(--yv-on-surface));
+  font-variant-numeric: tabular-nums;
+}
+
+.yv-fb-bench-metrics strong {
+  color: var(--yv-on-surface);
+}
+
+.yv-fb-speedup {
+  font-family: ui-monospace, 'JetBrains Mono', 'IBM Plex Mono', monospace;
+  font-weight: 700;
+  color: var(--yv-primary);
+}
+
+.yv-fb-bench-blocks {
+  font-size: 12px;
+  color: var(--yv-on-surface-variant, var(--yv-on-surface));
+}
+
+.yv-fb-dropzone {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 16px 18px;
+  border-radius: 11px;
+  border: 1px dashed color-mix(in srgb, var(--yv-outline) 92%, transparent);
+  background: color-mix(in srgb, var(--yv-bg) 68%, transparent);
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.yv-fb-dropzone[data-drag-over='1'] {
+  border-color: var(--yv-primary);
+  background: color-mix(in srgb, var(--yv-primary) 9%, var(--yv-bg));
+}
+
+.yv-fb-dropzone-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 220px;
+  flex: 1;
+}
+
+.yv-fb-dropzone-text strong {
+  font-size: 13.75px;
+  color: var(--yv-on-surface);
+}
+
+.yv-fb-dropzone-text span {
+  font-size: 12.5px;
+  line-height: 1.48;
+  color: var(--yv-on-surface-variant, var(--yv-on-surface));
+}
+
+.yv-fb-queue-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid color-mix(in srgb, var(--yv-outline) 70%, transparent);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--yv-bg) 56%, transparent);
+  overflow: hidden;
+}
+
+.yv-fb-q-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 15px;
+  border-bottom: 1px solid color-mix(in srgb, var(--yv-outline) 50%, transparent);
+}
+
+.yv-fb-q-row:last-child {
+  border-bottom: none;
+}
+
+.yv-fb-q-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.yv-fb-q-ident {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--yv-on-surface-variant, var(--yv-on-surface));
+  font-variant-numeric: tabular-nums;
+}
+
+.yv-fb-q-format {
+  color: var(--yv-on-surface);
+  font-weight: 500;
+}
+
+.yv-fb-q-size {
+  font-family: ui-monospace, 'JetBrains Mono', 'IBM Plex Mono', monospace;
+  font-size: 12px;
+  color: var(--yv-primary);
+  font-weight: 600;
+}
+
+.yv-fb-q-bottom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+}
+
+.yv-fb-q-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.yv-fb-part-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.75px;
+  font-weight: 600;
+  color: var(--yv-on-surface-variant, var(--yv-on-surface));
+}
+
+.yv-fb-q-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.yv-fb-part-select {
+  min-height: 28px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--yv-outline) 86%, transparent);
+  background: color-mix(in srgb, var(--yv-surface-solid) 82%, transparent);
+  color: var(--yv-on-surface);
+  font-family: ui-monospace, 'JetBrains Mono', 'IBM Plex Mono', monospace;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.yv-fb-row-status {
+  font-family: ui-monospace, 'JetBrains Mono', 'IBM Plex Mono', monospace;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.yv-fb-row-status-queued {
+  color: var(--yv-on-surface-variant, var(--yv-on-surface));
+}
+
+.yv-fb-row-status-flashing {
+  color: var(--yv-primary);
+}
+
+.yv-fb-row-status-flashed {
+  color: #15803d;
+}
+
+html[data-theme='dark'] .yv-fb-row-status-flashed {
+  color: #6ee7b7;
+}
+
+.yv-fb-row-status-error {
+  color: #b91c1c;
+}
+
+html[data-theme='dark'] .yv-fb-row-status-error {
+  color: #fca5a5;
+}
+
+.yv-fb-safety-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 16px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--yv-outline) 58%, transparent);
+  background: color-mix(in srgb, var(--yv-bg) 56%, transparent);
+}
+
+.yv-fb-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.75px;
+  line-height: 1.42;
+  color: var(--yv-on-surface);
+  cursor: pointer;
+}
+
+.yv-fb-check input[type='checkbox'] {
+  margin-top: 2px;
+  accent-color: var(--yv-primary);
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.yv-fb-exec-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.yv-fb-progress-wrap {
+  flex: 1 1 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.yv-fb-progress-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-family: ui-monospace, 'JetBrains Mono', 'IBM Plex Mono', monospace;
+  font-size: 11.75px;
+  color: var(--yv-on-surface-variant, var(--yv-on-surface));
+  font-variant-numeric: tabular-nums;
+}
+
+.yv-fb-progress-track {
+  height: 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--yv-outline) 42%, transparent);
+  overflow: hidden;
+}
+
+.yv-fb-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: var(--yv-primary);
+  transition: width 0.14s ease;
+}
+
+.yv-fb-console-panel {
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--yv-outline) 78%, transparent);
+  background: #101614;
+  overflow: hidden;
+}
+
+.yv-fb-console-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.yv-fb-console-head .yv-code-label {
+  color: #cbd5e1;
+}
+
+.yv-fb-console-body {
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 12px 14px;
+  font-family: ui-monospace, 'JetBrains Mono', 'IBM Plex Mono', monospace;
+  font-size: 12px;
+  line-height: 1.56;
+  color: #e4eee8;
+  font-variant-numeric: tabular-nums;
+}
+
+.yv-fb-log-line {
+  display: grid;
+  grid-template-columns: 64px 48px minmax(0, 1fr);
+  gap: 8px;
+  padding: 2px 0;
+  word-break: break-word;
+}
+
+.yv-fb-log-ts {
+  color: #7c938a;
+}
+
+.yv-fb-log-lvl {
+  font-weight: 700;
+}
+
+.yv-fb-log-tx .yv-fb-log-lvl {
+  color: #7dd3fc;
+}
+
+.yv-fb-log-rx .yv-fb-log-lvl {
+  color: #a5b4fc;
+}
+
+.yv-fb-log-simd .yv-fb-log-lvl {
+  color: #5eead4;
+}
+
+.yv-fb-log-ok .yv-fb-log-lvl {
+  color: #6ee7b7;
+}
+
+.yv-fb-log-warn .yv-fb-log-lvl {
+  color: #fcd34d;
+}
+
+.yv-fb-log-err .yv-fb-log-lvl {
+  color: #fca5a5;
+}
+
+.yv-fb-log-info .yv-fb-log-lvl {
+  color: #94a3b8;
+}
+
+.yv-btn-primary:disabled,
+.yv-btn-secondary:disabled,
+.yv-inline-action-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 /* Prev / Next Pagination */
 .yv-doc-pager {
   margin-top: 40px;
@@ -1754,6 +2143,16 @@ html[data-theme='dark'] .yv-changelog-verified {
   .yv-digest-row {
     grid-template-columns: 1fr;
     gap: 3px;
+  }
+
+  .yv-fb-safety-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .yv-fb-log-line {
+    grid-template-columns: 56px 42px minmax(0, 1fr);
+    gap: 6px;
+    font-size: 11.25px;
   }
 
   .yv-doc-pager {

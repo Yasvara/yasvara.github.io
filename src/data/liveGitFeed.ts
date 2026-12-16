@@ -48,7 +48,7 @@ export interface LiveGitFeedSnapshot {
   readonly commits: readonly LiveGitCommit[];
   readonly orgRepoCounts: Readonly<Record<YasvaraGitOrg, number>>;
   readonly loadedRepoFullNames: readonly string[];
-  readonly source: 'github-live' | 'cached' | 'fallback';
+  readonly source: 'github-live' | 'snapshot' | 'cached' | 'fallback';
   readonly rateLimited: boolean;
   readonly errorMessage?: string;
 }
@@ -402,6 +402,192 @@ async function fetchGitHubJson<T>(
   return { ok: true, status: res.status, data };
 }
 
+let staticSnapshotCache: LiveGitFeedSnapshot | null = null;
+let staticSnapshotPromise: Promise<LiveGitFeedSnapshot | null> | null = null;
+
+export function parseStaticGitSnapshot(raw: unknown): LiveGitFeedSnapshot | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  if (!Array.isArray(obj.commits) || obj.commits.length === 0) return null;
+
+  const repos: LiveGitRepo[] = Array.isArray(obj.repos)
+    ? (obj.repos as LiveGitRepo[]).filter(
+        (r) =>
+          Boolean(r) &&
+          typeof r.fullName === 'string' &&
+          typeof r.activeBranch === 'string' &&
+          (r.org === 'Yasvara' || r.org === 'Yasvara-Devices'),
+      )
+    : [];
+
+  const commits: LiveGitCommit[] = (obj.commits as LiveGitCommit[]).filter(
+    (c) =>
+      Boolean(c) &&
+      typeof c.sha === 'string' &&
+      typeof c.shortSha === 'string' &&
+      typeof c.repoFullName === 'string' &&
+      typeof c.title === 'string' &&
+      typeof c.commitUrl === 'string' &&
+      (c.org === 'Yasvara' || c.org === 'Yasvara-Devices'),
+  );
+
+  if (commits.length === 0) return null;
+
+  const sortedCommits = mergeAndSortGitCommits([commits]);
+  const countsObj = (obj.orgRepoCounts ?? {}) as Record<string, unknown>;
+  const yasvaraCount =
+    typeof countsObj.Yasvara === 'number'
+      ? countsObj.Yasvara
+      : repos.filter((r) => r.org === 'Yasvara').length;
+  const devicesCount =
+    typeof countsObj['Yasvara-Devices'] === 'number'
+      ? countsObj['Yasvara-Devices']
+      : repos.filter((r) => r.org === 'Yasvara-Devices').length;
+
+  const loadedRepoFullNames = Array.isArray(obj.loadedRepoFullNames)
+    ? (obj.loadedRepoFullNames as unknown[]).filter((x): x is string => typeof x === 'string')
+    : Array.from(new Set(sortedCommits.map((c) => c.repoFullName)));
+
+  const fetchedAt =
+    typeof obj.fetchedAt === 'number' && obj.fetchedAt > 0
+      ? obj.fetchedAt
+      : typeof obj.generatedAt === 'string' && Number.isFinite(Date.parse(obj.generatedAt))
+        ? Date.parse(obj.generatedAt)
+        : sortedCommits[0]?.timestampMs || Date.now();
+
+  return {
+    fetchedAt,
+    repos: [...repos].sort((a, b) => b.pushedAtMs - a.pushedAtMs),
+    commits: sortedCommits,
+    orgRepoCounts: {
+      Yasvara: yasvaraCount,
+      'Yasvara-Devices': devicesCount,
+    },
+    loadedRepoFullNames,
+    source: 'snapshot',
+    rateLimited: false,
+  };
+}
+
+export function mergeGitFeedSnapshots(
+  primary: LiveGitFeedSnapshot,
+  secondary: LiveGitFeedSnapshot | null,
+): LiveGitFeedSnapshot {
+  if (!secondary) return primary;
+  const repoMap = new Map<string, LiveGitRepo>();
+  for (const r of secondary.repos) repoMap.set(r.fullName, r);
+  for (const r of primary.repos) repoMap.set(r.fullName, r);
+  const repos = Array.from(repoMap.values()).sort((a, b) => b.pushedAtMs - a.pushedAtMs);
+
+  const commits = mergeAndSortGitCommits([primary.commits, secondary.commits]);
+  const loadedSet = new Set<string>([...secondary.loadedRepoFullNames, ...primary.loadedRepoFullNames]);
+
+  return {
+    fetchedAt: Math.max(primary.fetchedAt, secondary.fetchedAt),
+    repos,
+    commits,
+    orgRepoCounts: {
+      Yasvara: Math.max(primary.orgRepoCounts.Yasvara, secondary.orgRepoCounts.Yasvara),
+      'Yasvara-Devices': Math.max(
+        primary.orgRepoCounts['Yasvara-Devices'],
+        secondary.orgRepoCounts['Yasvara-Devices'],
+      ),
+    },
+    loadedRepoFullNames: Array.from(loadedSet),
+    source: primary.source,
+    rateLimited: primary.rateLimited,
+    errorMessage: primary.errorMessage,
+  };
+}
+
+export function selectRecentCommitsForShowcase(
+  commits: readonly LiveGitCommit[],
+  maxCount: number,
+): readonly LiveGitCommit[] {
+  if (maxCount <= 0 || commits.length === 0) return [];
+  const clean = commits
+    .filter(
+      (c) =>
+        c.author !== 'github-actions[bot]' &&
+        !/^chore\(data\):\s*refresh live yasvara git commits snapshot/i.test(c.title),
+    )
+    .sort((a, b) => b.timestampMs - a.timestampMs);
+
+  const picked: LiveGitCommit[] = [];
+  const usedIds = new Set<string>();
+  const seenRepos = new Set<string>();
+
+  // Pass 1: maximize repository diversity so visitors see activity across core ROM & device trees
+  for (const commit of clean) {
+    if (picked.length >= maxCount) break;
+    if (seenRepos.has(commit.repoFullName)) continue;
+    seenRepos.add(commit.repoFullName);
+    usedIds.add(commit.id);
+    picked.push(commit);
+  }
+
+  // Pass 2: fill any remaining slots chronologically if fewer distinct repos are available
+  if (picked.length < maxCount) {
+    for (const commit of clean) {
+      if (picked.length >= maxCount) break;
+      if (usedIds.has(commit.id)) continue;
+      usedIds.add(commit.id);
+      picked.push(commit);
+    }
+  }
+
+  return picked;
+}
+
+export async function fetchStaticGitSnapshot(
+  signal?: AbortSignal,
+): Promise<LiveGitFeedSnapshot | null> {
+  if (staticSnapshotCache) return staticSnapshotCache;
+  if (staticSnapshotPromise) return staticSnapshotPromise;
+
+  staticSnapshotPromise = (async () => {
+    try {
+      const res = await fetch('/data/git-commits.json', {
+        headers: { Accept: 'application/json' },
+        signal,
+      });
+      if (!res.ok) return null;
+      const raw = (await res.json()) as unknown;
+      const parsed = parseStaticGitSnapshot(raw);
+      if (parsed) {
+        staticSnapshotCache = parsed;
+      }
+      return parsed;
+    } catch {
+      return null;
+    } finally {
+      staticSnapshotPromise = null;
+    }
+  })();
+
+  return staticSnapshotPromise;
+}
+
+export async function fetchInstantYasvaraGitSnapshot(
+  signal?: AbortSignal,
+): Promise<LiveGitFeedSnapshot> {
+  const cached = readCachedSnapshot();
+  if (cached && cached.commits.length > 0) return cached;
+  const staticSnap = await fetchStaticGitSnapshot(signal);
+  if (staticSnap && staticSnap.commits.length > 0) return staticSnap;
+  return {
+    fetchedAt: Date.now(),
+    repos: [],
+    commits: buildBaselineGitCommits(),
+    orgRepoCounts: { Yasvara: 0, 'Yasvara-Devices': 0 },
+    loadedRepoFullNames: [],
+    source: 'fallback',
+    rateLimited: false,
+  };
+}
+
+const STATIC_SNAPSHOT_FRESH_MS = 6 * 60 * 60 * 1000;
+
 export async function fetchLiveYasvaraGitFeed(opts?: {
   readonly forceRefresh?: boolean;
   readonly signal?: AbortSignal;
@@ -409,6 +595,16 @@ export async function fetchLiveYasvaraGitFeed(opts?: {
   if (!opts?.forceRefresh) {
     const cached = readCachedSnapshot();
     if (cached) return cached;
+  }
+
+  const staticSnap = await fetchStaticGitSnapshot(opts?.signal);
+  if (
+    !opts?.forceRefresh &&
+    staticSnap &&
+    staticSnap.commits.length > 0 &&
+    Date.now() - staticSnap.fetchedAt < STATIC_SNAPSHOT_FRESH_MS
+  ) {
+    return staticSnap;
   }
 
   let rateLimited = false;
@@ -459,6 +655,15 @@ export async function fetchLiveYasvaraGitFeed(opts?: {
     const allRepos = [...yasvaraRepos, ...deviceRepos].sort((a, b) => b.pushedAtMs - a.pushedAtMs);
 
     if (allRepos.length === 0) {
+      if (staticSnap) {
+        return {
+          ...staticSnap,
+          rateLimited,
+          errorMessage: rateLimited
+            ? 'GitHub public API rate limit reached (60 req/hr). Showing synced CI snapshot.'
+            : undefined,
+        };
+      }
       throw new Error(
         rateLimited
           ? 'GitHub public API rate limit reached (60 req/hr). Showing verified baseline changelog.'
@@ -499,28 +704,29 @@ export async function fetchLiveYasvaraGitFeed(opts?: {
       .filter((b) => b.commits.length > 0)
       .map((b) => b.repo.fullName);
 
-    const snapshot: LiveGitFeedSnapshot = {
+    const liveSnapshot: LiveGitFeedSnapshot = {
       fetchedAt: Date.now(),
       repos: allRepos,
-      commits: mergedCommits.length > 0 ? mergedCommits : buildBaselineGitCommits(),
+      commits: mergedCommits.length > 0 ? mergedCommits : staticSnap?.commits ?? buildBaselineGitCommits(),
       orgRepoCounts: {
         Yasvara: yasvaraRepos.length,
         'Yasvara-Devices': deviceRepos.length,
       },
       loadedRepoFullNames,
-      source: mergedCommits.length > 0 ? 'github-live' : 'fallback',
+      source: mergedCommits.length > 0 ? 'github-live' : staticSnap ? 'snapshot' : 'fallback',
       rateLimited,
       errorMessage: rateLimited
-        ? 'GitHub API rate limit partially reached — some repositories loaded from cache.'
+        ? 'GitHub API rate limit partially reached — merged with synced CI snapshot.'
         : undefined,
     };
 
-    if (mergedCommits.length > 0) {
-      writeCachedSnapshot(snapshot);
+    const finalSnapshot = mergeGitFeedSnapshots(liveSnapshot, staticSnap);
+
+    if (finalSnapshot.commits.length > 0 && finalSnapshot.source === 'github-live') {
+      writeCachedSnapshot(finalSnapshot);
     }
-    return snapshot;
+    return finalSnapshot;
   } catch (err) {
-    // If we have an older cached snapshot in memory, prefer showing real cached git logs over static fallback
     if (memorySnapshot && memorySnapshot.commits.length > 0) {
       return {
         ...memorySnapshot,
@@ -530,6 +736,14 @@ export async function fetchLiveYasvaraGitFeed(opts?: {
           err instanceof Error
             ? err.message
             : 'Network unavailable — showing last synced GitHub commit snapshot.',
+      };
+    }
+
+    if (staticSnap && staticSnap.commits.length > 0) {
+      return {
+        ...staticSnap,
+        source: 'snapshot',
+        rateLimited,
       };
     }
 

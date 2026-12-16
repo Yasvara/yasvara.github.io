@@ -8,9 +8,12 @@ import {
   inferGitSubsystem,
   LiveGitCommit,
   mergeAndSortGitCommits,
+  mergeGitFeedSnapshots,
   normalizeGitHubCommit,
   normalizeGitHubRepo,
   parseCommitMessage,
+  parseStaticGitSnapshot,
+  selectRecentCommitsForShowcase,
 } from './liveGitFeed';
 
 test('inferGitSubsystem classifies Yasvara and Yasvara-Devices repositories accurately', () => {
@@ -180,4 +183,67 @@ test('formatExactGitTimestamp, formatRelativeGitTime, and parseCommitMessage pro
   const parsed = parseCommitMessage('feat: add thing\n\nBody line 1\nChange-Id: I12345\nBody line 2');
   assert.equal(parsed.title, 'feat: add thing');
   assert.equal(parsed.detail, 'Body line 1 Body line 2');
+});
+
+test('parseStaticGitSnapshot, mergeGitFeedSnapshots, and selectRecentCommitsForShowcase handle snapshots cleanly', () => {
+  const mkCommit = (repo: string, sha: string, iso: string, title: string, author = 'IRedDragonICY'): LiveGitCommit => ({
+    id: `${repo}@${sha.slice(0, 7)}`,
+    sha,
+    shortSha: sha.slice(0, 7),
+    org: repo.startsWith('Yasvara-Devices/') ? 'Yasvara-Devices' : 'Yasvara',
+    repoName: repo.split('/')[1],
+    repoFullName: repo,
+    branch: 'yasvara-17.2',
+    author,
+    timestampIso: iso,
+    timestampMs: Date.parse(iso),
+    dateLabel: iso.slice(0, 10),
+    title,
+    detail: '',
+    verified: true,
+    commitUrl: `https://github.com/${repo}/commit/${sha}`,
+    repoUrl: `https://github.com/${repo}`,
+    subsystem: repo.startsWith('Yasvara-Devices/') ? 'device' : 'rust-core',
+    subsystemLabel: repo.startsWith('Yasvara-Devices/') ? 'Device Tree' : 'Rust Core',
+    source: 'github-live',
+  });
+
+  const c1 = mkCommit('Yasvara/android_vendor_yasvara', 'aaaaaaa000', '2026-12-16T10:00:00Z', 'fix(rust): latest commit');
+  const c2 = mkCommit('Yasvara/android_vendor_yasvara', 'bbbbbbb000', '2026-12-16T09:00:00Z', 'fix(rust): second in same repo');
+  const c3 = mkCommit('Yasvara-Devices/android_device_xiaomi_onyx', 'ccccccc000', '2026-12-16T08:00:00Z', 'onyx: tune camera HAL');
+  const cBot = mkCommit(
+    'Yasvara/yasvara.github.io',
+    'ddddddd000',
+    '2026-12-16T11:00:00Z',
+    'chore(data): refresh live Yasvara git commits snapshot',
+    'github-actions[bot]',
+  );
+
+  const parsed = parseStaticGitSnapshot({
+    generatedAt: '2026-12-16T11:05:00Z',
+    orgRepoCounts: { Yasvara: 90, 'Yasvara-Devices': 12 },
+    repos: [],
+    commits: [c2, c1],
+  });
+  assert.ok(parsed);
+  assert.equal(parsed.source, 'snapshot');
+  assert.equal(parsed.orgRepoCounts.Yasvara, 90);
+  assert.equal(parsed.commits[0].shortSha, 'aaaaaaa');
+
+  const merged = mergeGitFeedSnapshots(
+    {
+      ...parsed,
+      source: 'github-live',
+      commits: [c3],
+    },
+    parsed,
+  );
+  assert.equal(merged.commits.length, 3);
+  assert.equal(merged.commits[0].shortSha, 'aaaaaaa');
+
+  // Showcase filters out bot commits and prefers repo diversity before taking second commit from same repo
+  const showcase = selectRecentCommitsForShowcase([cBot, c1, c2, c3], 2);
+  assert.equal(showcase.length, 2);
+  assert.equal(showcase[0].shortSha, 'aaaaaaa');
+  assert.equal(showcase[1].shortSha, 'ccccccc');
 });

@@ -24,6 +24,13 @@ import {
   SearchableFeature,
 } from '../data/featureSearch';
 import {
+  buildBaselineGitCommits,
+  fetchLiveYasvaraGitFeed,
+  LiveGitCommit,
+  parseStaticGitSnapshot,
+  selectRecentCommitsForShowcase,
+} from '../data/liveGitFeed';
+import {
   AospWidgetState,
   createAospWidgetState,
   toggleFramefxWidget,
@@ -324,6 +331,12 @@ export class YasvaraApp {
 
   private repoCopySuccessUntil = -1;
   private seedCopySuccessUntil = -1;
+  private recentCommits: readonly LiveGitCommit[] = selectRecentCommitsForShowcase(
+    buildBaselineGitCommits(),
+    5,
+  );
+  private gitRepoTotal = 0;
+  private gitCommitTotal = 0;
 
   private archImpulseUvX = 0.5;
   private archImpulseUvY = 0.5;
@@ -1515,9 +1528,10 @@ export class YasvaraApp {
 
   private async loadData(): Promise<void> {
     try {
-      const [devRes, repoRes] = await Promise.all([
+      const [devRes, repoRes, commitsRes] = await Promise.all([
         fetch(new URL('data/devices.json', this.host.baseUrl).href),
         fetch(new URL('data/repos.json', this.host.baseUrl).href),
+        fetch(new URL('data/git-commits.json', this.host.baseUrl).href).catch(() => null),
       ]);
       if (devRes.ok) {
         const json = (await devRes.json()) as { devices?: DeviceRelease[] };
@@ -1541,7 +1555,41 @@ export class YasvaraApp {
           this.recomputeLayout();
         }
       }
+      let snapshotIsFresh = false;
+      if (commitsRes && commitsRes.ok) {
+        const rawSnap = (await commitsRes.json()) as unknown;
+        const parsedSnap = parseStaticGitSnapshot(rawSnap);
+        if (parsedSnap && !this.destroyed) {
+          this.recentCommits = selectRecentCommitsForShowcase(parsedSnap.commits, 5);
+          this.gitRepoTotal = parsedSnap.orgRepoCounts.Yasvara + parsedSnap.orgRepoCounts['Yasvara-Devices'];
+          this.gitCommitTotal = parsedSnap.commits.length;
+          snapshotIsFresh = Date.now() - parsedSnap.fetchedAt < 6 * 60 * 60 * 1000;
+        }
+      }
       this.wake(0.6);
+
+      // Only query live GitHub API automatically if the static CI snapshot is missing or stale (>6h)
+      if (!snapshotIsFresh) {
+        void fetchLiveYasvaraGitFeed()
+          .then((snap) => {
+            if (this.destroyed || snap.commits.length === 0) return;
+            const picked = selectRecentCommitsForShowcase(snap.commits, 5);
+            if (picked.length > 0) {
+              this.recentCommits = picked;
+            }
+            const totalRepos = snap.orgRepoCounts.Yasvara + snap.orgRepoCounts['Yasvara-Devices'];
+            if (totalRepos > 0) {
+              this.gitRepoTotal = totalRepos;
+            }
+            if (snap.commits.length > 0) {
+              this.gitCommitTotal = snap.commits.length;
+            }
+            this.wake(0.6);
+          })
+          .catch(() => {
+            // Static CI snapshot remains active
+          });
+      }
     } catch {
       // Fallback data already active
     }
@@ -2077,6 +2125,18 @@ export class YasvaraApp {
       case 'aosp-widget-qssi':
         this.setTab('features', true);
         break;
+      case 'home-commits-all':
+      case 'devices-commits-all':
+        this.host.onOpenUrl('/docs/changelogs/');
+        break;
+      case 'home-commit-row':
+      case 'devices-commit-row': {
+        const commit = target.index !== undefined ? this.recentCommits[target.index] : undefined;
+        const url = commit?.commitUrl ?? 'https://github.com/Yasvara';
+        this.showToast(commit ? `Opening ${commit.repoName}@${commit.shortSha}` : 'Opening GitHub');
+        this.host.onOpenUrl(url);
+        break;
+      }
       case 'phone-drag':
         if (this.layout.breakpoint === 'mobile') this.openSandbox('laras');
         break;
@@ -3127,6 +3187,8 @@ export class YasvaraApp {
         phoneHintAlpha: this.phoneHintSpring.value,
         kacaSharpTex: this.currentKacaSharpTex,
         kacaBlurTex: this.currentKacaBlurTex,
+        recentCommits: this.recentCommits,
+        gitRepoTotal: this.gitRepoTotal,
       });
       drawCalls += heroRes.drawCalls;
       this.lastHeroDoodleBounds = heroRes.doodleBounds;
@@ -3167,6 +3229,9 @@ export class YasvaraApp {
             deviceDownloadOpen: this.deviceDownloadState.open,
             deviceModalT,
             repoCopied: this.elapsedSec < this.repoCopySuccessUntil,
+            recentCommits: this.recentCommits,
+            gitRepoTotal: this.gitRepoTotal,
+            gitCommitTotal: this.gitCommitTotal,
           })
         : null;
 

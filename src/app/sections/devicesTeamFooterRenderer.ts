@@ -6,6 +6,7 @@ import {
   TEAM_DONATE_LINKS,
   TeamMemberSpec,
 } from '../../data/content';
+import { formatRelativeGitTime, LiveGitCommit } from '../../data/liveGitFeed';
 import { evaluateStaggerReveal } from '../../engine/kacaEngine';
 import type { Rect } from '../../engine/layout';
 import { RGBA, withAlpha } from '../../engine/m3Color';
@@ -119,6 +120,9 @@ export interface DevicesRenderState {
   readonly deviceDownloadOpen: boolean;
   readonly deviceModalT: number;
   readonly repoCopied?: boolean;
+  readonly recentCommits: readonly LiveGitCommit[];
+  readonly gitRepoTotal: number;
+  readonly gitCommitTotal: number;
 }
 
 export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRenderState): Rect | null {
@@ -131,13 +135,9 @@ export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRe
 
   let deviceMockupScreenRect: Rect | null = null;
   const relTopScreen = ctx.layout.releases.headerY - sy;
-  const devicesGridBotScreen =
-    Math.max(
-      ctx.layout.releases.deviceCard.y + ctx.layout.releases.deviceCard.h,
-      ctx.layout.releases.communityCard.y + ctx.layout.releases.communityCard.h,
-    ) - sy;
+  const devicesSectionBotScreen = ctx.layout.releases.recentCommits.endY - sy;
 
-  if (devicesGridBotScreen <= -60 || relTopScreen >= h + 60) return null;
+  if (devicesSectionBotScreen <= -60 || relTopScreen >= h + 60) return null;
 
   const dev = state.devices[0];
   const manRev = evaluateStaggerReveal(ctx.tabRevealProgress, 1);
@@ -457,6 +457,344 @@ export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRe
     const subBg = lerpRgba(p.secondaryContainer, p.primary, subHover);
     ctx.pushInteractivePill('device-submit', fSub.x, fSub.y, fSub.w, fSub.h, lerp(22, 14, subHover) * ccFly.scale, withAlpha(subBg, subBg[3] * ca), undefined, 0, 0.94 * ca);
     drawCenteredIconLabel(ctx, fSub, 0, SdfIconId.GitHub, 16 * ccFly.scale, 'Submit Device Tree', FONT_BTN, subCol, 'device-submit', 8);
+  }
+
+  // Section 3: Recent Commits Engineering Ledger (Single-elevation table, zero AI slop)
+  const rcSec = ctx.layout.releases.recentCommits;
+  const rcRev = evaluateStaggerReveal(ctx.tabRevealProgress, 4);
+  const rcHdrY = rcSec.headerY - sy + rcRev.translateY;
+  const rcCardY = rcSec.card.y - sy + rcRev.translateY;
+  const rcOrigRect: Rect = { x: rcSec.card.x, y: rcCardY, w: rcSec.card.w, h: rcSec.card.h };
+  const rcFly = computeBackgroundFlyAway(rcOrigRect, w, h, deviceModalT, 1.04);
+
+  if (rcFly.visible && rcCardY + rcSec.card.h > -60 && rcHdrY < h + 60) {
+    const la = rcFly.alpha * rcRev.alpha;
+    const fCard = rcFly.rect;
+
+    ctx.text.drawText(
+      'Recent Commits',
+      ctx.layout.contentX + rcFly.dx,
+      rcHdrY + rcFly.dy,
+      FONT_CARD_TITLE,
+      withAlpha(p.onSurface, la),
+    );
+
+    if (bp !== 'mobile') {
+      const allBtn = rcSec.allBtn;
+      const allHover = ctx.getHover('devices-commits-all');
+      const allY = allBtn.y - sy + rcRev.translateY + rcFly.dy;
+      const allX = allBtn.x + rcFly.dx;
+      if (allHover > 0.02) {
+        ctx.sdf.push({
+          x: allX,
+          y: allY,
+          w: allBtn.w,
+          h: allBtn.h,
+          radius: 10,
+          fill: withAlpha(p.primary, 0.1 * allHover * la),
+        });
+      }
+      ctx.text.drawText(
+        'View Full History',
+        allX + allBtn.w - 22,
+        allY + 8,
+        { family: 'sans', weight: 600, size: 13 },
+        withAlpha(p.primary, la),
+        'right',
+      );
+      ctx.pushAnimatedIcon(
+        SdfIconId.ChevronRight,
+        allX + allBtn.w - 11,
+        allY + allBtn.h * 0.5,
+        10,
+        withAlpha(p.primary, la),
+        'devices-commits-all',
+      );
+    }
+
+    const ledgerFill = p.mode === 'light' ? withAlpha(p.surfaceContainerLowest, 0.94) : p.surfaceContainer;
+    ctx.sdf.push({
+      x: fCard.x,
+      y: fCard.y,
+      w: fCard.w,
+      h: fCard.h,
+      radius: 24 * rcFly.scale,
+      borderWidth: 1.0,
+      fill: withAlpha(ledgerFill, ledgerFill[3] * la),
+      stroke: withAlpha(p.outlineVariant, 0.52 * la),
+      glass: 1.0 * la,
+    });
+
+    const padX = bp === 'mobile' ? 16 : 24;
+    const innerX = fCard.x + padX * rcFly.scale;
+    const innerW = Math.max(120, fCard.w - padX * 2 * rcFly.scale);
+
+    // Desktop / Tablet table header
+    if (rcSec.tableHeader) {
+      const thY = fCard.y + 13 * rcFly.scale;
+      const hdrCol = withAlpha(p.onSurfaceVariant, 0.84 * la);
+      const hdrStyle: TextStyle = { family: 'sans', weight: 600, size: 11.5 };
+      ctx.text.drawText('Commit', innerX, thY, hdrStyle, hdrCol, 'left');
+      const repoColX = innerX + innerW * (bp === 'desktop' ? 0.50 : 0.54);
+      ctx.text.drawText('Repository', repoColX, thY, hdrStyle, hdrCol, 'left');
+      if (bp === 'desktop') {
+        ctx.text.drawText('Subsystem', innerX + innerW * 0.78, thY, hdrStyle, hdrCol, 'left');
+      }
+      ctx.text.drawText('Updated', innerX + innerW, thY, hdrStyle, hdrCol, 'right');
+
+      ctx.sdf.push({
+        x: fCard.x + 1,
+        y: fCard.y + rcSec.tableHeader.h * rcFly.scale - 1,
+        w: fCard.w - 2,
+        h: 1,
+        fill: withAlpha(p.outlineVariant, 0.42 * la),
+      });
+    }
+
+    const nowMs = Date.now();
+    const visibleCommits = state.recentCommits.slice(0, rcSec.rows.length);
+    if (visibleCommits.length === 0) {
+      ctx.text.drawText(
+        'Syncing live commit history across Yasvara and Yasvara-Devices…',
+        innerX,
+        fCard.y + (rcSec.tableHeader ? rcSec.tableHeader.h + 22 : 24) * rcFly.scale,
+        FONT_BODY_SM,
+        withAlpha(p.onSurfaceVariant, la),
+        'left',
+        innerW,
+      );
+    } else {
+      for (let i = 0; i < visibleCommits.length; i++) {
+        const commit = visibleCommits[i];
+        const row = rcSec.rows[i];
+        const rowScreen: Rect = { x: row.x, y: row.y - sy + rcRev.translateY, w: row.w, h: row.h };
+        const fRow = transformChildWithFlyAway(rowScreen, rcOrigRect, rcFly);
+        const rowId = `devices-commit-row-${i}`;
+        const rowHover = ctx.getHover(rowId);
+
+        if (i > 0) {
+          ctx.sdf.push({
+            x: innerX,
+            y: fRow.y,
+            w: innerW,
+            h: 1,
+            fill: withAlpha(p.outlineVariant, 0.3 * la),
+          });
+        }
+
+        if (rowHover > 0.02) {
+          ctx.sdf.push({
+            x: fRow.x,
+            y: fRow.y + 4 * rcFly.scale,
+            w: fRow.w,
+            h: fRow.h - 8 * rcFly.scale,
+            radius: 12 * rcFly.scale,
+            fill: withAlpha(p.primaryContainer, (p.mode === 'light' ? 0.44 : 0.34) * rowHover * la),
+          });
+        }
+
+        const relTime = formatRelativeGitTime(commit.timestampIso, nowMs);
+
+        if (bp === 'mobile') {
+          const rx = innerX;
+          const rw = innerW;
+          ctx.text.drawText(
+            commit.title,
+            rx,
+            fRow.y + 11 * rcFly.scale,
+            { family: 'sans', weight: 600, size: 13 },
+            withAlpha(p.onSurface, la),
+            'left',
+            Math.max(80, rw - 62),
+          );
+          ctx.text.drawText(
+            relTime,
+            rx + rw,
+            fRow.y + 12 * rcFly.scale,
+            { family: 'mono', weight: 500, size: 10.5 },
+            withAlpha(p.onSurfaceVariant, 0.9 * la),
+            'right',
+          );
+
+          const shaStyle: TextStyle = { family: 'mono', weight: 700, size: 11 };
+          ctx.text.drawText(commit.shortSha, rx, fRow.y + 33 * rcFly.scale, shaStyle, withAlpha(p.primary, la), 'left');
+          const shaW = ctx.text.measureWidth(commit.shortSha, shaStyle);
+          ctx.text.drawText(
+            ` · ${commit.repoName} · ${commit.branch}`,
+            rx + shaW,
+            fRow.y + 33 * rcFly.scale,
+            { family: 'mono', weight: 400, size: 11 },
+            withAlpha(p.onSurfaceVariant, 0.9 * la),
+            'left',
+            Math.max(80, rw - shaW),
+          );
+
+          const subLine = `${commit.org} · ${commit.subsystemLabel} · ${commit.dateLabel}${commit.verified ? ' · Signed' : ''}`;
+          ctx.text.drawText(
+            subLine,
+            rx,
+            fRow.y + 52 * rcFly.scale,
+            { family: 'sans', weight: 400, size: 11 },
+            withAlpha(p.onSurfaceVariant, 0.78 * la),
+            'left',
+            rw,
+          );
+        } else {
+          const commitMaxW = innerW * (bp === 'desktop' ? 0.47 : 0.51);
+          const repoColX = innerX + innerW * (bp === 'desktop' ? 0.50 : 0.54);
+          const repoColW = innerW * (bp === 'desktop' ? 0.26 : 0.30);
+
+          // Col 1: Commit title + shortSha · author · Signed
+          ctx.text.drawText(
+            commit.title,
+            innerX,
+            fRow.y + 11 * rcFly.scale,
+            { family: 'sans', weight: 600, size: 13.5 },
+            withAlpha(lerpRgba(p.onSurface, p.onPrimaryContainer, rowHover * 0.45), la),
+            'left',
+            commitMaxW,
+          );
+          const shaStyle: TextStyle = { family: 'mono', weight: 700, size: 11 };
+          ctx.text.drawText(commit.shortSha, innerX, fRow.y + 33 * rcFly.scale, shaStyle, withAlpha(p.primary, la), 'left');
+          const shaW = ctx.text.measureWidth(commit.shortSha, shaStyle);
+          const authorMeta = ` · ${commit.author}${commit.verified ? ' · Signed' : ''}`;
+          ctx.text.drawText(
+            authorMeta,
+            innerX + shaW,
+            fRow.y + 33 * rcFly.scale,
+            { family: 'mono', weight: 400, size: 11 },
+            withAlpha(p.onSurfaceVariant, 0.86 * la),
+            'left',
+            Math.max(80, commitMaxW - shaW),
+          );
+
+          // Col 2: Repository name + org · branch
+          ctx.text.drawText(
+            commit.repoName,
+            repoColX,
+            fRow.y + 12 * rcFly.scale,
+            { family: 'mono', weight: 500, size: 11.5 },
+            withAlpha(p.onSurface, la),
+            'left',
+            repoColW,
+          );
+          ctx.text.drawText(
+            `${commit.org} · ${commit.branch}`,
+            repoColX,
+            fRow.y + 33 * rcFly.scale,
+            { family: 'mono', weight: 400, size: 10.5 },
+            withAlpha(p.onSurfaceVariant, 0.84 * la),
+            'left',
+            repoColW,
+          );
+
+          // Col 3 (Desktop): Clean unboxed Subsystem label
+          if (bp === 'desktop') {
+            ctx.text.drawText(
+              commit.subsystemLabel,
+              innerX + innerW * 0.78,
+              fRow.y + 21 * rcFly.scale,
+              { family: 'sans', weight: 500, size: 12 },
+              withAlpha(p.onSurfaceVariant, 0.94 * la),
+              'left',
+              innerW * 0.11,
+            );
+          }
+
+          // Col 4: Right-aligned tabular timestamps
+          const rightEnd = innerX + innerW - (rowHover > 0.05 ? 16 : 0);
+          ctx.text.drawText(
+            relTime,
+            rightEnd,
+            fRow.y + 12 * rcFly.scale,
+            { family: 'mono', weight: 600, size: 11.5 },
+            withAlpha(p.onSurface, la),
+            'right',
+          );
+          ctx.text.drawText(
+            commit.dateLabel,
+            rightEnd,
+            fRow.y + 33 * rcFly.scale,
+            { family: 'mono', weight: 400, size: 10.5 },
+            withAlpha(p.onSurfaceVariant, 0.82 * la),
+            'right',
+          );
+          if (rowHover > 0.05) {
+            ctx.pushAnimatedIcon(
+              SdfIconId.ChevronRight,
+              innerX + innerW - 5,
+              fRow.y + fRow.h * 0.5,
+              9.5,
+              withAlpha(p.primary, rowHover * la),
+              rowId,
+            );
+          }
+        }
+      }
+    }
+
+    // Bottom footer strip inside the ledger
+    const fFoot = transformChildWithFlyAway(
+      {
+        x: rcSec.footerRow.x,
+        y: rcSec.footerRow.y - sy + rcRev.translateY,
+        w: rcSec.footerRow.w,
+        h: rcSec.footerRow.h,
+      },
+      rcOrigRect,
+      rcFly,
+    );
+    const footHover = ctx.getHover('devices-commits-footer-all');
+    ctx.sdf.push({
+      x: fCard.x + 1,
+      y: fFoot.y,
+      w: fCard.w - 2,
+      h: 1,
+      fill: withAlpha(p.outlineVariant, 0.36 * la),
+    });
+    if (footHover > 0.02) {
+      ctx.sdf.push({
+        x: fFoot.x + 6,
+        y: fFoot.y + 4,
+        w: fFoot.w - 12,
+        h: fFoot.h - 8,
+        radius: 14,
+        fill: withAlpha(p.primary, 0.07 * footHover * la),
+      });
+    }
+
+    if (bp === 'mobile') {
+      ctx.text.drawText(
+        'Open Live Changelogs & Repo Filter →',
+        fFoot.x + fFoot.w * 0.5,
+        fFoot.y + 16 * rcFly.scale,
+        { family: 'sans', weight: 600, size: 12.5 },
+        withAlpha(p.primary, la),
+        'center',
+      );
+    } else {
+      const summaryLeft =
+        state.gitRepoTotal > 0
+          ? `${state.gitCommitTotal} recent commits indexed across ${state.gitRepoTotal} repositories · Yasvara & Yasvara-Devices`
+          : 'Live commit feed across Yasvara & Yasvara-Devices repositories';
+      ctx.text.drawText(
+        summaryLeft,
+        innerX,
+        fFoot.y + 15 * rcFly.scale,
+        { family: 'mono', weight: 400, size: 11 },
+        withAlpha(p.onSurfaceVariant, 0.86 * la),
+        'left',
+        Math.max(120, innerW - 230),
+      );
+      ctx.text.drawText(
+        'Filter by repo & branch in Docs →',
+        innerX + innerW,
+        fFoot.y + 15 * rcFly.scale,
+        { family: 'sans', weight: 600, size: 12 },
+        withAlpha(p.primary, la),
+        'right',
+      );
+    }
   }
 
   return deviceMockupScreenRect;

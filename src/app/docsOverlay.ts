@@ -61,16 +61,18 @@ export class DocsOverlayController {
     this.options = options;
     this.currentPage = getDocPageBySlug(parseDocsSlugFromPathname(window.location.pathname));
 
-    // Reuse or create the semantic #yasvara-docs mount
+    // Reuse or create the semantic #yasvara-docs mount (seamlessly hydrating SSR docs)
     const existing = document.getElementById('yasvara-docs');
     if (existing instanceof HTMLDivElement) {
       this.root = existing;
+      delete this.root.dataset.ssr;
       this.root.innerHTML = '';
     } else {
       this.root = document.createElement('div');
       this.root.id = 'yasvara-docs';
       document.body.appendChild(this.root);
     }
+    document.documentElement.classList.remove('yv-ssr-doc');
     this.root.setAttribute('role', 'region');
     this.root.setAttribute('aria-label', 'Yasvara AOSP Documentation');
     this.root.dataset.open = '0';
@@ -111,6 +113,7 @@ export class DocsOverlayController {
             <div class="yv-toc-footer">
               <div class="yv-toc-subhead">Release Portal</div>
               <a class="yv-toc-ext-link" href="/docs/builds-downloads/" data-doc-slug="builds-downloads">Signed Builds &amp; SHA-256</a>
+              <a class="yv-toc-ext-link" href="/docs/webusb-flasher/" data-doc-slug="webusb-flasher">WebUSB Fastboot Flasher</a>
               <a class="yv-toc-ext-link" href="/docs/changelogs/" data-doc-slug="changelogs">Changelogs &amp; ASB Feed</a>
               <a class="yv-toc-ext-link" href="/docs/device-wiki-onyx/" data-doc-slug="device-wiki-onyx">POCO F7 (onyx) Wiki</a>
             </div>
@@ -212,6 +215,17 @@ export class DocsOverlayController {
     }
     const targetSlug = slug ?? parseDocsSlugFromPathname(window.location.pathname);
     this.navigateToSlug(targetSlug, '', pushHistory, false);
+
+    // Support Schema.org WebSite SearchAction (?q=search_term)
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const initialQuery = params.get('q')?.trim();
+      if (initialQuery) {
+        this.openSearch(initialQuery);
+      }
+    } catch {
+      // Ignore malformed URL search strings
+    }
   }
 
   public navigateToSlug(
@@ -504,6 +518,8 @@ export class DocsOverlayController {
     };
     setMeta('meta[name="description"]', 'content', page.description);
     setMeta('link[rel="canonical"]', 'href', fullUrl);
+    setMeta('link[rel="alternate"][hreflang="en"]', 'href', fullUrl);
+    setMeta('link[rel="alternate"][hreflang="x-default"]', 'href', fullUrl);
     setMeta('meta[property="og:url"]', 'content', fullUrl);
     setMeta('meta[property="og:title"]', 'content', page.seoTitle);
     setMeta('meta[property="og:description"]', 'content', page.description);

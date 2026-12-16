@@ -51,7 +51,7 @@ export type DocBlock =
     }
   | {
       readonly type: 'portal';
-      readonly widget: 'builds-portal' | 'changelogs-portal';
+      readonly widget: 'builds-portal' | 'changelogs-portal' | 'webusb-flasher';
       readonly fallbackText: string;
     };
 
@@ -276,6 +276,84 @@ ro.yasvara.base=aosp-17`,
                 'Ready-to-use daily driver with banking apps, Play Integrity SSOT, and zero OEM bloat.',
               ],
             ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    slug: 'webusb-flasher',
+    category: 'releases',
+    navLabel: 'WebUSB Flasher',
+    title: 'Browser WebUSB Fastboot Flasher',
+    seoTitle: 'Yasvara AOSP WebUSB Fastboot Flasher — Wasm SIMD128 Browser Tool',
+    description:
+      'Flash signed Yasvara AOSP 17.0 partition images directly from Chrome, Edge, or Brave via W3C WebUSB Fastboot accelerated with WebAssembly SIMD128 sparse compression.',
+    summary:
+      'Zero-install browser Fastboot v1 flasher accelerated by a hand-assembled WebAssembly SIMD128 (`v128`) Android Sparse encoder, AVB 2.0 `vbmeta` flag patcher, and built-in POCO F7 (`onyx`) dry-run simulator.',
+    readTime: 'WebUSB + SIMD128',
+    updatedAt: '2026-12-15',
+    sourceRepo: {
+      label: 'Yasvara/android',
+      url: 'https://github.com/Yasvara/android/tree/yasvara-17.0',
+    },
+    keywords: [
+      'webusb',
+      'fastboot',
+      'flasher',
+      'wasm',
+      'simd128',
+      'android sparse',
+      'vbmeta',
+      'poco f7',
+      'onyx',
+      'bootloader',
+      'slot',
+    ],
+    schemaKind: 'HowTo',
+    sections: [
+      {
+        id: 'interactive-webusb-flasher',
+        heading: 'WebUSB Fastboot Station (Wasm SIMD128)',
+        blocks: [
+          {
+            type: 'portal',
+            widget: 'webusb-flasher',
+            fallbackText:
+              'Browser-based W3C WebUSB Fastboot flasher with WebAssembly SIMD128 sparse block encoding, AVB0 vbmeta patching, and POCO F7 dry-run simulator.',
+          },
+        ],
+      },
+      {
+        id: 'simd128-architecture',
+        heading: 'How WebAssembly SIMD128 Accelerates Browser Flashing',
+        blocks: [
+          {
+            type: 'paragraph',
+            text: 'Raw Android partition images (`boot.img`, `vendor_boot.img`, `super.img`) often contain tens or hundreds of megabytes of zero-padded slack blocks. Sending raw zeroes over USB bulk endpoints wastes bandwidth and risks hitting the bootloader `max-download-size` ceiling.',
+          },
+          {
+            type: 'list',
+            items: [
+              {
+                lead: '128-bit v128 Uniform Block Scan:',
+                text: 'Each 4096-byte Android Sparse block is scanned 16 bytes per cycle using native WebAssembly `i32x4.splat`, `v128.load`, `i32x4.eq`, and `v128.all_true` instructions to classify `DONT_CARE` (zero) and `FILL` runs at multi-GB/s speeds inside browser memory.',
+              },
+              {
+                lead: 'Automatic Multi-Chunk Splitting:',
+                text: 'When a payload exceeds the device-reported `getvar:max-download-size`, the encoder emits canonical `0xED26FF3A` Android Sparse chunks sized safely under the bootloader buffer limit.',
+              },
+              {
+                lead: 'In-Flight AVB0 VBMeta Flag Patching:',
+                text: 'When enabled, `vbmeta` images carrying the `AVB0` magic header have their big-endian flags word at byte offset `120` patched in memory (`0x1 | 0x2`)—mirroring `fastboot --disable-verity --disable-verification` without mutating files on disk.',
+              },
+            ],
+          },
+          {
+            type: 'callout',
+            tone: 'info',
+            title: 'USB Driver & Browser Prerequisites',
+            text: 'Use Chromium-based browsers (Chrome, Edge, Brave, Opera) over HTTPS or localhost. On Windows, ensure the Google USB Fastboot driver (WinUSB) is installed and close any running `adb`/`fastboot` terminal holding the USB interface. On Linux, configure standard `51-android.rules` udev permissions.',
           },
         ],
       },

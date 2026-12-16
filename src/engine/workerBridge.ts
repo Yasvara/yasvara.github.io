@@ -314,6 +314,16 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
 
   syncDocsForTab(initialTab, false);
 
+  const handleOpenUrl = (url: string): void => {
+    if (url.startsWith('/docs/')) {
+      const slug = parseDocsSlugFast(url);
+      dispatch({ type: 'setTab', tab: 'docs' });
+      syncDocsForTab('docs', true, slug);
+      return;
+    }
+    openExternalUrl(url);
+  };
+
   const viteBase = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
   const baseUrl = new URL(viteBase, window.location.origin).href;
 
@@ -710,7 +720,7 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
             lastSemanticCursor = cursor;
             syncCanvasCursor();
           },
-          onOpenUrl: openExternalUrl,
+          onOpenUrl: handleOpenUrl,
           onCopyText: copyToClipboard,
           onThemeColor: applyThemeColor,
           onPersistTheme: savePersistedTheme,
@@ -791,7 +801,7 @@ export function bootYasvara(initialCanvas: HTMLCanvasElement): BootedYasvara {
             syncCanvasCursor();
             break;
           case 'openUrl':
-            openExternalUrl(msg.url);
+            handleOpenUrl(msg.url);
             break;
           case 'copyText':
             copyToClipboard(msg.text);

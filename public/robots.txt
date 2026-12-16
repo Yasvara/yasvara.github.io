@@ -1,4 +1,5 @@
 User-agent: *
 Allow: /
 
+# Primary XML sitemap & LLM/crawler index
 Sitemap: https://yasvara.github.io/sitemap.xml

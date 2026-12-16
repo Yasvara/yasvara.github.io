@@ -730,6 +730,63 @@ test('Wallpapers tab defaults to Explore endless grid (4/3/2 cols, no Load More 
   }
 });
 
+test('Home and Devices Recent Commits ledgers fit cleanly without overlap and resolve hit targets', () => {
+  const homeDesktop = computePageLayout(1440, 900, FALLBACK_REPOS.length, 'home');
+  const hc = homeDesktop.hero.recentCommits;
+  assert.ok(hc, 'Desktop Home renders Recent Commits card beneath AOSP widgets');
+  assert.equal(hc.rows.length, 3);
+  assert.ok(hc.container.y > homeDesktop.hero.aospWidgets!.container.y + homeDesktop.hero.aospWidgets!.container.h);
+  assert.ok(hc.container.y + hc.container.h < homeDesktop.bounds.footerStart);
+  assert.equal(homeDesktop.bounds.totalHeight, 900, 'Home remains exact single viewport');
+
+  const homeTargets = buildHitTargets(homeDesktop, FALLBACK_REPOS, false);
+  const hitHomeRow0 = hitTestLayout(
+    hc.rows[0].x + 24,
+    hc.rows[0].y + hc.rows[0].h * 0.5,
+    0,
+    homeDesktop,
+    homeTargets,
+    false,
+    0,
+    false,
+    0,
+    false,
+    0,
+  );
+  assert.equal(hitHomeRow0?.kind, 'home-commit-row');
+  assert.equal(hitHomeRow0?.index, 0);
+
+  const hitHomeAll = hitTestLayout(
+    hc.allBtn.x + hc.allBtn.w * 0.5,
+    hc.allBtn.y + hc.allBtn.h * 0.5,
+    0,
+    homeDesktop,
+    homeTargets,
+    false,
+    0,
+    false,
+    0,
+    false,
+    0,
+  );
+  assert.equal(hitHomeAll?.kind, 'home-commits-all');
+
+  for (const [w, h] of [
+    [1440, 900],
+    [834, 1194],
+    [390, 844],
+  ] as const) {
+    const devLayout = computePageLayout(w, h, FALLBACK_REPOS.length, 'devices');
+    const dc = devLayout.releases.recentCommits;
+    assert.equal(dc.rows.length, 5, `${w}x${h} Devices ledger has 5 rows`);
+    assert.ok(dc.headerY > devLayout.releases.deviceCard.y + devLayout.releases.deviceCard.h);
+    assert.ok(dc.endY <= devLayout.bounds.footerStart);
+    const devTargets = buildHitTargets(devLayout, FALLBACK_REPOS, false);
+    assert.equal(devTargets.filter((t) => t.kind === 'devices-commit-row').length, 5);
+    assert.ok(devTargets.some((t) => t.kind === 'devices-commits-all'));
+  }
+});
+
 
 
 

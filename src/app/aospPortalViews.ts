@@ -29,6 +29,7 @@ import {
   mergeAndSortGitCommits,
   YasvaraGitOrg,
 } from '../data/liveGitFeed';
+import { mountWebUsbFlasherPortal } from './webusbFlasherView';
 
 export interface PortalHydrateOptions {
   readonly onCopyText: (text: string) => void;
@@ -55,6 +56,11 @@ export function hydrateDocsPortals(container: HTMLElement, options: PortalHydrat
   const changelogsMount = container.querySelector('[data-portal="changelogs-portal"]');
   if (changelogsMount instanceof HTMLElement) {
     mountChangelogsPortal(changelogsMount, options);
+  }
+
+  const flasherMount = container.querySelector('[data-portal="webusb-flasher"]');
+  if (flasherMount instanceof HTMLElement) {
+    mountWebUsbFlasherPortal(flasherMount, options);
   }
 }
 
@@ -493,9 +499,11 @@ function mountChangelogsPortal(root: HTMLElement, options: PortalHydrateOptions)
       ? 'Syncing GitHub…'
       : snapshot.source === 'github-live'
         ? 'Live GitHub API'
-        : snapshot.source === 'cached'
-          ? 'Live Cache (5m)'
-          : 'Baseline Fallback';
+        : snapshot.source === 'snapshot'
+          ? 'Synced Snapshot (CI)'
+          : snapshot.source === 'cached'
+            ? 'Live Cache (5m)'
+            : 'Baseline Fallback';
 
     const totalRepos = snapshot.repos.length;
 

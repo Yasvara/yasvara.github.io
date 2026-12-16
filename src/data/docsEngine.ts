@@ -343,29 +343,44 @@ export function renderDocArticleInnerHtml(page: DocPage): string {
 export function buildDocSeoJsonLd(page: DocPage): Record<string, unknown> {
   const url = `${SITE_ORIGIN}/docs/${page.slug}/`;
   const categoryLabel = getDocCategoryLabel(page.category);
+  const ogImage = `${SITE_ORIGIN}/assets/framefx/lapis-gbuffer.jpg`;
   const graph: Record<string, unknown>[] = [
     {
       '@type': 'TechArticle',
       headline: page.title,
       description: page.description,
       url,
+      mainEntityOfPage: {
+        '@type': 'WebPage',
+        '@id': url,
+      },
+      image: {
+        '@type': 'ImageObject',
+        url: ogImage,
+        width: 1280,
+        height: 576,
+      },
+      datePublished: page.updatedAt,
       dateModified: page.updatedAt,
       inLanguage: 'en',
       author: {
         '@type': 'Person',
+        '@id': `${SITE_ORIGIN}/#founder`,
         name: 'Mohammad Farid Hendianto',
         alternateName: 'IRedDragonICY',
         url: 'https://github.com/IRedDragonICY',
       },
       publisher: {
         '@type': 'Organization',
+        '@id': `${SITE_ORIGIN}/#organization`,
         name: 'Yasvara AOSP',
-        url: SITE_ORIGIN,
+        url: `${SITE_ORIGIN}/`,
       },
       keywords: page.keywords.join(', '),
       proficiencyLevel: 'Expert',
       about: {
         '@type': 'SoftwareApplication',
+        '@id': `${SITE_ORIGIN}/#software`,
         name: 'Yasvara AOSP',
         operatingSystem: 'Android 17 (CodeLinaro QSSI 17.0)',
       },
@@ -380,6 +395,23 @@ export function buildDocSeoJsonLd(page: DocPage): Record<string, unknown> {
       ],
     },
   ];
+
+  if (page.slug === 'webusb-flasher') {
+    graph.push({
+      '@type': 'WebApplication',
+      name: 'Yasvara AOSP Browser WebUSB Fastboot Flasher',
+      applicationCategory: 'UtilitiesApplication',
+      operatingSystem: 'Windows, macOS, Linux, ChromeOS, Android',
+      browserRequirements: 'Requires WebUSB (Chrome, Edge, Brave) and WebAssembly SIMD128',
+      url,
+      description: page.description,
+      offers: {
+        '@type': 'Offer',
+        price: '0',
+        priceCurrency: 'USD',
+      },
+    });
+  }
 
   if (page.schemaKind === 'HowTo') {
     graph.push({

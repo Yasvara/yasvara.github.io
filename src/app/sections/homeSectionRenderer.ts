@@ -1,4 +1,5 @@
 import { HERO_SPEC } from '../../data/content';
+import { formatRelativeGitTime, LiveGitCommit } from '../../data/liveGitFeed';
 import {
   AospWidgetState,
   computeQsTileCornerRadius,
@@ -30,6 +31,8 @@ export interface HomeHeroRenderState {
   readonly phoneHintAlpha: number;
   readonly kacaSharpTex: WebGLTexture | null;
   readonly kacaBlurTex: WebGLTexture | null;
+  readonly recentCommits: readonly LiveGitCommit[];
+  readonly gitRepoTotal: number;
 }
 
 export interface HomeHeroRenderResult {
@@ -367,6 +370,165 @@ export function renderHomeHeroSection(
       'left',
       qtw,
     );
+  }
+
+  // Editorial Recent Repository Commits Card (Desktop & Tablet when space permits — zero pill clutter)
+  const hc = ctx.layout.hero.recentCommits;
+  if (hc) {
+    const hcy = hc.container.y + heroOffsetY;
+    const cardFill = p.mode === 'light' ? withAlpha(p.surfaceContainerLowest, 0.92) : withAlpha(p.surfaceContainer, 0.92);
+    ctx.sdf.push({
+      x: hc.container.x,
+      y: hcy,
+      w: hc.container.w,
+      h: hc.container.h,
+      radius: 22,
+      borderWidth: 1.0,
+      fill: cardFill,
+      stroke: withAlpha(p.outlineVariant, p.mode === 'light' ? 0.5 : 0.36),
+      glass: 0.92,
+    });
+
+    // Clean editorial header row
+    const headerTitle = state.gitRepoTotal > 0 ? `Recent Commits · ${state.gitRepoTotal} repos` : 'Recent Commits';
+    ctx.text.drawText(
+      headerTitle,
+      hc.container.x + 16,
+      hcy + 12,
+      { family: 'sans', weight: 700, size: 12.5 },
+      p.onSurface,
+      'left',
+      hc.allBtn.x - hc.container.x - 22,
+    );
+
+    const allHover = ctx.getHover('home-commits-all');
+    const allY = hc.allBtn.y + heroOffsetY;
+    if (allHover > 0.02) {
+      ctx.sdf.push({
+        x: hc.allBtn.x,
+        y: allY,
+        w: hc.allBtn.w,
+        h: hc.allBtn.h,
+        radius: 10,
+        fill: withAlpha(p.primary, 0.1 * allHover),
+      });
+    }
+    ctx.text.drawText(
+      'Full History',
+      hc.allBtn.x + hc.allBtn.w - 22,
+      allY + 7,
+      { family: 'sans', weight: 600, size: 11.5 },
+      p.primary,
+      'right',
+    );
+    ctx.pushAnimatedIcon(
+      SdfIconId.ChevronRight,
+      hc.allBtn.x + hc.allBtn.w - 11,
+      allY + hc.allBtn.h * 0.5,
+      9,
+      p.primary,
+      'home-commits-all',
+    );
+
+    ctx.sdf.push({
+      x: hc.container.x + 16,
+      y: hcy + hc.headerRect.h - 1,
+      w: hc.container.w - 32,
+      h: 1,
+      fill: withAlpha(p.outlineVariant, 0.36),
+    });
+
+    const nowMs = Date.now();
+    const visibleCount = Math.min(hc.rows.length, state.recentCommits.length);
+    if (visibleCount === 0) {
+      ctx.text.drawText(
+        'Syncing repository history from Yasvara & Yasvara-Devices…',
+        hc.container.x + 16,
+        hcy + hc.headerRect.h + 18,
+        { family: 'sans', weight: 400, size: 12 },
+        p.onSurfaceVariant,
+        'left',
+        hc.container.w - 32,
+      );
+    } else {
+      for (let i = 0; i < visibleCount; i++) {
+        const commit = state.recentCommits[i];
+        const row = hc.rows[i];
+        const ry = row.y + heroOffsetY;
+        const rowId = `home-commit-row-${i}`;
+        const rowHover = ctx.getHover(rowId);
+
+        if (i > 0) {
+          ctx.sdf.push({
+            x: hc.container.x + 16,
+            y: ry,
+            w: hc.container.w - 32,
+            h: 1,
+            fill: withAlpha(p.outlineVariant, 0.28),
+          });
+        }
+        if (rowHover > 0.02) {
+          ctx.sdf.push({
+            x: row.x,
+            y: ry + 3,
+            w: row.w,
+            h: row.h - 6,
+            radius: 12,
+            fill: withAlpha(p.primaryContainer, (p.mode === 'light' ? 0.44 : 0.34) * rowHover),
+          });
+        }
+
+        const relTime = formatRelativeGitTime(commit.timestampIso, nowMs);
+        const textX = row.x + 6;
+        const rightEdge = row.x + row.w - 6;
+        const timeReserve = 66;
+        const titleMaxW = Math.max(110, rightEdge - textX - timeReserve);
+
+        ctx.text.drawText(
+          commit.title,
+          textX,
+          ry + 9,
+          { family: 'sans', weight: 600, size: 12.5 },
+          lerpRgba(p.onSurface, p.onPrimaryContainer, rowHover * 0.5),
+          'left',
+          titleMaxW,
+        );
+        ctx.text.drawText(
+          relTime,
+          rightEdge,
+          ry + 10,
+          { family: 'mono', weight: 500, size: 10.5 },
+          withAlpha(p.onSurfaceVariant, 0.88),
+          'right',
+        );
+
+        const shaStyle: TextStyle = { family: 'mono', weight: 700, size: 10.5 };
+        ctx.text.drawText(commit.shortSha, textX, ry + 30, shaStyle, p.primary, 'left');
+        const shaW = ctx.text.measureWidth(commit.shortSha, shaStyle);
+        const shortRepo = commit.repoName.replace(/^android_/, '');
+        const metaText = ` · ${shortRepo} (${commit.branch}) · ${commit.subsystemLabel}`;
+        ctx.text.drawText(
+          metaText,
+          textX + shaW,
+          ry + 30,
+          { family: 'mono', weight: 400, size: 10.5 },
+          withAlpha(p.onSurfaceVariant, 0.86),
+          'left',
+          Math.max(80, rightEdge - (textX + shaW) - (rowHover > 0.05 ? 16 : 0)),
+        );
+
+        if (rowHover > 0.05) {
+          ctx.pushAnimatedIcon(
+            SdfIconId.ChevronRight,
+            rightEdge - 5,
+            ry + 35,
+            8.5,
+            withAlpha(p.primary, rowHover),
+            rowId,
+          );
+        }
+      }
+    }
   }
 
   // Grounded 3-layer soft elliptical ambient shadow + quiet "Drag to rotate 360°" affordance beneath 3D POCO F7 stage

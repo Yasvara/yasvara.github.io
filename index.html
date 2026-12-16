@@ -3,37 +3,55 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Yasvara AOSP — Rust-Native Android 17 Custom ROM &amp; framefx</title>
+    <title>Yasvara AOSP — Rust-Native Android 17 ROM for POCO F7</title>
     <meta
       name="description"
-      content="Yasvara AOSP: CodeLinaro QSSI 17.0 Rust-native custom ROM with framefx Vulkan frame generation and Lepas 120 FPS unlocker for Unreal Engine, Delta Force, Roblox, Genshin Impact, Honkai: Star Rail, ZZZ, and Wuthering Waves."
+      content="Yasvara AOSP is a Rust-native Android 17 (QSSI 17.0) custom ROM for POCO F7 with framefx Vulkan 120 FPS unlocking, signed builds, and WebUSB flasher."
     />
     <meta
       name="keywords"
-      content="Yasvara AOSP, Android 17 custom ROM, QSSI 17.0, POCO F7 AOSP, onyx AOSP, framefx, Lepas 120 FPS unlocker, Luwes Vulkan frame generation, Genshin Impact 120 FPS Android, Wuthering Waves 120 FPS, Delta Force 120 FPS, Honkai Star Rail 120 FPS, Zenless Zone Zero ZZZ 120 FPS, Roblox 120 FPS, Unreal Engine 120 FPS Android, Rust Android ROM"
+      content="Yasvara AOSP, Android 17 custom ROM, QSSI 17.0, POCO F7 custom ROM, onyx AOSP, WebUSB Fastboot Flasher, Wasm SIMD128 flasher, framefx, Lepas 120 FPS unlocker, Luwes Vulkan frame generation, Genshin Impact 120 FPS Android, Wuthering Waves 120 FPS, Delta Force 120 FPS, Rust Android ROM"
     />
-    <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large" />
+    <meta name="author" content="Mohammad Farid Hendianto (@IRedDragonICY)" />
+    <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1" />
     <link rel="canonical" href="https://yasvara.github.io/" />
+    <link rel="alternate" hreflang="en" href="https://yasvara.github.io/" />
+    <link rel="alternate" hreflang="x-default" href="https://yasvara.github.io/" />
+    <link rel="sitemap" type="application/xml" title="Sitemap" href="/sitemap.xml" />
+    <link rel="preconnect" href="https://api.github.com" crossorigin />
+    <link rel="dns-prefetch" href="https://avatars.githubusercontent.com" />
 
     <!-- OpenGraph Social Card -->
     <meta property="og:type" content="website" />
+    <meta property="og:locale" content="en_US" />
     <meta property="og:site_name" content="Yasvara AOSP" />
     <meta property="og:url" content="https://yasvara.github.io/" />
-    <meta property="og:title" content="Yasvara AOSP — Rust-Native Android 17 Custom ROM &amp; framefx" />
+    <meta property="og:title" content="Yasvara AOSP — Rust-Native Android 17 ROM for POCO F7" />
     <meta
       property="og:description"
-      content="Rust-native AOSP custom ROM with in-process Vulkan frame generation (Lapis, Luwes, Kelir) and Lepas 120 FPS unlocker for all Unreal Engine games, Delta Force, Roblox, Genshin Impact, Honkai: Star Rail, ZZZ, and Wuthering Waves."
+      content="Rust-native Android 17 (QSSI 17.0) custom ROM for POCO F7 (onyx) featuring framefx Vulkan 120 FPS, signed VANILLA/GMS builds, and a Wasm SIMD128 WebUSB Fastboot Flasher."
     />
     <meta property="og:image" content="https://yasvara.github.io/assets/framefx/lapis-gbuffer.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1280" />
+    <meta property="og:image:height" content="576" />
+    <meta
+      property="og:image:alt"
+      content="Yasvara AOSP framefx Vulkan render-graph pipeline and POCO F7 Android 17 custom ROM"
+    />
 
     <!-- Twitter / X Social Card -->
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Yasvara AOSP — 120 FPS Custom ROM &amp; framefx for POCO F7" />
+    <meta name="twitter:title" content="Yasvara AOSP — Rust-Native Android 17 ROM for POCO F7" />
     <meta
       name="twitter:description"
-      content="CodeLinaro QSSI 17.0 Rust-native AOSP for POCO F7 featuring framefx Vulkan frame generation and Lepas 120 FPS unlocker for Unreal Engine, Delta Force, Roblox, Genshin, Honkai, ZZZ &amp; Wuthering Waves."
+      content="Rust-native Android 17 custom ROM for POCO F7 (onyx) with framefx Vulkan 120 FPS unlocking, signed builds, and Wasm SIMD128 WebUSB Fastboot Flasher."
     />
     <meta name="twitter:image" content="https://yasvara.github.io/assets/framefx/lapis-gbuffer.jpg" />
+    <meta
+      name="twitter:image:alt"
+      content="Yasvara AOSP framefx Vulkan render-graph pipeline and POCO F7 Android 17 custom ROM"
+    />
 
     <meta name="google-site-verification" content="P8sRdTqv-4XguaChv0mhYPyxw4lqVZZuqlwx59lu310" />
     <meta name="theme-color" content="#f5f9f2" />
@@ -43,37 +61,84 @@
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%232e6a44'/%3E%3Cpath d='M9.2 8.4Q12.2 14.5 16 17.0Q19.8 14.5 22.8 8.4M16 17.0V24.0' fill='none' stroke='%23f5f9f2' stroke-width='3.1' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
     />
 
-    <!-- Structured Data (Schema.org JSON-LD) for Rich Search Snippets -->
+    <!-- Structured Data (Schema.org JSON-LD) for Rich Search Snippets & Entity Authority -->
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
         "@graph": [
           {
+            "@type": "Organization",
+            "@id": "https://yasvara.github.io/#organization",
+            "name": "Yasvara AOSP",
+            "url": "https://yasvara.github.io/",
+            "logo": {
+              "@type": "ImageObject",
+              "url": "https://yasvara.github.io/assets/framefx/lapis-gbuffer.jpg",
+              "width": 1280,
+              "height": 576
+            },
+            "sameAs": [
+              "https://github.com/Yasvara",
+              "https://github.com/Yasvara-Devices",
+              "https://github.com/IRedDragonICY",
+              "https://github.com/Yasvara/android"
+            ],
+            "founder": { "@id": "https://yasvara.github.io/#founder" }
+          },
+          {
+            "@type": "Person",
+            "@id": "https://yasvara.github.io/#founder",
+            "name": "Mohammad Farid Hendianto",
+            "alternateName": "IRedDragonICY",
+            "url": "https://github.com/IRedDragonICY",
+            "image": "https://avatars.githubusercontent.com/IRedDragonICY?size=256",
+            "sameAs": [
+              "https://github.com/IRedDragonICY",
+              "https://saweria.co/IRedDragonICY",
+              "https://ko-fi.com/ireddragonicy"
+            ]
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://yasvara.github.io/#website",
+            "url": "https://yasvara.github.io/",
+            "name": "Yasvara AOSP",
+            "description": "Official portal for Yasvara AOSP, a Rust-native Android 17 custom ROM for POCO F7 (onyx) with framefx Vulkan 120 FPS and WebUSB Fastboot Flasher.",
+            "inLanguage": "en",
+            "publisher": { "@id": "https://yasvara.github.io/#organization" },
+            "potentialAction": {
+              "@type": "SearchAction",
+              "target": {
+                "@type": "EntryPoint",
+                "urlTemplate": "https://yasvara.github.io/docs/?q={search_term_string}"
+              },
+              "query-input": "required name=search_term_string"
+            }
+          },
+          {
             "@type": "SoftwareApplication",
+            "@id": "https://yasvara.github.io/#software",
             "name": "Yasvara AOSP",
             "alternateName": "Yasvara AOSP QSSI 17.0",
             "applicationCategory": "OperatingSystem",
             "operatingSystem": "Android 17 (CodeLinaro QSSI 17.0)",
             "softwareVersion": "yasvara-17.0",
             "url": "https://yasvara.github.io/",
-            "downloadUrl": "https://github.com/Yasvara/android/tree/yasvara-17.0",
-            "codeRepository": "https://github.com/Yasvara",
-            "author": {
-              "@type": "Person",
-              "name": "Mohammad Farid Hendianto",
-              "alternateName": "IRedDragonICY",
-              "url": "https://github.com/IRedDragonICY",
-              "image": "https://avatars.githubusercontent.com/IRedDragonICY?size=256"
-            },
-            "description": "Rust-native AOSP custom ROM for POCO F7 (onyx) featuring in-process Vulkan frame generation (Lapis, Luwes, Kelir) and Lepas 120 FPS unlocker.",
+            "downloadUrl": "https://yasvara.github.io/docs/builds-downloads/",
+            "installUrl": "https://yasvara.github.io/docs/webusb-flasher/",
+            "codeRepository": "https://github.com/Yasvara/android",
+            "image": "https://yasvara.github.io/assets/framefx/lapis-gbuffer.jpg",
+            "author": { "@id": "https://yasvara.github.io/#founder" },
+            "publisher": { "@id": "https://yasvara.github.io/#organization" },
+            "description": "Rust-native Android 17 custom ROM for POCO F7 (onyx) featuring in-process Vulkan frame generation (Lapis, Luwes, Kelir), Lepas 120 FPS unlocker, and a Wasm SIMD128 WebUSB Fastboot Flasher.",
             "featureList": [
-              "Full Rust native AOSP core subsystems",
+              "Zero-dependency Rust native AOSP core subsystems",
               "Lepas engine-agnostic 120 FPS unlocker",
               "Luwes Vulkan frame generation & SGSR upscaling",
               "Lapis runtime Vulkan render graph splitting",
               "Kelir depth-aware post-processing strictly below HUD",
-              "Nada FastMixer Rust audio DSP",
-              "Hentak Hexagon CDSP directional haptics",
+              "Browser WebUSB Fastboot Flasher accelerated with WebAssembly SIMD128",
+              "Signed AVB 2.0 & Ed25519 Pasang CoW OTA updates",
               "Laras Material 3 Expressive OKLab studio"
             ],
             "offers": {
@@ -113,7 +178,15 @@
                 "name": "What device does Yasvara AOSP support?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Yasvara AOSP targets POCO F7 (codename onyx) on CodeLinaro QSSI 17.0 (branch yasvara-17.0) with an open-source Rust thermal engine (MiThermalEngine), Hexagon CDSP haptics (Hentak), and yv A/B CoW super flashing."
+                  "text": "Yasvara AOSP targets POCO F7 (codename onyx) on CodeLinaro QSSI 17.0 (branch yasvara-17.0) with an open-source Rust thermal engine (MiThermalEngine), Hexagon CDSP haptics (Hentak), signed VANILLA/GMS builds, and Pasang A/B CoW OTA updates."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Can I flash Yasvara AOSP from a browser without installing ADB or Fastboot?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. Open Yasvara Docs -> WebUSB Flasher in Chrome, Edge, or Brave to flash partition images over W3C WebUSB accelerated by WebAssembly SIMD128 sparse compression, or download generated .sh/.bat flash scripts."
                 }
               },
               {
@@ -292,6 +365,16 @@
       @keyframes yvDriftC{0%{transform:translate(-5%,4%) scale(.92)}100%{transform:translate(5%,-5%) scale(1.06)}}
       @keyframes yvCausticSpin{0%{transform:rotate(0deg)}100%{transform:rotate(360deg)}}
       @media(prefers-reduced-motion:reduce){#yasvara-loader,#yasvara-loader-bar,#yasvara-loader .yv-stage,#yasvara-loader .yv-orbit,#yasvara-loader .yv-cookie-outer,#yasvara-loader .yv-cookie,#yasvara-loader .yv-ring,#yasvara-loader .yv-y,#yasvara-loader .yv-wave-svg,#yasvara-loader .yv-blob,#yasvara-loader .yv-caustic{animation:none!important;transition:none!important}}
+      /* Instant-LCP SSR Docs: render pre-rendered article immediately at 0ms without splash loader blocking paint */
+      html.yv-ssr-doc #yasvara-loader{display:none!important}
+      #yasvara-docs[data-ssr="1"]{position:fixed;inset:0;z-index:25;overflow-y:auto;background:var(--yv-bg);color:var(--yv-on-surface);padding:48px 24px 72px;box-sizing:border-box;-webkit-user-select:text;user-select:text}
+      #yasvara-docs[data-ssr="1"] .yv-docs-shell{max-width:960px;margin:0 auto}
+      #yasvara-docs[data-ssr="1"] .yv-ssr-nav{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:24px;font-size:13px;border-bottom:1px solid var(--yv-outline);padding-bottom:12px}
+      #yasvara-docs[data-ssr="1"] a{color:var(--yv-primary);text-decoration:none}
+      #yasvara-docs[data-ssr="1"] .yv-doc-h1{font-size:clamp(1.75rem,3vw,2.35rem);line-height:1.15;margin:12px 0 14px}
+      #yasvara-docs[data-ssr="1"] .yv-doc-lead{font-size:1.05rem;line-height:1.65;opacity:.88;margin:0 0 16px}
+      #yasvara-docs[data-ssr="1"] .yv-doc-p,#yasvara-docs[data-ssr="1"] li{line-height:1.68}
+      #yasvara-docs[data-ssr="1"] pre{background:#101614;color:#e4eee8;padding:12px 14px;border-radius:10px;overflow-x:auto}
     </style>
   </head>
   <body>
@@ -358,6 +441,12 @@
             <a href="/devices/">Devices</a> ·
             <a href="/wallpapers/">Wallpapers</a> ·
             <a href="/docs/">Docs</a> ·
+            <a href="/docs/builds-downloads/">Signed Builds</a> ·
+            <a href="/docs/webusb-flasher/">WebUSB Fastboot Flasher</a> ·
+            <a href="/docs/changelogs/">Live Changelogs</a> ·
+            <a href="/docs/device-wiki-onyx/">POCO F7 Wiki</a> ·
+            <a href="/docs/flashing-poco-f7/">Flash Guide</a> ·
+            <a href="/docs/lepas-120fps/">Lepas 120 FPS</a> ·
             <a href="/team/">Team</a>
           </nav>
           <p>

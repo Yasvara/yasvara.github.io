@@ -62,6 +62,8 @@ export type HitTargetKind =
   | 'aosp-widget-rust'
   | 'aosp-widget-framefx'
   | 'aosp-widget-qssi'
+  | 'home-commit-row'
+  | 'home-commits-all'
   | 'phone-drag'
   | 'arch-tab'
   | 'arch-stage'
@@ -91,6 +93,8 @@ export type HitTargetKind =
   | 'device-img-download'
   | 'device-tree'
   | 'device-submit'
+  | 'devices-commit-row'
+  | 'devices-commits-all'
   | 'repo-row'
   | 'team-github'
   | 'donate-card'
@@ -183,6 +187,13 @@ export interface AospWidgetClusterLayout {
   readonly qssiWidget: Rect;
 }
 
+export interface HomeCommitsLayout {
+  readonly container: Rect;
+  readonly headerRect: Rect;
+  readonly allBtn: Rect;
+  readonly rows: readonly Rect[];
+}
+
 export interface HeroLayout {
   readonly leftCol: Rect;
   readonly phoneStage: Rect;
@@ -191,6 +202,7 @@ export interface HeroLayout {
   readonly sandboxBtn: Rect;
   readonly sandboxPentasBtn: Rect;
   readonly aospWidgets: AospWidgetClusterLayout | null;
+  readonly recentCommits: HomeCommitsLayout | null;
 }
 
 export interface SplitStageLayout {
@@ -237,6 +249,16 @@ export interface SecurityLayout {
   readonly rows: readonly { readonly rect: Rect; readonly leftW: number }[];
 }
 
+export interface DevicesCommitsLayout {
+  readonly headerY: number;
+  readonly allBtn: Rect;
+  readonly card: Rect;
+  readonly tableHeader: Rect | null;
+  readonly rows: readonly Rect[];
+  readonly footerRow: Rect;
+  readonly endY: number;
+}
+
 export interface ReleasesLayout {
   readonly headerY: number;
   readonly releaseCard: Rect;
@@ -250,6 +272,7 @@ export interface ReleasesLayout {
   readonly communityCard: Rect;
   readonly communityMockupRect: Rect;
   readonly communitySubmitBtn: Rect;
+  readonly recentCommits: DevicesCommitsLayout;
   readonly reposHeaderY: number;
   readonly repoRows: readonly Rect[];
 }
@@ -605,29 +628,58 @@ export function computePageLayout(
   let sandboxBtn: Rect;
   let sandboxPentasBtn: Rect;
   let aospWidgets: AospWidgetClusterLayout | null = null;
+  let homeRecentCommits: HomeCommitsLayout | null = null;
 
   if (bp === 'desktop') {
     const leftW = Math.round(contentW * 0.47);
     const rightW = contentW - leftW - 36;
     const stageH = Math.max(460, h - topSafe - homeInlineFooterH - 12);
-    heroLeft = { x: contentX, y: topSafe + Math.round(stageH * 0.08), w: leftW, h: 430 };
+    const leftTopOffset = h >= 820 ? Math.round(stageH * 0.035) : Math.round(stageH * 0.06);
+    heroLeft = { x: contentX, y: topSafe + leftTopOffset, w: leftW, h: 430 };
     phoneStage = { x: contentX + leftW + 36, y: topSafe, w: rightW, h: stageH };
     // M3 Expressive Connected Button Group (3px seam)
-    primaryCta = { x: heroLeft.x, y: heroLeft.y + 216, w: 208, h: 52 };
-    secondaryCta = { x: primaryCta.x + primaryCta.w + 3, y: heroLeft.y + 216, w: 136, h: 52 };
+    primaryCta = { x: heroLeft.x, y: heroLeft.y + 212, w: 208, h: 50 };
+    secondaryCta = { x: primaryCta.x + primaryCta.w + 3, y: heroLeft.y + 212, w: 136, h: 50 };
     // Authentic AOSP Android 17 Quick Settings + System Status Widget Cluster
-    const widgetW = Math.min(464, leftW);
-    const widgetY = primaryCta.y + primaryCta.h + 26;
+    const widgetW = Math.min(468, leftW);
+    const widgetY = primaryCta.y + primaryCta.h + 20;
     const widgetGap = 10;
-    const tileH = 66;
+    const tileH = 62;
     const tileW = Math.floor((widgetW - widgetGap) / 2);
-    const qssiH = 68;
+    const qssiH = 64;
     aospWidgets = {
       container: { x: heroLeft.x, y: widgetY, w: widgetW, h: tileH + widgetGap + qssiH },
       rustTile: { x: heroLeft.x, y: widgetY, w: tileW, h: tileH },
       framefxTile: { x: heroLeft.x + tileW + widgetGap, y: widgetY, w: widgetW - tileW - widgetGap, h: tileH },
       qssiWidget: { x: heroLeft.x, y: widgetY + tileH + widgetGap, w: widgetW, h: qssiH },
     };
+    // Compact editorial Recent Repository Commits ledger directly beneath AOSP widgets
+    const commitsY = aospWidgets.container.y + aospWidgets.container.h + 16;
+    const footerLimitY = h - homeInlineFooterH - 16;
+    const availCommitsH = footerLimitY - commitsY;
+    const hcHeaderH = 38;
+    const hcRowH = 54;
+    const hcPadBottom = 8;
+    const maxFitRows = Math.floor((availCommitsH - hcHeaderH - hcPadBottom) / hcRowH);
+    const rowCount = Math.min(3, Math.max(0, maxFitRows));
+    if (rowCount >= 2) {
+      const cardH = hcHeaderH + rowCount * hcRowH + hcPadBottom;
+      const rows: Rect[] = [];
+      for (let i = 0; i < rowCount; i++) {
+        rows.push({
+          x: heroLeft.x + 12,
+          y: commitsY + hcHeaderH + i * hcRowH,
+          w: widgetW - 24,
+          h: hcRowH,
+        });
+      }
+      homeRecentCommits = {
+        container: { x: heroLeft.x, y: commitsY, w: widgetW, h: cardH },
+        headerRect: { x: heroLeft.x, y: commitsY, w: widgetW, h: hcHeaderH },
+        allBtn: { x: heroLeft.x + widgetW - 122, y: commitsY + 6, w: 110, h: 28 },
+        rows,
+      };
+    }
     // Connected Dual-Demo Dock beneath floating 3D phone
     const dockX = phoneStage.x + 14;
     const dockW = phoneStage.w - 28;
@@ -639,22 +691,48 @@ export function computePageLayout(
     const leftW = Math.round(contentW * 0.50);
     const rightW = contentW - leftW - 24;
     const stageH = Math.max(440, h - topSafe - homeInlineFooterH - 12);
-    heroLeft = { x: contentX, y: topSafe + 34, w: leftW, h: 410 };
+    heroLeft = { x: contentX, y: topSafe + 28, w: leftW, h: 410 };
     phoneStage = { x: contentX + leftW + 24, y: topSafe, w: rightW, h: stageH };
     primaryCta = { x: heroLeft.x, y: heroLeft.y + 206, w: 194, h: 50 };
     secondaryCta = { x: primaryCta.x + primaryCta.w + 3, y: heroLeft.y + 206, w: 122, h: 50 };
     const widgetW = Math.min(420, leftW);
-    const widgetY = primaryCta.y + primaryCta.h + 22;
+    const widgetY = primaryCta.y + primaryCta.h + 20;
     const widgetGap = 8;
-    const tileH = 62;
+    const tileH = 60;
     const tileW = Math.floor((widgetW - widgetGap) / 2);
-    const qssiH = 64;
+    const qssiH = 62;
     aospWidgets = {
       container: { x: heroLeft.x, y: widgetY, w: widgetW, h: tileH + widgetGap + qssiH },
       rustTile: { x: heroLeft.x, y: widgetY, w: tileW, h: tileH },
       framefxTile: { x: heroLeft.x + tileW + widgetGap, y: widgetY, w: widgetW - tileW - widgetGap, h: tileH },
       qssiWidget: { x: heroLeft.x, y: widgetY + tileH + widgetGap, w: widgetW, h: qssiH },
     };
+    const commitsY = aospWidgets.container.y + aospWidgets.container.h + 16;
+    const footerLimitY = h - homeInlineFooterH - 16;
+    const availCommitsH = footerLimitY - commitsY;
+    const hcHeaderH = 38;
+    const hcRowH = 54;
+    const hcPadBottom = 8;
+    const maxFitRows = Math.floor((availCommitsH - hcHeaderH - hcPadBottom) / hcRowH);
+    const rowCount = Math.min(3, Math.max(0, maxFitRows));
+    if (rowCount >= 2) {
+      const cardH = hcHeaderH + rowCount * hcRowH + hcPadBottom;
+      const rows: Rect[] = [];
+      for (let i = 0; i < rowCount; i++) {
+        rows.push({
+          x: heroLeft.x + 12,
+          y: commitsY + hcHeaderH + i * hcRowH,
+          w: widgetW - 24,
+          h: hcRowH,
+        });
+      }
+      homeRecentCommits = {
+        container: { x: heroLeft.x, y: commitsY, w: widgetW, h: cardH },
+        headerRect: { x: heroLeft.x, y: commitsY, w: widgetW, h: hcHeaderH },
+        allBtn: { x: heroLeft.x + widgetW - 118, y: commitsY + 6, w: 106, h: 28 },
+        rows,
+      };
+    }
     const dockX = phoneStage.x + 12;
     const dockW = phoneStage.w - 24;
     const dockY = phoneStage.y + phoneStage.h - 10 - 56;
@@ -1011,12 +1089,54 @@ export function computePageLayout(
 
   const devicesGridEndY = Math.max(deviceCard.y + deviceCard.h, communityCard.y + communityCard.h);
 
+  // ---- Devices Tab: Live Recent Commits Engineering Ledger (Yasvara + Yasvara-Devices) ----
+  const devCommitsHeaderY = devicesGridEndY + (bp === 'desktop' ? 38 : 42);
+  const devCommitsCardY = devCommitsHeaderY + 36;
+  const devCommitCount = 5;
+  const devCommitTableHeaderH = bp === 'mobile' ? 0 : 40;
+  const devCommitRowH = bp === 'mobile' ? 76 : 58;
+  const devCommitFooterH = bp === 'mobile' ? 48 : 44;
+  const devCommitsCardPadTop = bp === 'mobile' ? 8 : 0;
+  const devCommitsCardH =
+    devCommitsCardPadTop + devCommitTableHeaderH + devCommitCount * devCommitRowH + devCommitFooterH;
+  const devCommitRows: Rect[] = [];
+  for (let i = 0; i < devCommitCount; i++) {
+    devCommitRows.push({
+      x: contentX + (bp === 'mobile' ? 10 : 14),
+      y: devCommitsCardY + devCommitsCardPadTop + devCommitTableHeaderH + i * devCommitRowH,
+      w: contentW - (bp === 'mobile' ? 20 : 28),
+      h: devCommitRowH,
+    });
+  }
+  const devCommitFooterRow: Rect = {
+    x: contentX,
+    y: devCommitsCardY + devCommitsCardH - devCommitFooterH,
+    w: contentW,
+    h: devCommitFooterH,
+  };
+  const devCommitsAllBtn: Rect =
+    bp === 'mobile'
+      ? { x: contentX + 12, y: devCommitFooterRow.y + 4, w: contentW - 24, h: 40 }
+      : { x: contentX + contentW - 186, y: devCommitsHeaderY - 4, w: 186, h: 32 };
+  const devicesRecentCommits: DevicesCommitsLayout = {
+    headerY: devCommitsHeaderY,
+    allBtn: devCommitsAllBtn,
+    card: { x: contentX, y: devCommitsCardY, w: contentW, h: devCommitsCardH },
+    tableHeader:
+      bp === 'mobile'
+        ? null
+        : { x: contentX, y: devCommitsCardY, w: contentW, h: devCommitTableHeaderH },
+    rows: devCommitRows,
+    footerRow: devCommitFooterRow,
+    endY: devCommitsCardY + devCommitsCardH,
+  };
+
   // Lepas 120 FPS compatibility matrix now lives exclusively in Docs (/docs/lepas-120fps/)
-  const lepasHeaderY = devicesGridEndY;
-  const lepasHeaderRow: Rect = { x: contentX, y: devicesGridEndY, w: contentW, h: 0 };
+  const lepasHeaderY = devicesRecentCommits.endY;
+  const lepasHeaderRow: Rect = { x: contentX, y: devicesRecentCommits.endY, w: contentW, h: 0 };
   const lepasRows: Rect[] = [];
-  const lepasTableRect: Rect = { x: contentX, y: devicesGridEndY, w: contentW, h: 0 };
-  const lepasEndY = devicesGridEndY;
+  const lepasTableRect: Rect = { x: contentX, y: devicesRecentCommits.endY, w: contentW, h: 0 };
+  const lepasEndY = devicesRecentCommits.endY;
 
   // ---- Team Tab: Solo Maintainer Dynamic GitHub Card ----
   const teamHeaderY = activeTab === 'team' ? pageHeaderEndY + 14 : lepasEndY + 44;
@@ -1893,6 +2013,7 @@ export function computePageLayout(
       sandboxBtn,
       sandboxPentasBtn,
       aospWidgets,
+      recentCommits: homeRecentCommits,
     },
     featureSearch,
     archStage,
@@ -1926,6 +2047,7 @@ export function computePageLayout(
       communityCard,
       communityMockupRect,
       communitySubmitBtn,
+      recentCommits: devicesRecentCommits,
       reposHeaderY,
       repoRows,
     },
@@ -2242,6 +2364,31 @@ export function buildHitTargets(
       url: 'https://github.com/Yasvara',
       cursor: 'pointer',
     });
+    const dc = layout.releases.recentCommits;
+    targets.push({
+      id: 'devices-commits-all',
+      kind: 'devices-commits-all',
+      rect: dc.allBtn,
+      fixed: false,
+      cursor: 'pointer',
+    });
+    targets.push({
+      id: 'devices-commits-footer-all',
+      kind: 'devices-commits-all',
+      rect: dc.footerRow,
+      fixed: false,
+      cursor: 'pointer',
+    });
+    for (let i = 0; i < dc.rows.length; i++) {
+      targets.push({
+        id: `devices-commit-row-${i}`,
+        kind: 'devices-commit-row',
+        rect: dc.rows[i],
+        fixed: false,
+        index: i,
+        cursor: 'pointer',
+      });
+    }
   }
   if (layout.activeTab === 'wallpapers') {
     const we = layout.wallpaperExplore;
@@ -3093,6 +3240,32 @@ export function hitTestLayout(
       };
       if (pointInRect(clientX, clientY, qssiRect)) {
         return { id: 'aosp-widget-qssi', kind: 'aosp-widget-qssi', rect: qssiRect, fixed: true, cursor: 'pointer' };
+      }
+    }
+    const hc = layout.hero.recentCommits;
+    if (hc) {
+      const allRect: Rect = {
+        x: hc.allBtn.x,
+        y: hc.allBtn.y + pinnedHeroOffsetY,
+        w: hc.allBtn.w,
+        h: hc.allBtn.h,
+      };
+      if (pointInRect(clientX, clientY, allRect)) {
+        return { id: 'home-commits-all', kind: 'home-commits-all', rect: allRect, fixed: true, cursor: 'pointer' };
+      }
+      for (let i = 0; i < hc.rows.length; i++) {
+        const r = hc.rows[i];
+        const rowRect: Rect = { x: r.x, y: r.y + pinnedHeroOffsetY, w: r.w, h: r.h };
+        if (pointInRect(clientX, clientY, rowRect)) {
+          return {
+            id: `home-commit-row-${i}`,
+            kind: 'home-commit-row',
+            rect: rowRect,
+            fixed: true,
+            index: i,
+            cursor: 'pointer',
+          };
+        }
       }
     }
     const heroPhone: Rect = {

@@ -4,141 +4,81 @@ import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { DOC_PAGES, DocPage } from './src/data/docsContent';
 import { buildDocSeoJsonLd, renderDocArticleInnerHtml } from './src/data/docsEngine';
-
-interface StaticRouteMeta {
-  readonly slug: string;
-  readonly path: string;
-  readonly title: string;
-  readonly description: string;
-}
-
-const STATIC_ROUTES: readonly StaticRouteMeta[] = [
-  {
-    slug: 'features',
-    path: '/features/',
-    title: 'Features — Yasvara AOSP (framefx, Rust Core & Subsystems)',
-    description:
-      'Explore Yasvara AOSP features: Akar Rust capability broker, Saring DNS sinkhole, Laras Material 3 studio, Nada FastMixer DSP, Hentak CDSP haptics, Pentas HUD, MiThermalEngine, and Rule 0 security.',
-  },
-  {
-    slug: 'devices',
-    path: '/devices/',
-    title: 'Devices & 120 FPS Games — Yasvara AOSP for POCO F7 (onyx)',
-    description:
-      'POCO F7 (onyx) yasvara-17.0 source manifest and Lepas 120 FPS supported games: All Unreal Engine Games, Delta Force, Roblox, Genshin Impact, Honkai: Star Rail, ZZZ, and Wuthering Waves.',
-  },
-  {
-    slug: 'wallpapers',
-    path: '/wallpapers/',
-    title: 'Wallpapers Studio — Yasvara AOSP Algorithmic WebGL2 Generator',
-    description:
-      'Pure algorithmic WebGL2 wallpaper studio for Yasvara AOSP: 3D Blown Glass, Material 3 Expressive Nusantara, and Liquid Caustic silk with deterministic seeds and custom device export.',
-  },
-  {
-    slug: 'team',
-    path: '/team/',
-    title: 'Team & Credits — Yasvara AOSP (@IRedDragonICY)',
-    description:
-      'Independent maintainer Mohammad Farid Hendianto (@IRedDragonICY), sponsorship links, and upstream open-source credits.',
-  },
-];
+import {
+  buildLlmsTxt,
+  buildSitemapXmlFromCatalog,
+  buildStaticRouteJsonLd,
+  SEO_SITE_ORIGIN,
+  STATIC_ROUTE_SEO_LIST,
+  StaticRouteSeoMeta,
+} from './src/data/seoEngine';
 
 function escapeHtmlAttr(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-function patchRouteHtml(baseHtml: string, route: StaticRouteMeta): string {
+function patchRouteHtml(baseHtml: string, route: StaticRouteSeoMeta): string {
   const titleEsc = escapeHtmlAttr(route.title);
   const descEsc = escapeHtmlAttr(route.description);
-  const url = `https://yasvara.github.io${route.path}`;
-  return baseHtml
+  const keywordsEsc = escapeHtmlAttr(route.keywords);
+  const url = `${SEO_SITE_ORIGIN}${route.path}`;
+  let html = baseHtml
     .replace(/<title>[\s\S]*?<\/title>/i, `<title>${titleEsc}</title>`)
-    .replace(
-      /(<meta\s+name="description"\s+content=")[^"]*(")/i,
-      `$1${descEsc}$2`,
-    )
-    .replace(
-      /(<link\s+rel="canonical"\s+href=")[^"]*(")/i,
-      `$1${url}$2`,
-    )
-    .replace(
-      /(<meta\s+property="og:url"\s+content=")[^"]*(")/i,
-      `$1${url}$2`,
-    )
-    .replace(
-      /(<meta\s+property="og:title"\s+content=")[^"]*(")/i,
-      `$1${titleEsc}$2`,
-    )
-    .replace(
-      /(<meta\s+property="og:description"\s+content=")[^"]*(")/i,
-      `$1${descEsc}$2`,
-    )
-    .replace(
-      /(<meta\s+name="twitter:title"\s+content=")[^"]*(")/i,
-      `$1${titleEsc}$2`,
-    )
-    .replace(
-      /(<meta\s+name="twitter:description"\s+content=")[^"]*(")/i,
-      `$1${descEsc}$2`,
-    );
+    .replace(/(<meta\s+name="description"\s+content=")[^"]*(")/i, `$1${descEsc}$2`)
+    .replace(/(<meta\s+name="keywords"\s+content=")[^"]*(")/i, `$1${keywordsEsc}$2`)
+    .replace(/(<link\s+rel="canonical"\s+href=")[^"]*(")/i, `$1${url}$2`)
+    .replace(/(<link\s+rel="alternate"\s+hreflang="en"\s+href=")[^"]*(")/i, `$1${url}$2`)
+    .replace(/(<link\s+rel="alternate"\s+hreflang="x-default"\s+href=")[^"]*(")/i, `$1${url}$2`)
+    .replace(/(<meta\s+property="og:url"\s+content=")[^"]*(")/i, `$1${url}$2`)
+    .replace(/(<meta\s+property="og:title"\s+content=")[^"]*(")/i, `$1${titleEsc}$2`)
+    .replace(/(<meta\s+property="og:description"\s+content=")[^"]*(")/i, `$1${descEsc}$2`)
+    .replace(/(<meta\s+name="twitter:title"\s+content=")[^"]*(")/i, `$1${titleEsc}$2`)
+    .replace(/(<meta\s+name="twitter:description"\s+content=")[^"]*(")/i, `$1${descEsc}$2`);
+
+  const routeLd = JSON.stringify(buildStaticRouteJsonLd(route));
+  html = html.replace(
+    '</head>',
+    `    <script id="yasvara-route-jsonld" type="application/ld+json">${routeLd}</script>\n  </head>`,
+  );
+  return html;
 }
 
 function patchDocRouteHtml(baseHtml: string, page: DocPage, canonicalPath: string): string {
-  let html = patchRouteHtml(baseHtml, {
-    slug: `docs/${page.slug}`,
-    path: canonicalPath,
-    title: page.seoTitle,
-    description: page.description,
-  });
+  const titleEsc = escapeHtmlAttr(page.seoTitle);
+  const descEsc = escapeHtmlAttr(page.description);
+  const keywordsEsc = escapeHtmlAttr(page.keywords.join(', '));
+  const url = `${SEO_SITE_ORIGIN}${canonicalPath}`;
 
-  const keywordsAttr = escapeHtmlAttr(page.keywords.join(', '));
-  html = html.replace(
-    /(<meta\s+name="keywords"\s+content=")[^"]*(")/i,
-    `$1${keywordsAttr}$2`,
-  );
+  let html = baseHtml
+    .replace(/<html\s+lang="en"\s+translate="yes">/i, '<html lang="en" class="yv-ssr-doc" translate="yes">')
+    .replace(/<title>[\s\S]*?<\/title>/i, `<title>${titleEsc}</title>`)
+    .replace(/(<meta\s+name="description"\s+content=")[^"]*(")/i, `$1${descEsc}$2`)
+    .replace(/(<meta\s+name="keywords"\s+content=")[^"]*(")/i, `$1${keywordsEsc}$2`)
+    .replace(/(<link\s+rel="canonical"\s+href=")[^"]*(")/i, `$1${url}$2`)
+    .replace(/(<link\s+rel="alternate"\s+hreflang="en"\s+href=")[^"]*(")/i, `$1${url}$2`)
+    .replace(/(<link\s+rel="alternate"\s+hreflang="x-default"\s+href=")[^"]*(")/i, `$1${url}$2`)
+    .replace(/(<meta\s+property="og:type"\s+content=")[^"]*(")/i, '$1article$2')
+    .replace(/(<meta\s+property="og:url"\s+content=")[^"]*(")/i, `$1${url}$2`)
+    .replace(/(<meta\s+property="og:title"\s+content=")[^"]*(")/i, `$1${titleEsc}$2`)
+    .replace(/(<meta\s+property="og:description"\s+content=")[^"]*(")/i, `$1${descEsc}$2`)
+    .replace(/(<meta\s+name="twitter:title"\s+content=")[^"]*(")/i, `$1${titleEsc}$2`)
+    .replace(/(<meta\s+name="twitter:description"\s+content=")[^"]*(")/i, `$1${descEsc}$2`);
 
   const jsonLd = JSON.stringify(buildDocSeoJsonLd(page));
   const jsonLdTag = `<script id="yasvara-doc-jsonld" type="application/ld+json">${jsonLd}</script>`;
   html = html.replace('</head>', `    ${jsonLdTag}\n  </head>`);
 
+  const quickNavLinks = DOC_PAGES.map(
+    (p) => `<a href="/docs/${p.slug}/">${escapeHtmlAttr(p.navLabel)}</a>`,
+  ).join('');
   const articleHtml = renderDocArticleInnerHtml(page);
-  const ssrMarkup = `<div id="yasvara-docs" data-open="1" data-ssr="1"><div class="yv-docs-shell"><main class="yv-docs-main">${articleHtml}</main></div></div>`;
+  const ssrMarkup = `<div id="yasvara-docs" data-open="1" data-ssr="1"><div class="yv-docs-shell"><nav class="yv-ssr-nav" aria-label="Documentation directory"><a href="/">Home</a><a href="/devices/">Devices</a>${quickNavLinks}</nav><main class="yv-docs-main">${articleHtml}</main></div></div>`;
   if (html.includes('<!-- DOCS_SSR_SLOT -->')) {
     html = html.replace('<!-- DOCS_SSR_SLOT -->', ssrMarkup);
   } else {
     html = html.replace('</body>', `${ssrMarkup}\n  </body>`);
   }
   return html;
-}
-
-function buildSitemapXml(): string {
-  const today = '2026-12-13';
-  const entries: Array<{ loc: string; changefreq: string; priority: string }> = [
-    { loc: 'https://yasvara.github.io/', changefreq: 'weekly', priority: '1.0' },
-    { loc: 'https://yasvara.github.io/features/', changefreq: 'weekly', priority: '0.9' },
-    { loc: 'https://yasvara.github.io/devices/', changefreq: 'weekly', priority: '0.9' },
-    { loc: 'https://yasvara.github.io/wallpapers/', changefreq: 'weekly', priority: '0.8' },
-    { loc: 'https://yasvara.github.io/docs/', changefreq: 'weekly', priority: '0.95' },
-    ...DOC_PAGES.map((page) => ({
-      loc: `https://yasvara.github.io/docs/${page.slug}/`,
-      changefreq: 'weekly',
-      priority: '0.9',
-    })),
-    { loc: 'https://yasvara.github.io/team/', changefreq: 'monthly', priority: '0.7' },
-  ];
-
-  const urls = entries
-    .map(
-      (e) => `  <url>
-    <loc>${e.loc}</loc>
-    <lastmod>${today}</lastmod>
-    <changefreq>${e.changefreq}</changefreq>
-    <priority>${e.priority}</priority>
-  </url>`,
-    )
-    .join('\n');
-
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
 }
 
 function yasvaraStaticRoutes(): Plugin {
@@ -172,13 +112,13 @@ function yasvaraStaticRoutes(): Plugin {
       const indexFile = path.join(distRoot, 'index.html');
       if (!fs.existsSync(indexFile)) return;
       const baseHtml = fs.readFileSync(indexFile, 'utf8');
-      for (const route of STATIC_ROUTES) {
+      for (const route of STATIC_ROUTE_SEO_LIST) {
         const dir = path.join(distRoot, route.slug);
         fs.mkdirSync(dir, { recursive: true });
         fs.writeFileSync(path.join(dir, 'index.html'), patchRouteHtml(baseHtml, route), 'utf8');
       }
 
-      // Static SEO pre-rendered HTML for /docs/ and every /docs/<slug>/
+      // Static instant-LCP SEO pre-rendered HTML for /docs/ and every /docs/<slug>/
       const docsRootDir = path.join(distRoot, 'docs');
       fs.mkdirSync(docsRootDir, { recursive: true });
       const defaultDoc = DOC_PAGES[0];
@@ -199,8 +139,10 @@ function yasvaraStaticRoutes(): Plugin {
         );
       }
 
-      // Emit up-to-date sitemap.xml covering all routes and documentation guides
-      fs.writeFileSync(path.join(distRoot, 'sitemap.xml'), buildSitemapXml(), 'utf8');
+      // Emit complete up-to-date sitemap.xml and llms.txt covering all routes and guides
+      const sitemapXml = buildSitemapXmlFromCatalog(DOC_PAGES, STATIC_ROUTE_SEO_LIST);
+      fs.writeFileSync(path.join(distRoot, 'sitemap.xml'), sitemapXml, 'utf8');
+      fs.writeFileSync(path.join(distRoot, 'llms.txt'), buildLlmsTxt(DOC_PAGES, STATIC_ROUTE_SEO_LIST), 'utf8');
 
       // GitHub Pages SPA safety net for any unknown subpath
       fs.writeFileSync(path.join(distRoot, '404.html'), baseHtml, 'utf8');
