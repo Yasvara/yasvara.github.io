@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-19T03:17:13.073Z",
-  "fetchedAt": 1797650233073,
+  "generatedAt": "2026-12-19T11:16:20.341Z",
+  "fetchedAt": 1797678980341,
   "orgs": [
     "Yasvara",
     "Yasvara-Devices"
@@ -11,7 +11,6 @@
     "Yasvara-Devices": 12
   },
   "loadedRepoFullNames": [
-    "Yasvara/yasvara.github.io",
     "Yasvara/android_frameworks_native",
     "Yasvara/android_frameworks_base",
     "Yasvara/android_frameworks_av",
@@ -39,8 +38,8 @@
       "fullName": "Yasvara/yasvara.github.io",
       "defaultBranch": "main",
       "activeBranch": "main",
-      "pushedAt": "2026-12-18T21:27:39Z",
-      "pushedAtMs": 1797629259000,
+      "pushedAt": "2026-12-19T03:17:14Z",
+      "pushedAtMs": 1797650234000,
       "htmlUrl": "https://github.com/Yasvara/yasvara.github.io",
       "description": "",
       "subsystem": "platform",
@@ -1797,28 +1796,6 @@
       "repoUrl": "https://github.com/Yasvara/android_system_apex",
       "subsystem": "rust-core",
       "subsystemLabel": "Rust Core",
-      "source": "github-live"
-    },
-    {
-      "id": "Yasvara/yasvara.github.io@7f5a96f",
-      "sha": "7f5a96fae6f6b422eea223e15540f222b54e5259",
-      "shortSha": "7f5a96f",
-      "org": "Yasvara",
-      "repoName": "yasvara.github.io",
-      "repoFullName": "Yasvara/yasvara.github.io",
-      "branch": "main",
-      "author": "IRedDragonICY",
-      "authorLogin": "IRedDragonICY",
-      "timestampIso": "2026-12-16T21:08:40Z",
-      "timestampMs": 1797455320000,
-      "dateLabel": "2026-12-16",
-      "title": "feat(seo,app): update ROM metadata and integrate live git/flasher features",
-      "detail": "",
-      "verified": false,
-      "commitUrl": "https://github.com/Yasvara/yasvara.github.io/commit/7f5a96fae6f6b422eea223e15540f222b54e5259",
-      "repoUrl": "https://github.com/Yasvara/yasvara.github.io",
-      "subsystem": "platform",
-      "subsystemLabel": "Platform",
       "source": "github-live"
     },
     {
@@ -3599,6 +3576,28 @@
       "verified": true,
       "commitUrl": "https://github.com/Yasvara-Devices/android_device_xiaomi_onyx-miuicamera/commit/6679c4ed9acb49deea843ac01fc50f4b3cf3cd90",
       "repoUrl": "https://github.com/Yasvara-Devices/android_device_xiaomi_onyx-miuicamera",
+      "subsystem": "device",
+      "subsystemLabel": "Device Tree",
+      "source": "github-live"
+    },
+    {
+      "id": "Yasvara-Devices/android_kernel_xiaomi_sm8735-devicetrees@e46f99a",
+      "sha": "e46f99ae9ad7d6235ac0a3e6b4a2a7f0707747f2",
+      "shortSha": "e46f99a",
+      "org": "Yasvara-Devices",
+      "repoName": "android_kernel_xiaomi_sm8735-devicetrees",
+      "repoFullName": "Yasvara-Devices/android_kernel_xiaomi_sm8735-devicetrees",
+      "branch": "clo-6.12",
+      "author": "IRedDragonICY",
+      "authorLogin": "IRedDragonICY",
+      "timestampIso": "2026-11-25T15:54:09Z",
+      "timestampMs": 1795622049000,
+      "dateLabel": "2026-11-25",
+      "title": "qcom: onyx-charger: Add non-Xiaomi PPS current ceiling",
+      "detail": "Match div_max_curr so PPS sources without Xiaomi UVDM auth get the same per-mode ceiling as Xiaomi ones. HOS4 stock ships <4500 11000 17600>.",
+      "verified": true,
+      "commitUrl": "https://github.com/Yasvara-Devices/android_kernel_xiaomi_sm8735-devicetrees/commit/e46f99ae9ad7d6235ac0a3e6b4a2a7f0707747f2",
+      "repoUrl": "https://github.com/Yasvara-Devices/android_kernel_xiaomi_sm8735-devicetrees",
       "subsystem": "device",
       "subsystemLabel": "Device Tree",
       "source": "github-live"
