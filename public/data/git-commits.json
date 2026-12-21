@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-20T20:57:01.474Z",
-  "fetchedAt": 1797800221474,
+  "generatedAt": "2026-12-21T03:19:21.746Z",
+  "fetchedAt": 1797823161746,
   "orgs": [
     "Yasvara",
     "Yasvara-Devices"
@@ -38,8 +38,8 @@
       "fullName": "Yasvara/yasvara.github.io",
       "defaultBranch": "main",
       "activeBranch": "main",
-      "pushedAt": "2026-12-20T16:34:30Z",
-      "pushedAtMs": 1797784470000,
+      "pushedAt": "2026-12-20T20:57:02Z",
+      "pushedAtMs": 1797800222000,
       "htmlUrl": "https://github.com/Yasvara/yasvara.github.io",
       "description": "",
       "subsystem": "platform",
@@ -765,7 +765,7 @@
       "name": "android_system_netd",
       "fullName": "Yasvara/android_system_netd",
       "defaultBranch": "yasvara-17.0",
-      "activeBranch": "yasvara-17.2",
+      "activeBranch": "yasvara-17.0",
       "pushedAt": "2026-12-14T07:46:44Z",
       "pushedAtMs": 1797234404000,
       "htmlUrl": "https://github.com/Yasvara/android_system_netd",
