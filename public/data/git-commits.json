@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-24T22:23:00.158Z",
-  "fetchedAt": 1798150980158,
+  "generatedAt": "2026-12-25T03:58:39.345Z",
+  "fetchedAt": 1798171119345,
   "orgs": [
     "Yasvara",
     "Yasvara-Devices"
@@ -32,6 +32,20 @@
     "Yasvara-Devices/android_device_xiaomi_sdm710-common"
   ],
   "repos": [
+    {
+      "org": "Yasvara",
+      "name": "yasvara.github.io",
+      "fullName": "Yasvara/yasvara.github.io",
+      "defaultBranch": "main",
+      "activeBranch": "main",
+      "pushedAt": "2026-12-24T22:23:01Z",
+      "pushedAtMs": 1798150981000,
+      "htmlUrl": "https://github.com/Yasvara/yasvara.github.io",
+      "description": "",
+      "subsystem": "platform",
+      "subsystemLabel": "Platform",
+      "isEmpty": false
+    },
     {
       "org": "Yasvara",
       "name": "android_packages_apps_Laras",
@@ -86,20 +100,6 @@
       "description": "Core Yasvara AOSP vendor configuration, Rust native subsystems, CoreSight ETM AutoFDO profiles, SELinux policies, and whole-program R8 build infrastructure",
       "subsystem": "rust-core",
       "subsystemLabel": "Rust Core",
-      "isEmpty": false
-    },
-    {
-      "org": "Yasvara",
-      "name": "yasvara.github.io",
-      "fullName": "Yasvara/yasvara.github.io",
-      "defaultBranch": "main",
-      "activeBranch": "main",
-      "pushedAt": "2026-12-24T12:59:35Z",
-      "pushedAtMs": 1798117175000,
-      "htmlUrl": "https://github.com/Yasvara/yasvara.github.io",
-      "description": "",
-      "subsystem": "platform",
-      "subsystemLabel": "Platform",
       "isEmpty": false
     },
     {
