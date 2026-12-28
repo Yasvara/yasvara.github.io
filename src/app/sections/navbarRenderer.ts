@@ -138,11 +138,13 @@ export function pushFloatingNavbarShell(ctx: YasvaraRenderContext, state: Navbar
     for (let i = 0; i < nav.seedDots.length; i++) {
       const dot = nav.seedDots[i];
       const spec = YASVARA_SEEDS[i];
-      const m = clamp(state.seedMorphValues[i] ?? (spec.id === p.seed ? 1 : 0), 0, 1);
+      const rawM = state.seedMorphValues[i] ?? (spec.id === p.seed ? 1 : 0);
+      const m = clamp(rawM, 0, 1);
+      const mSpatial = clamp(rawM, -0.1, 1.24);
       const hover = ctx.getHover(`seed-${dot.id}`);
 
-      const restShrink = lerp(4.5, 2.5, hover);
-      const shrink = lerp(restShrink, 0, m);
+      const restShrink = lerp(4.5, 2.2, hover);
+      const shrink = lerp(restShrink, 0, mSpatial);
       const sx = dot.rect.x + shrink;
       const sy = dot.rect.y + shrink;
       const sw = dot.rect.w - shrink * 2;
@@ -437,11 +439,14 @@ export function pushGlassPopoverMenu(ctx: YasvaraRenderContext, glassMenuValue: 
   const nav = ctx.layout.nav;
   const gm = nav.glassMenu;
   const t = clamp(glassMenuValue, 0, 1);
-  const scale = lerp(0.92, 1.0, t);
-  const mw = gm.w * scale;
-  const mh = gm.h * scale;
+  const spatialT = clamp(glassMenuValue, -0.06, 1.22);
+  const scaleX = lerp(0.90, 1.0, spatialT);
+  const scaleY = lerp(0.86, 1.0, spatialT);
+  const scale = (scaleX + scaleY) * 0.5;
+  const mw = gm.w * scaleX;
+  const mh = gm.h * scaleY;
   const mx = gm.x + (gm.w - mw);
-  const my = gm.y + (1 - t) * -8;
+  const my = gm.y + (1 - spatialT) * -12;
 
   if (ctx.kacaArchetype <= KacaArchetype.StockAosp) {
     ctx.sdf.push({
@@ -643,10 +648,14 @@ export function renderToastNotification(
   const w = ctx.viewportW;
   const h = ctx.viewportH;
   const tv = clamp(toastSpringValue, 0, 1);
-  const tw = Math.min(w - 32, Math.max(240, ctx.text.measureWidth(toastText, FONT_MONO_SM) + 60));
-  const th = 42;
+  const spatialT = clamp(toastSpringValue, -0.04, 1.24);
+  const baseW = Math.min(w - 32, Math.max(240, ctx.text.measureWidth(toastText, FONT_MONO_SM) + 60));
+  const scaleX = lerp(0.92, 1.0, spatialT);
+  const scaleY = lerp(0.88, 1.0, spatialT);
+  const tw = baseW * scaleX;
+  const th = 42 * scaleY;
   const tx = Math.round((w - tw) * 0.5);
-  const ty = h - bottomOffset - th * tv;
+  const ty = h - bottomOffset - th * spatialT;
 
   ctx.sdf.begin();
   ctx.text.begin();

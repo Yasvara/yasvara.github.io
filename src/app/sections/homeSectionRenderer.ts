@@ -69,7 +69,7 @@ export function renderHomeHeroSection(
 
   if (bp !== 'mobile') {
     ctx.text.drawText(
-      'Android 17  ·  CodeLinaro QSSI 17.0  ·  ASB 2026-12-05',
+      'Android 17  /  CodeLinaro QSSI 17.0  (ASB Dec 2026)',
       hx + 2,
       headY - 22,
       FONT_MONO_SM,
@@ -390,7 +390,7 @@ export function renderHomeHeroSection(
     });
 
     // Clean editorial header row
-    const headerTitle = state.gitRepoTotal > 0 ? `Recent Commits · ${state.gitRepoTotal} repos` : 'Recent Commits';
+    const headerTitle = state.gitRepoTotal > 0 ? `Recent Commits (${state.gitRepoTotal} repos)` : 'Recent Commits';
     ctx.text.drawText(
       headerTitle,
       hc.container.x + 16,
@@ -506,7 +506,7 @@ export function renderHomeHeroSection(
         ctx.text.drawText(commit.shortSha, textX, ry + 30, shaStyle, p.primary, 'left');
         const shaW = ctx.text.measureWidth(commit.shortSha, shaStyle);
         const shortRepo = commit.repoName.replace(/^android_/, '');
-        const metaText = ` · ${shortRepo} (${commit.branch}) · ${commit.subsystemLabel}`;
+        const metaText = `  ${shortRepo} (${commit.subsystemLabel})`;
         ctx.text.drawText(
           metaText,
           textX + shaW,

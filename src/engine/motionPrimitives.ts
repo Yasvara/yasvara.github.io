@@ -109,8 +109,8 @@ export function computeLiquidCapsule(
   const x = centerX - w * 0.5;
 
   const stretchRatio = clampedSpan / Math.max(1, baseWidth);
-  // Subtle volume conservation squash (up to 18% thinner while stretching mid-flight)
-  const squash = 1 - Math.min(0.18, stretchRatio * 0.14);
+  // Expressive volume-conserving liquid squash (up to 28% thinner while stretching mid-flight)
+  const squash = 1 - Math.min(0.28, stretchRatio * 0.22);
   const h = Math.max(2, baseHeight * squash);
 
   return { x, w, h, stretchRatio };
@@ -120,39 +120,48 @@ export interface TactileTransform {
   readonly rect: Rect;
   readonly radius: number;
   readonly scale: number;
+  readonly scaleX: number;
+  readonly scaleY: number;
 }
 
 /**
- * Computes tactile press scale compression + M3 Expressive corner-radius morph + subtle hover lift.
+ * Computes rubbery volume-conserving squash-and-stretch press compression,
+ * negative release rebound pop, M3 Expressive corner-radius morph, and springy hover lift.
  */
 export function computeTactileTransform(
   rect: Rect,
   hover01: number,
   press01: number,
   baseRadius: number,
-  liftPx = 1.4,
+  liftPx = 1.8,
 ): TactileTransform {
-  const h = clamp(hover01, 0, 1);
-  const p = clamp(press01, 0, 1);
+  const h = clamp(hover01, -0.25, 1.28);
+  const p = clamp(press01, -0.35, 1.28);
+  const pPos = clamp(p, 0, 1);
 
-  // Subtle hover lift (-liftPx) that compresses downward slightly when pressed
-  const liftY = -h * liftPx * (1 - p) + p * 0.8;
-  // Tactile press compresses smoothly to 0.964x (or slightly overshoots via spring)
-  const scale = 1 - p * 0.036 + h * 0.008 * (1 - p);
+  // Springy hover lift (-liftPx) that compresses downward on press and pops on negative release recoil
+  const liftY = -h * liftPx * (1 - pPos) + p * 1.1;
+  // Anisotropic rubber squash-and-stretch: squashes wider-than-tall on press, springs plump & taller on release
+  const hoverSwell = h * (1 - pPos);
+  const scaleX = 1 - p * 0.014 + hoverSwell * 0.014;
+  const scaleY = 1 - p * 0.064 + hoverSwell * 0.012;
+  const scale = (scaleX + scaleY) * 0.5;
 
-  const w = rect.w * scale;
-  const ht = rect.h * scale;
+  const w = rect.w * scaleX;
+  const ht = rect.h * scaleY;
   const x = rect.x + (rect.w - w) * 0.5;
   const y = rect.y + (rect.h - ht) * 0.5 + liftY;
 
-  // M3 Expressive shape morph: corners subtly tighten on press (pill -> squircle feel)
+  // M3 Expressive shape morph: corners tighten into a squircle on press and briefly plump on release
   const maxR = Math.min(w, ht) * 0.5;
-  const radius = Math.min(maxR, Math.max(4, baseRadius * (1 - p * 0.16)));
+  const radius = Math.min(maxR, Math.max(4, baseRadius * (1 - p * 0.18)));
 
   return {
     rect: { x, y, w, h: ht },
     radius,
     scale,
+    scaleX,
+    scaleY,
   };
 }
 

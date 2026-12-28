@@ -20,7 +20,7 @@ export class LiquidBarController {
   constructor(initialCenter = 0, initialWidth = 64) {
     this.leadX = new Spring(initialCenter, SPRING_PRESETS.snappy);
     this.trailX = new Spring(initialCenter, SPRING_PRESETS.liquidNav);
-    this.pillW = new Spring(initialWidth, SPRING_PRESETS.expressiveSpatial);
+    this.pillW = new Spring(initialWidth, SPRING_PRESETS.rubber);
   }
 
   public reset(): void {
@@ -132,17 +132,17 @@ export class DirectionalSwapController {
     return this.spring.step(dt, snapFast);
   }
 
-  public getTransform(slidePx = 22, liftPx = 5): DirectionalSwapTransform {
+  public getTransform(slidePx = 26, liftPx = 6): DirectionalSwapTransform {
     const raw = this.spring.value;
-    const p = clamp(raw, 0, 1.08);
-    const alpha = smoothstep(0, 1, clamp(raw * 1.35, 0, 1));
+    const p = clamp(raw, -0.08, 1.22);
+    const alpha = smoothstep(0, 1, clamp(raw * 1.4, 0, 1));
     const rem = 1 - p;
     return {
       progress: clamp(raw, 0, 1),
       offsetX: this.direction * slidePx * rem,
-      offsetY: liftPx * Math.max(0, rem),
+      offsetY: liftPx * rem,
       alpha,
-      scale: 0.965 + 0.035 * p,
+      scale: 0.955 + 0.045 * p,
       direction: this.direction,
     };
   }
@@ -171,16 +171,16 @@ export function evaluateIconMotion(
   reducedMotion = false,
   customParam?: number,
 ): IconMotionResult {
-  const h = clamp(hover, 0, 1.25);
-  const pr = clamp(press, 0, 1);
-  const energy = reducedMotion ? 0 : Math.max(h, pr * 0.85);
+  const h = clamp(hover, -0.2, 1.32);
+  const pr = clamp(press, -0.35, 1.25);
+  const energy = reducedMotion ? 0 : Math.max(Math.max(0, h), Math.abs(pr) * 0.85);
   // Gentle organic breathing wave while hovered (zero when idle so idle CPU/GPU sleeps cleanly)
   const wave = !reducedMotion && h > 0.02 ? Math.sin(elapsedSec * 5.2) * h : 0;
 
   if (customParam !== undefined) {
     return {
       param: customParam,
-      scale: 1 + h * 0.08 - pr * 0.07,
+      scale: 1 + h * 0.1 - pr * 0.09,
       offsetX: 0,
       offsetY: 0,
     };

@@ -58,30 +58,57 @@ float sdSegment(vec2 p, vec2 a, vec2 b) {
   return length(pa - ba * h);
 }
 
-// Clean rounded geometric 7-segment digit SDF for crisp lockscreen clock
-float sdDigit(vec2 p, int d) {
-  // Segments: 0=top, 1=tr, 2=br, 3=bot, 4=bl, 5=tl, 6=mid
-  int mask = 0;
-  if (d == 0) mask = 63;
-  else if (d == 1) mask = 6;
-  else if (d == 2) mask = 91;
-  else if (d == 3) mask = 79;
-  else if (d == 4) mask = 102;
-  else if (d == 5) mask = 109;
-  else if (d == 6) mask = 125;
-  else if (d == 7) mask = 7;
-  else if (d == 8) mask = 127;
-  else if (d == 9) mask = 111;
+float sdArc(vec2 p, vec2 center, float r, float a0, float a1) {
+  vec2 q = p - center;
+  float a = atan(q.y, q.x);
+  float mid = 0.5 * (a0 + a1);
+  float halfSpan = 0.5 * (a1 - a0);
+  float diff = mod(a - mid + 3.14159265, 6.2831853) - 3.14159265;
+  float clamped = clamp(diff, -halfSpan, halfSpan) + mid;
+  vec2 closest = center + r * vec2(cos(clamped), sin(clamped));
+  return length(p - closest);
+}
 
-  float w = 0.28, h = 0.48, th = 0.075;
+// Smooth rounded Material 3 Expressive display numeral SDF (0-9) for Android 17 lockscreen clock
+float sdDigit(vec2 p, int d) {
+  const float PI = 3.14159265;
+  const float HPI = 1.57079633;
+  float th = 0.090;
   float res = 1e4;
-  if ((mask & 1) != 0) res = min(res, sdSegment(p, vec2(-w, h), vec2(w, h)) - th);
-  if ((mask & 2) != 0) res = min(res, sdSegment(p, vec2(w, h), vec2(w, 0.0)) - th);
-  if ((mask & 4) != 0) res = min(res, sdSegment(p, vec2(w, 0.0), vec2(w, -h)) - th);
-  if ((mask & 8) != 0) res = min(res, sdSegment(p, vec2(-w, -h), vec2(w, -h)) - th);
-  if ((mask & 16) != 0) res = min(res, sdSegment(p, vec2(-w, 0.0), vec2(-w, -h)) - th);
-  if ((mask & 32) != 0) res = min(res, sdSegment(p, vec2(-w, h), vec2(-w, 0.0)) - th);
-  if ((mask & 64) != 0) res = min(res, sdSegment(p, vec2(-w, 0.0), vec2(w, 0.0)) - th);
+
+  if (d == 0) {
+    res = abs(sdBox(p, vec2(0.24, 0.43), 0.235)) - th;
+  } else if (d == 1) {
+    res = min(res, sdSegment(p, vec2(0.05, -0.42), vec2(0.05, 0.42)) - th);
+    res = min(res, sdSegment(p, vec2(-0.15, 0.24), vec2(0.05, 0.42)) - th);
+  } else if (d == 2) {
+    res = min(res, sdArc(p, vec2(0.0, 0.20), 0.22, -0.26, PI * 0.92) - th);
+    res = min(res, sdSegment(p, vec2(0.212, 0.144), vec2(-0.22, -0.42)) - th);
+    res = min(res, sdSegment(p, vec2(-0.22, -0.42), vec2(0.24, -0.42)) - th);
+  } else if (d == 3) {
+    res = min(res, sdArc(p, vec2(-0.01, 0.22), 0.20, -HPI, PI * 0.84) - th);
+    res = min(res, sdArc(p, vec2(0.0, -0.20), 0.22, -PI * 0.86, HPI) - th);
+  } else if (d == 4) {
+    res = min(res, sdSegment(p, vec2(0.11, 0.42), vec2(-0.24, -0.10)) - th);
+    res = min(res, sdSegment(p, vec2(-0.24, -0.10), vec2(0.26, -0.10)) - th);
+    res = min(res, sdSegment(p, vec2(0.11, 0.42), vec2(0.11, -0.42)) - th);
+  } else if (d == 5) {
+    res = min(res, sdSegment(p, vec2(-0.17, 0.42), vec2(0.21, 0.42)) - th);
+    res = min(res, sdSegment(p, vec2(-0.17, 0.42), vec2(-0.18, 0.02)) - th);
+    res = min(res, sdArc(p, vec2(-0.01, -0.18), 0.24, -PI * 0.85, PI * 0.72) - th);
+  } else if (d == 6) {
+    res = min(res, abs(length(p - vec2(0.0, -0.19)) - 0.23) - th);
+    res = min(res, sdSegment(p, vec2(-0.20, -0.075), vec2(0.08, 0.42)) - th);
+  } else if (d == 7) {
+    res = min(res, sdSegment(p, vec2(-0.23, 0.42), vec2(0.23, 0.42)) - th);
+    res = min(res, sdSegment(p, vec2(0.23, 0.42), vec2(-0.06, -0.42)) - th);
+  } else if (d == 8) {
+    res = min(res, abs(length(p - vec2(0.0, 0.22)) - 0.195) - th);
+    res = min(res, abs(length(p - vec2(0.0, -0.20)) - 0.225) - th);
+  } else if (d == 9) {
+    res = min(res, abs(length(p - vec2(0.0, 0.19)) - 0.23) - th);
+    res = min(res, sdSegment(p, vec2(0.20, 0.075), vec2(-0.08, -0.42)) - th);
+  }
   return res;
 }
 
@@ -135,21 +162,22 @@ vec3 renderLockscreen(vec2 uv) {
     }
   }
 
-  // Big Flat Material You Expressive Clock (sandwiched cleanly behind foreground depth plane)
+  // Big Material 3 Expressive Stacked Clock (sandwiched cleanly behind foreground depth plane)
   int h1 = int(floor(uHours / 10.0));
   int h2 = int(mod(floor(uHours), 10.0));
   int m1 = int(floor(uMinutes / 10.0));
   int m2 = int(mod(floor(uMinutes), 10.0));
 
-  vec2 cp = (uv - vec2(0.5, 0.66)) * vec2(1.0, 2.09);
+  vec2 cp = (uv - vec2(0.5, 0.655)) * vec2(1.0, 2.09);
   float dClock = 1e4;
-  float sc = 0.21;
-  dClock = min(dClock, sdDigit((cp - vec2(-0.18, 0.16)) / sc, h1) * sc);
-  dClock = min(dClock, sdDigit((cp - vec2( 0.18, 0.16)) / sc, h2) * sc);
-  dClock = min(dClock, sdDigit((cp - vec2(-0.18, -0.18)) / sc, m1) * sc);
-  dClock = min(dClock, sdDigit((cp - vec2( 0.18, -0.18)) / sc, m2) * sc);
-  float clockMask = 1.0 - smoothstep(-0.004, 0.004, dClock);
-  col = mix(col, uPrimary.rgb, clockMask);
+  float sc = 0.225;
+  dClock = min(dClock, sdDigit((cp - vec2(-0.175, 0.165)) / sc, h1) * sc);
+  dClock = min(dClock, sdDigit((cp - vec2( 0.175, 0.165)) / sc, h2) * sc);
+  dClock = min(dClock, sdDigit((cp - vec2(-0.175, -0.175)) / sc, m1) * sc);
+  dClock = min(dClock, sdDigit((cp - vec2( 0.175, -0.175)) / sc, m2) * sc);
+  float clockMask = 1.0 - smoothstep(-0.0035, 0.0035, dClock);
+  vec3 clockTint = mix(uPrimary.rgb, uOnPrimaryContainer.rgb, 0.16);
+  col = mix(col, clockTint, clockMask);
 
   // ---- FOREGROUND DEPTH-SEGMENTED LAYER (matches seed motif geometry) ----
   float nearMask = 0.0;

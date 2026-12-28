@@ -135,7 +135,7 @@ export function pushWallpaperModeBar(
     const maxHintW = Math.max(120, ctx.layout.contentX + ctx.layout.contentW - hintX);
     const familyPrefix = studioEngineLabel || 'Studio';
     ctx.text.drawText(
-      `${familyPrefix} · ${studioActiveLabel}  ·  ${WALLPAPER_THEMES.length} modular shaders`,
+      `${familyPrefix}: ${studioActiveLabel} (${WALLPAPER_THEMES.length} shaders)`,
       hintX,
       barY + (we.modeBar.h - 12.5) * 0.5,
       { family: 'sans', weight: 500, size: 12.5 },
@@ -181,15 +181,15 @@ export function pushWallpaperExploreGrid(
   const trimmedQ = state.searchQuery.trim();
   const statusLeft = state.savedOnly
     ? bp === 'mobile'
-      ? `${styleCount} saved · ${toneLabel}`
-      : `${styleCount} saved shader${styleCount === 1 ? '' : 's'} in ${activeFilterSpec.label}${trimmedQ ? ` matching "${trimmedQ}"` : ''}  ·  ${toneLabel} tone`
+      ? `${styleCount} saved (${toneLabel})`
+      : `${styleCount} saved shader${styleCount === 1 ? '' : 's'} in ${activeFilterSpec.label}${trimmedQ ? ` matching "${trimmedQ}"` : ''} (${toneLabel} tone)`
     : trimmedQ.length > 0
       ? bp === 'mobile'
         ? `${styleCount} matches for "${trimmedQ}"`
-        : `${styleCount} matching shader${styleCount === 1 ? '' : 's'} for "${trimmedQ}" in ${activeFilterSpec.label}  ·  ${toneLabel} tone`
+        : `${styleCount} matching shader${styleCount === 1 ? '' : 's'} for "${trimmedQ}" in ${activeFilterSpec.label} (${toneLabel} tone)`
       : bp === 'mobile'
-        ? `${styleCount} shaders · ${activeFilterSpec.mobileLabel} · ${toneLabel}`
-        : `${styleCount} WebGL2 shaders in ${activeFilterSpec.label}  ·  ${toneLabel} tone  ·  Select any wallpaper to customize in Studio`;
+        ? `${styleCount} shaders in ${activeFilterSpec.mobileLabel} (${toneLabel})`
+        : `${styleCount} WebGL2 shaders in ${activeFilterSpec.label} (${toneLabel} tone). Select any wallpaper to customize in Studio.`;
   const statusY = we.statusRowY + offY;
   if (statusY > -30 && statusY < viewportH + 30) {
     ctx.text.drawText(
@@ -300,8 +300,8 @@ export function pushWallpaperExploreGrid(
     const hintText = isConstrained
       ? `Showing ${state.items.length} of ${styleCount} matching shader${styleCount === 1 ? '' : 's'}`
       : atCap
-        ? `${state.items.length} curated pieces shown  ·  Tap Shuffle for a fresh gallery`
-        : 'Endless gallery  ·  Scroll smoothly to reveal more styles';
+        ? `${state.items.length} curated pieces shown. Tap Shuffle for a fresh gallery.`
+        : 'Scroll to reveal more procedural wallpaper styles';
     ctx.text.drawText(
       hintText,
       ctx.layout.contentX + ctx.layout.contentW * 0.5,
@@ -438,7 +438,7 @@ export function pushWallpaperExploreStickyToolbar(
       });
     }
     ctx.text.drawText(
-      `${activeFilterSpec.mobileLabel} · Filters ▾`,
+      `${activeFilterSpec.mobileLabel} (Filters ▾)`,
       dotX + dotSize + 7,
       tb.y + (tb.h - 12) * 0.5,
       { family: 'sans', weight: 700, size: 12 },
@@ -564,7 +564,7 @@ export function pushWallpaperExploreStickyToolbar(
         ? 'Hide Filters ▴'
         : 'Hide ▴'
       : bp === 'mobile'
-        ? `Filters · ${activeFilterSpec.mobileLabel} ▾`
+        ? `Filters: ${activeFilterSpec.mobileLabel} ▾`
         : state.filter !== 'all'
           ? `${activeFilterSpec.mobileLabel} ▾`
           : 'Filters ▾';
@@ -1068,7 +1068,7 @@ export function renderWallpaperExploreOverlays(
       textW,
     );
     ctx.text.drawText(
-      bp === 'mobile' ? item.engineLabel : `${item.engineLabel} · ${item.seedCode}`,
+      bp === 'mobile' ? item.engineLabel : `${item.engineLabel} (${item.seedCode})`,
       rect.x + padX,
       capY + (bp === 'mobile' ? 26 : 28),
       subStyle,

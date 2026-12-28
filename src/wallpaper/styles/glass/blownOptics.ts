@@ -32,11 +32,14 @@ export const BLOWN_OPTICS_STYLES: readonly WallpaperStyleModule[] = [
   float fr = fresnelSchlick(max(dot(-rd, n), 0.0), 0.06);
 
   vec3 env = studioEnv(ref, surf, priCol, terCol, isD);
-  vec3 disp = spectralTint(h * 0.35 + fr * 0.65 + uSeedC.y) * refr * 0.34;
-  vec3 bg = mix(isD > 0.5 ? surf : priCont, isD > 0.5 ? priCont : surf, smoothstep(-0.6, 0.6, q.y + h * 0.25));
-  vec3 col = mix(bg, env + disp, 0.42 + 0.52 * fr);
-  float spec = pow(max(dot(ref, normalize(vec3(0.4, 0.7, 0.6))), 0.0), 28.0);
-  col += vec3(1.0) * spec * (0.55 + 0.45 * refr);
+  vec3 disp = spectralTint(h * 0.35 + fr * 0.65 + uSeedC.y) * refr * 0.38;
+  vec3 bg = mix(isD > 0.5 ? surf * 0.45 : priCont, isD > 0.5 ? priCont * 0.78 : surf, smoothstep(-0.6, 0.6, q.y + h * 0.25));
+  float ridgeShade = 0.72 + 0.36 * clamp(dot(n, normalize(vec3(-0.45, 0.68, 0.58))), 0.0, 1.0);
+  vec3 col = mix(bg, (env + disp) * ridgeShade, 0.46 + 0.50 * fr);
+  float spec = pow(max(dot(ref, normalize(vec3(0.4, 0.7, 0.6))), 0.0), 40.0);
+  col += vec3(0.96, 0.99, 1.0) * spec * (0.68 + 0.42 * refr);
+  float vig = smoothstep(1.02, 0.22, length(p));
+  col *= mix(0.68, 1.05, vig);
   return clamp(col, 0.0, 1.0);
 `,
   },
@@ -72,8 +75,11 @@ export const BLOWN_OPTICS_STYLES: readonly WallpaperStyleModule[] = [
 
   vec3 env = studioEnv(ref, surf, priCol, terCol, isD);
   vec3 cauchy = spectralTint(v.x * 1.4 + dot(p, vec2(0.8, 0.6)) + loopSin(1.0, 0.0) * 0.18);
-  vec3 col = mix(env, cauchy, 0.25 + 0.35 * refr * fr);
-  col += mix(vec3(1.0), cauchy, 0.45) * facetEdge * (0.55 + 0.4 * refr);
+  float facetLit = 0.58 + 0.58 * clamp(dot(n, normalize(vec3(-0.5, 0.72, 0.56))), 0.0, 1.0);
+  vec3 col = mix(env * facetLit, cauchy * (0.72 + 0.36 * facetLit), 0.24 + 0.38 * refr * fr);
+  col += mix(vec3(1.0), cauchy, 0.42) * facetEdge * (0.68 + 0.42 * refr);
+  float vig = smoothstep(1.02, 0.20, length(p));
+  col *= mix(0.68, 1.06, vig);
   return clamp(col, 0.0, 1.0);
 `,
   },

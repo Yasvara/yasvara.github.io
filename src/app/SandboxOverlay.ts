@@ -358,7 +358,7 @@ export class SandboxOverlayRenderer {
     if (isDesktop) {
       const b = state.bundle;
       const simdTag = this.lastVmResult.wasmInfo?.simdEnabled ? 'WASM SIMD64x2' : 'WASM';
-      const meta = `Universal Kotlin ${simdTag} · ${b.totalComposables} @Composables · ${b.totalAstNodes} AST · ${b.totalVectors} XML Vectors`;
+      const meta = `Universal Kotlin ${simdTag}  /  ${b.totalComposables} @Composables, ${b.totalAstNodes} AST, ${b.totalVectors} Vectors`;
       const metaLeft = segX + segW + 20;
       const metaRight = recompileRect.x - 16;
       if (metaRight - metaLeft > 180) {
@@ -408,13 +408,13 @@ export class SandboxOverlayRenderer {
             applyCompiledBundle(state, bundle);
             this.recompiling = false;
             cb.onToast(
-              `Compiled ${summary.appsCompiled} apps · ${summary.totalComposables} @Composables · ${summary.totalAstNodes} AST in ${summary.elapsedMs}ms`,
+              `Compiled ${summary.appsCompiled} apps (${summary.totalComposables} @Composables, ${summary.totalAstNodes} AST) in ${summary.elapsedMs}ms`,
             );
             cb.onWake();
           })
           .catch((err) => {
             this.recompiling = false;
-            cb.onToast(`Live fetch skipped (${err instanceof Error ? err.message : 'offline'}) · using compiled IR`);
+            cb.onToast(`Live fetch skipped (${err instanceof Error ? err.message : 'offline'}), using compiled IR`);
             cb.onWake();
           });
       },
@@ -638,8 +638,8 @@ export class SandboxOverlayRenderer {
     });
 
     const statsLine =
-      `${app.ktFilesCompiled} .kt · ${Object.keys(app.composables).length} @Composables · ` +
-      `${Object.keys(app.enums).length} enums · ${Object.keys(app.strings).length} strings.xml · ${app.totalAstNodes} AST`;
+      `${app.ktFilesCompiled} .kt, ${Object.keys(app.composables).length} @Composables, ` +
+      `${Object.keys(app.enums).length} enums, ${Object.keys(app.strings).length} strings, ${app.totalAstNodes} AST`;
     text.drawText(statsLine, rx + 24, ry + 46, FONT_MONO, p.onSurfaceVariant, 'left', rightW - 48);
 
     text.drawText(

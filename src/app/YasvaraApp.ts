@@ -258,7 +258,7 @@ export class YasvaraApp {
   private readonly parallax = createParallaxState();
   private kacaArchetype: KacaArchetype = KacaArchetype.LiquidRegular;
   private glassMenuOpen = false;
-  private readonly glassMenuSpring = new Spring(0, SPRING_PRESETS.snappy);
+  private readonly glassMenuSpring = new Spring(0, SPRING_PRESETS.rubber);
   private tabRevealProgress = 1;
   private readonly backdropTabSpring = new Spring(0, SPRING_PRESETS.expressiveSpatial);
   private readonly backdropGlassSpring = new Spring(1, SPRING_PRESETS.expressiveSpatial);
@@ -298,16 +298,16 @@ export class YasvaraApp {
   private firstFramePainted = false;
   private mediaPreloaded = false;
 
-  private readonly modeIconSpring = new Spring(0, SPRING_PRESETS.expressiveSpatial);
-  private readonly brandBounceSpring = new Spring(0, SPRING_PRESETS.expressiveSpatial);
-  private readonly heroTitleBounceSpring = new Spring(0, SPRING_PRESETS.expressiveSpatial);
-  private readonly heroDoodleMorphSpring = new Spring(0, SPRING_PRESETS.expressiveSpatial);
+  private readonly modeIconSpring = new Spring(0, SPRING_PRESETS.rubber);
+  private readonly brandBounceSpring = new Spring(0, SPRING_PRESETS.rubber);
+  private readonly heroTitleBounceSpring = new Spring(0, SPRING_PRESETS.rubber);
+  private readonly heroDoodleMorphSpring = new Spring(0, SPRING_PRESETS.rubber);
   private heroDoodleState: HeroDoodleState = createHeroDoodleState();
   private lastHeroDoodleBounds: HeroDoodleBounds | null = null;
   private brandEasterEgg: BrandEasterEggState = createBrandEasterEggState();
   private aospWidgetState: AospWidgetState = createAospWidgetState();
-  private readonly rustWidgetSpring = new Spring(1, SPRING_PRESETS.expressiveSpatial);
-  private readonly framefxWidgetSpring = new Spring(1, SPRING_PRESETS.expressiveSpatial);
+  private readonly rustWidgetSpring = new Spring(1, SPRING_PRESETS.rubber);
+  private readonly framefxWidgetSpring = new Spring(1, SPRING_PRESETS.rubber);
   private readonly liquidBars = new Map<string, LiquidBarController>();
   private readonly swaps = new Map<string, DirectionalSwapController>();
   private archChapterOverride: number | null = null;
@@ -319,14 +319,15 @@ export class YasvaraApp {
   private readonly navScrollSpring = new Spring(0, SPRING_PRESETS.expressiveSpatial);
   private readonly tabRevealSpring = new Spring(1, SPRING_PRESETS.expressiveSpatial);
   private readonly seedMorphSprings: Spring[] = YASVARA_SEEDS.map(
-    (_, idx) => new Spring(idx === 0 ? 1 : 0, SPRING_PRESETS.expressiveSpatial),
+    (_, idx) => new Spring(idx === 0 ? 1 : 0, SPRING_PRESETS.rubber),
   );
 
   private readonly hoverSprings = new Map<string, Spring>();
   private readonly pressSprings = new Map<string, Spring>();
+  private prevPressedId = '';
 
-  private readonly phoneYawOffset = new Spring(0, SPRING_PRESETS.expressiveSpatial);
-  private readonly phonePitchOffset = new Spring(0.06, SPRING_PRESETS.expressiveSpatial);
+  private readonly phoneYawOffset = new Spring(0, SPRING_PRESETS.rubber);
+  private readonly phonePitchOffset = new Spring(0.06, SPRING_PRESETS.rubber);
   private readonly phoneHintSpring = new Spring(1, SPRING_PRESETS.expressiveEffects);
 
   private repoCopySuccessUntil = -1;
@@ -1638,7 +1639,7 @@ export class YasvaraApp {
   private getPressSpring(id: string): Spring {
     let s = this.pressSprings.get(id);
     if (!s) {
-      s = new Spring(0, SPRING_PRESETS.snappy);
+      s = new Spring(0, SPRING_PRESETS.rubber);
       this.pressSprings.set(id, s);
     }
     return s;
@@ -1773,13 +1774,19 @@ export class YasvaraApp {
   ): void {
     const rip = this.input.ripple;
     const useRip = rip.active && rip.targetId === id;
-    const pVal = clamp(this.pressSprings.get(id)?.value ?? 0, 0, 1.15);
-    const scale = 1 - pVal * 0.032;
-    const sw = w * scale;
-    const sh = h * scale;
+    const pVal = clamp(this.pressSprings.get(id)?.value ?? 0, -0.35, 1.28);
+    const hVal = clamp(this.hoverSprings.get(id)?.value ?? 0, -0.22, 1.28);
+    const pPos = clamp(pVal, 0, 1);
+    const hoverSwell = hVal * (1 - pPos);
+    // Volume-conserving anisotropic rubber squash-and-stretch:
+    // squashes subtly wider & shorter when pressed, springs plump & taller on release recoil
+    const scaleX = 1 - pVal * 0.012 + hoverSwell * 0.012;
+    const scaleY = 1 - pVal * 0.056 + hoverSwell * 0.014;
+    const sw = w * scaleX;
+    const sh = h * scaleY;
     const sx = x + (w - sw) * 0.5;
-    const sy = y + (h - sh) * 0.5 + pVal * 0.7;
-    const sr = Math.min(Math.min(sw, sh) * 0.5, Math.max(3, radius * (1 - pVal * 0.14)));
+    const sy = y + (h - sh) * 0.5 + pVal * 1.15 - hoverSwell * 0.85;
+    const sr = Math.min(Math.min(sw, sh) * 0.5, Math.max(3, radius * (1 - pVal * 0.16)));
     this.sdf.push({
       x: sx,
       y: sy,
@@ -1816,13 +1823,18 @@ export class YasvaraApp {
   ): void {
     const rip = this.input.ripple;
     const useRip = rip.active && rip.targetId === id;
-    const pVal = clamp(this.pressSprings.get(id)?.value ?? 0, 0, 1.15);
-    const scale = 1 - pVal * 0.03;
-    const sw = w * scale;
-    const sh = h * scale;
+    const pVal = clamp(this.pressSprings.get(id)?.value ?? 0, -0.35, 1.28);
+    const hVal = clamp(this.hoverSprings.get(id)?.value ?? 0, -0.22, 1.28);
+    const pPos = clamp(pVal, 0, 1);
+    const hoverSwell = hVal * (1 - pPos);
+    const scaleX = 1 - pVal * 0.01 + hoverSwell * 0.011;
+    const scaleY = 1 - pVal * 0.052 + hoverSwell * 0.013;
+    const sw = w * scaleX;
+    const sh = h * scaleY;
     const sx = x + (w - sw) * 0.5;
-    const sy = y + (h - sh) * 0.5 + pVal * 0.7;
-    const rMul = 1 - pVal * 0.12;
+    const sy = y + (h - sh) * 0.5 + pVal * 1.1 - hoverSwell * 0.8;
+    const rMul = clamp(1 - pVal * 0.15, 0.72, 1.12);
+    const maxR = Math.min(sw, sh) * 0.5;
     this.sdf.push({
       x: sx,
       y: sy,
@@ -1834,10 +1846,10 @@ export class YasvaraApp {
       stroke,
       glass,
       thickGlass,
-      extra0: rTL * rMul,
-      extra1: rTR * rMul,
-      extra2: rBR * rMul,
-      extra3: rBL * rMul,
+      extra0: Math.min(maxR, rTL * rMul),
+      extra1: Math.min(maxR, rTR * rMul),
+      extra2: Math.min(maxR, rBR * rMul),
+      extra3: Math.min(maxR, rBL * rMul),
       rippleX: useRip ? rip.originX : 0,
       rippleY: useRip ? rip.originY : 0,
       rippleRadius: useRip ? rip.radius : 0,
@@ -2877,7 +2889,7 @@ export class YasvaraApp {
     if (stepParallaxState(this.parallax, dt, snapFast)) active = true;
     if (this.opticalCursor.step(dt, snapFast)) active = true;
     if (this.tabRevealSpring.step(dt, snapFast)) active = true;
-    this.tabRevealProgress = clamp(this.tabRevealSpring.value, 0, 1);
+    this.tabRevealProgress = clamp(this.tabRevealSpring.value, 0, 1.24);
     this.navScrollSpring.setTarget(computeNavScrollTarget(this.scroll.y, 56));
     if (this.navScrollSpring.step(dt, snapFast)) active = true;
 
@@ -3020,7 +3032,12 @@ export class YasvaraApp {
 
     const pressedId = this.input.pressedTarget?.id ?? '';
     for (const [id, spring] of this.pressSprings) {
-      spring.setTarget(id === pressedId ? 1 : 0);
+      const isPressed = id === pressedId;
+      if (!isPressed && id === this.prevPressedId && !snapFast) {
+        // Impart tactile rubber pop-back recoil impulse on pointer release so even quick taps bounce crisply
+        spring.velocity = Math.min(spring.velocity, -6.4);
+      }
+      spring.setTarget(isPressed ? 1 : 0);
       if (spring.step(dt, snapFast)) active = true;
     }
     if (pressedId && !this.pressSprings.has(pressedId)) {
@@ -3029,6 +3046,7 @@ export class YasvaraApp {
       s.step(dt, snapFast);
       active = true;
     }
+    this.prevPressedId = pressedId;
 
     const activeArchMedia: FramefxMediaId | null =
       this.lastArchVisible && this.getEffectiveArchChapterIndex(choreo) === 1 ? 'luwes' : null;

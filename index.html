@@ -257,7 +257,7 @@
           r.style.setProperty('--yv-glass-blur',blur);
           var m=document.querySelector('meta[name="theme-color"]');
           if(m)m.setAttribute('content',pal[0]);
-          var themeMetaLabel=(SN[seed]||'Rimba')+' · '+(GN[glass]||'Liquid Glass');
+          var themeMetaLabel=(SN[seed]||'Rimba')+' — '+(GN[glass]||'Liquid Glass');
           var boot={pct:8,obs:null,tmr:null,wd:null,disconnect:function(){try{if(boot.obs)boot.obs.disconnect();if(boot.tmr){clearInterval(boot.tmr);boot.tmr=null;}if(boot.wd){clearTimeout(boot.wd);boot.wd=null;}}catch(e){}}};
           window.__YV_BOOT__=boot;
           function bump(delta,label){
@@ -274,7 +274,7 @@
             if(!el||el.dataset.done==='1'||el.dataset.stage!=='boot')return;
             el.dataset.error='1';
             var st=document.getElementById('yasvara-loader-status');
-            if(st)st.textContent=msg||'Slow connection · Tap to reload';
+            if(st)st.textContent=msg||'Slow connection. Tap to reload.';
             var pe=document.getElementById('yasvara-loader-pct');
             if(pe){pe.textContent='Reload';pe.style.cursor='pointer';}
             el.style.cursor='pointer';
@@ -295,8 +295,8 @@
             if(rem<=0.25){if(boot.tmr){clearInterval(boot.tmr);boot.tmr=null;}return;}
             bump(Math.max(0.45,rem*0.14),boot.pct>22?'Preparing render engine…':null);
           },130);
-          boot.wd=setTimeout(function(){showBootRetry('Loading timed out · Tap to reload');},24000);
-          window.addEventListener('error',function(ev){if(ev&&ev.filename&&ev.filename.indexOf('/src/')!==-1){showBootRetry('Script error · Tap to reload');}});
+          boot.wd=setTimeout(function(){showBootRetry('Loading timed out. Tap to reload.');},24000);
+          window.addEventListener('error',function(ev){if(ev&&ev.filename&&ev.filename.indexOf('/src/')!==-1){showBootRetry('Script error. Tap to reload.');}});
           document.addEventListener('DOMContentLoaded',function(){
             var tm=document.getElementById('yasvara-loader-theme');
             if(tm)tm.textContent=themeMetaLabel;
@@ -306,9 +306,15 @@
       })();
     </script>
     <style>
+      @font-face{font-family:'Plus Jakarta Sans';font-style:normal;font-weight:400;font-display:swap;src:url('https://fonts.gstatic.com/s/plusjakartasans/v8/LDIbaomQNQcsA88c7O9yZ4KMCoOg4IA6-91aHEjcWuA_qU79TR_V.woff2') format('woff2')}
+      @font-face{font-family:'Plus Jakarta Sans';font-style:normal;font-weight:500;font-display:swap;src:url('https://fonts.gstatic.com/s/plusjakartasans/v8/LDIbaomQNQcsA88c7O9yZ4KMCoOg4IA6-91aHEjcWuA_m079TR_V.woff2') format('woff2')}
+      @font-face{font-family:'Plus Jakarta Sans';font-style:normal;font-weight:600;font-display:swap;src:url('https://fonts.gstatic.com/s/plusjakartasans/v8/LDIbaomQNQcsA88c7O9yZ4KMCoOg4IA6-91aHEjcWuA_d0n9TR_V.woff2') format('woff2')}
+      @font-face{font-family:'Plus Jakarta Sans';font-style:normal;font-weight:700;font-display:swap;src:url('https://fonts.gstatic.com/s/plusjakartasans/v8/LDIbaomQNQcsA88c7O9yZ4KMCoOg4IA6-91aHEjcWuA_Tkn9TR_V.woff2') format('woff2')}
+      @font-face{font-family:'JetBrains Mono';font-style:normal;font-weight:400;font-display:swap;src:url('https://fonts.gstatic.com/s/jetbrainsmono/v20/tDbY2o-flEEny0FZhsfKu5WU4zr3E_BX0PnT8RD8yKxTOlOV.woff2') format('woff2')}
+      @font-face{font-family:'JetBrains Mono';font-style:normal;font-weight:600;font-display:swap;src:url('https://fonts.gstatic.com/s/jetbrainsmono/v20/tDbY2o-flEEny0FZhsfKu5WU4zr3E_BX0PnT8RD8FqtTOlOV.woff2') format('woff2')}
       :root{--yv-bg:#f5f9f2;--yv-surface:rgba(255,255,255,.68);--yv-surface-solid:#eaf2e7;--yv-primary:#2e6a44;--yv-primary-c:#b7f0c4;--yv-on-primary-c:#0d381e;--yv-tertiary:#3d6657;--yv-on-surface:#171d18;--yv-outline:rgba(112,121,113,.32);--yv-glass-blur:22px;--yv-progress:.08}
       html,body,canvas{margin:0;padding:0;width:100%;height:100%;overflow:hidden;display:block;touch-action:none;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
-      html{background:var(--yv-bg);color:var(--yv-on-surface);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+      html{background:var(--yv-bg);color:var(--yv-on-surface);font-family:'Plus Jakarta Sans',system-ui,-apple-system,Segoe UI,sans-serif}
       #yasvara-loader{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:20px;background:var(--yv-bg);color:var(--yv-on-surface);overflow:hidden;transition:opacity .42s cubic-bezier(.22,1,.36,1),transform .46s cubic-bezier(.22,1,.36,1),filter .42s cubic-bezier(.22,1,.36,1)}
       #yasvara-loader[data-done="1"]{opacity:0;transform:scale(1.05);filter:blur(12px);pointer-events:none}
       #yasvara-loader .yv-aurora{position:absolute;inset:-24%;pointer-events:none;opacity:.62;transform:translateZ(0)}
@@ -406,7 +412,7 @@
         </div>
         <div class="yv-head">
           <div class="yv-title">Yasvara AOSP</div>
-          <div class="yv-theme" id="yasvara-loader-theme">Rimba · Liquid Glass</div>
+          <div class="yv-theme" id="yasvara-loader-theme">Rimba — Liquid Glass</div>
         </div>
         <div class="yv-steps" id="yasvara-loader-steps" aria-hidden="true">
           <span class="yv-step" data-s="active"></span>

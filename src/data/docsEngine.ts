@@ -322,11 +322,11 @@ export function renderDocArticleInnerHtml(page: DocPage): string {
     <p class="yv-doc-lead" itemprop="description">${formatInlineRichText(page.summary)}</p>
     <div class="yv-doc-meta">
       <span>${escapeHtml(categoryLabel)}</span>
-      <span class="yv-doc-meta-sep" aria-hidden="true">·</span>
+      <span class="yv-doc-meta-sep" aria-hidden="true">/</span>
       <span>${escapeHtml(page.readTime)}</span>
-      <span class="yv-doc-meta-sep" aria-hidden="true">·</span>
+      <span class="yv-doc-meta-sep" aria-hidden="true">/</span>
       <span>Updated <time datetime="${escapeHtml(page.updatedAt)}">${escapeHtml(page.updatedAt)}</time></span>
-      <span class="yv-doc-meta-sep" aria-hidden="true">·</span>
+      <span class="yv-doc-meta-sep" aria-hidden="true">/</span>
       <a class="yv-doc-source-link notranslate" translate="no" href="${escapeHtml(page.sourceRepo.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(page.sourceRepo.label)}</a>
     </div>
   </header>

@@ -379,15 +379,15 @@ export function mountRemotePayloadDumper(
         ? `${progress.partition}.img · ${progress.phase === 'done' ? 'SHA-256 Verified' : progress.phase}`
         : 'Ready';
     const progressStat = progress
-      ? `${formatBytesHuman(progress.downloadedBytes)} / ${formatBytesHuman(progress.totalDownloadBytes)} · ${progress.percent}%`
+      ? `${formatBytesHuman(progress.downloadedBytes)} / ${formatBytesHuman(progress.totalDownloadBytes)} (${progress.percent}%)`
       : '';
 
     root.innerHTML = `<section id="remote-sf-dumper" class="yv-verifier-panel yv-sf-dumper-panel" aria-label="Remote SourceForge OTA Payload Dumper">
   <div class="yv-verifier-head">
     <div>
-      <div class="yv-inspector-kicker">HTTP Range ZIP64 + CrAU v2 + ZSTD · Zero Full-ROM Download</div>
-      <h3 class="yv-inspector-title">Remote SourceForge Partition Dumper (init_boot, boot, vendor_boot, dtbo, recovery)</h3>
-      <p class="yv-panel-sub">Extracts individual <code>.img</code> partitions directly from the 4.81 GiB SourceForge Canary ZIP by fetching only the ~51 KiB manifest and the compressed ZSTD blocks for the partitions you select, then verifies SHA-256 in browser memory.</p>
+      <div class="yv-inspector-kicker">SourceForge HTTP Range Dumper</div>
+      <h3 class="yv-inspector-title">Extract Partition Images Directly</h3>
+      <p class="yv-panel-sub">Extracts <code>init_boot</code>, <code>boot</code>, <code>vendor_boot</code>, <code>dtbo</code>, or <code>recovery</code> directly from the 4.81 GiB Canary ZIP by fetching only the ~51 KiB payload manifest and selected compressed blocks, with in-browser SHA-256 verification.</p>
     </div>
     <div class="yv-inspector-actions">
       <button type="button" class="yv-btn-secondary yv-btn-compact" data-sf-latest="1" ${busy ? 'disabled' : ''}>Check Latest SF</button>
@@ -465,7 +465,7 @@ export function mountRemotePayloadDumper(
       </div>
       <div class="yv-spec-cell">
         <div class="yv-spec-label">Extracted Output</div>
-        <div class="yv-spec-val notranslate" translate="no">${selectedParts.length} img · ${escapeHtml(formatBytesHuman(selectedOutputBytes))}</div>
+        <div class="yv-spec-val notranslate" translate="no">${selectedParts.length} img (${escapeHtml(formatBytesHuman(selectedOutputBytes))})</div>
       </div>
     </div>
 

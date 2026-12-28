@@ -26,8 +26,8 @@ const MODE_CODES: Record<OpticalCursorMode, number> = {
 
 function targetRadiusFor(mode: OpticalCursorMode, pressed: boolean): number {
   const base =
-    mode === 'pointer' ? 19.5 : mode === 'text' ? 13.5 : mode === 'grab' || mode === 'grabbing' ? 21.0 : 14.5;
-  return pressed ? base * 0.84 : base;
+    mode === 'pointer' ? 20.0 : mode === 'text' ? 13.5 : mode === 'grab' || mode === 'grabbing' ? 21.5 : 14.5;
+  return pressed ? base * 0.78 : base;
 }
 
 /**
@@ -121,7 +121,7 @@ export class OpticalCursorController {
     if (!this.hasPointer && this.kernel.cursorMemF64[7] <= 0.004) {
       return false;
     }
-    const active = this.kernel.stepCursorF64x2(dtSec, 620.0, 44.0, reducedMotion);
+    const active = this.kernel.stepCursorF64x2(dtSec, 560.0, 27.5, reducedMotion);
     if (!this.inside && this.kernel.cursorMemF64[7] <= 0.004) {
       this.kernel.cursorMemF64[7] = 0;
       return false;

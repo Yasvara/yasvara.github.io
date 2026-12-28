@@ -174,8 +174,8 @@ export function renderDeviceDownloadModal(
     const alpha = frame.contentAlpha;
     const pad = bp === 'mobile' ? 16 : 24;
 
-    ctx.text.drawText(`${dev.name} · Downloads`, dst.x + pad, dst.y + 20, { family: 'sans', weight: 700, size: bp === 'mobile' ? 17 : 19, letterSpacing: -0.3 }, withAlpha(p.onSurface, alpha), 'left', dst.w - pad * 2 - 48);
-    ctx.text.drawText(`${dev.codename} · ${dev.branch} · ${dev.androidVersion} · ${dev.buildDate}`, dst.x + pad, dst.y + 44, FONT_MONO_SM, withAlpha(p.onSurfaceVariant, alpha), 'left', dst.w - pad * 2 - 48);
+    ctx.text.drawText(`${dev.name} Downloads`, dst.x + pad, dst.y + 20, { family: 'sans', weight: 700, size: bp === 'mobile' ? 17 : 19, letterSpacing: -0.3 }, withAlpha(p.onSurface, alpha), 'left', dst.w - pad * 2 - 48);
+    ctx.text.drawText(`${dev.codename} / ${dev.branch} (${dev.buildDate})`, dst.x + pad, dst.y + 44, FONT_MONO_SM, withAlpha(p.onSurfaceVariant, alpha), 'left', dst.w - pad * 2 - 48);
 
     const closeBtn = dm.closeBtn;
     const cHover = ctx.getHover('device-modal-close');
@@ -204,10 +204,10 @@ export function renderDeviceDownloadModal(
       const zip = dev.zipArtifact;
       const cPad = bp === 'mobile' ? 16 : 20;
       ctx.sdf.push({ x: zc.x, y: zc.y, w: zc.w, h: zc.h, radius: 22, borderWidth: 1, fill: p.surfaceContainerLow, stroke: withAlpha(p.outlineVariant, 0.55), glass: 0 });
-      ctx.text.drawText('Official full OTA · Virtual A/B CoW', zc.x + cPad, zc.y + 18, FONT_MONO_SM, withAlpha(p.primary, alpha));
+      ctx.text.drawText('Official Full OTA (Virtual A/B CoW)', zc.x + cPad, zc.y + 18, FONT_MONO_SM, withAlpha(p.primary, alpha));
       ctx.text.drawText(zip.sizeLabel, zc.x + zc.w - cPad, zc.y + 18, { family: 'mono', weight: 700, size: 12 }, withAlpha(p.onSurface, alpha), 'right');
       ctx.text.drawText(zip.filename, zc.x + cPad, zc.y + 44, { family: 'mono', weight: 700, size: bp === 'mobile' ? 12.5 : 14.5 }, withAlpha(p.onSurface, alpha), 'left', zc.w - cPad * 2);
-      ctx.text.drawText(`SHA-256 · ${zip.sha256.slice(0, 20)}...${zip.sha256.slice(-12)}`, zc.x + cPad, zc.y + 72, FONT_MONO_SM, withAlpha(p.onSurfaceVariant, alpha), 'left', zc.w - cPad * 2);
+      ctx.text.drawText(`SHA-256: ${zip.sha256.slice(0, 20)}...${zip.sha256.slice(-12)}`, zc.x + cPad, zc.y + 72, FONT_MONO_SM, withAlpha(p.onSurfaceVariant, alpha), 'left', zc.w - cPad * 2);
       ctx.text.drawText('Includes full system, vendor, product, boot, init_boot, and dtbo payload.', zc.x + cPad, zc.y + 96, { family: 'sans', weight: 400, size: bp === 'mobile' ? 11.5 : 12.5 }, withAlpha(p.onSurfaceVariant, alpha), 'left', zc.w - cPad * 2);
 
       const zdBtn = dm.zipDownloadBtn;
@@ -287,7 +287,7 @@ export function renderDeviceDownloadModal(
         const sizeW = bp === 'mobile' ? 0 : 56;
         const nameW = Math.max(60, rect.x + rect.w - tx - sizeW - 10);
         ctx.text.drawText(img.filename, tx, rect.y + (bp === 'mobile' ? 12 : 13), { family: 'mono', weight: 700, size: bp === 'mobile' ? 11.5 : 12.5 }, withAlpha(isSelected ? p.onPrimaryContainer : p.onSurface, bodyAlpha), 'left', nameW);
-        ctx.text.drawText(bp === 'mobile' ? `${img.sizeLabel} · ${img.role}` : img.role, tx, rect.y + (bp === 'mobile' ? 34 : 35), { family: 'sans', weight: 400, size: bp === 'mobile' ? 10.5 : 11.5 }, withAlpha(isSelected ? withAlpha(p.onPrimaryContainer, 0.82) : p.onSurfaceVariant, bodyAlpha), 'left', rect.x + rect.w - tx - 10);
+        ctx.text.drawText(bp === 'mobile' ? `${img.sizeLabel} (${img.role})` : img.role, tx, rect.y + (bp === 'mobile' ? 34 : 35), { family: 'sans', weight: 400, size: bp === 'mobile' ? 10.5 : 11.5 }, withAlpha(isSelected ? withAlpha(p.onPrimaryContainer, 0.82) : p.onSurfaceVariant, bodyAlpha), 'left', rect.x + rect.w - tx - 10);
         if (bp !== 'mobile') {
           ctx.text.drawText(img.sizeLabel, rect.x + rect.w - 13, rect.y + 14, { family: 'mono', weight: 600, size: 11 }, withAlpha(isSelected ? p.primary : p.onSurfaceVariant, bodyAlpha), 'right');
         }
@@ -297,8 +297,8 @@ export function renderDeviceDownloadModal(
       const summaryX = dst.x + pad;
       const summaryY = bp === 'mobile' ? dm.imagesDividerY + 10 : dm.imagesDownloadBtn.y + 4;
       const summaryW = bp === 'mobile' ? dst.w - pad * 2 : dm.imagesCopyCmdBtn.x - summaryX - 14;
-      ctx.text.drawText(summary.count > 0 ? `${summary.count} image${summary.count > 1 ? 's' : ''} selected · ${summary.totalLabel}` : 'No images selected', summaryX, summaryY, { family: 'sans', weight: 700, size: bp === 'mobile' ? 12.5 : 13.5 }, withAlpha(p.onSurface, bodyAlpha), 'left', summaryW);
-      ctx.text.drawText(summary.count > 0 ? 'Fastboot flash ready · A/B QSSI 17.0' : 'Tap any .img card above to include', summaryX, summaryY + 20, FONT_MONO_SM, withAlpha(p.onSurfaceVariant, bodyAlpha), 'left', summaryW);
+      ctx.text.drawText(summary.count > 0 ? `${summary.count} image${summary.count > 1 ? 's' : ''} selected (${summary.totalLabel})` : 'No images selected', summaryX, summaryY, { family: 'sans', weight: 700, size: bp === 'mobile' ? 12.5 : 13.5 }, withAlpha(p.onSurface, bodyAlpha), 'left', summaryW);
+      ctx.text.drawText(summary.count > 0 ? 'Fastboot flash ready (A/B QSSI 17.0)' : 'Tap any .img card above to include', summaryX, summaryY + 20, FONT_MONO_SM, withAlpha(p.onSurfaceVariant, bodyAlpha), 'left', summaryW);
 
       const cpBtn = dm.imagesCopyCmdBtn;
       const cpHover = ctx.getHover('device-img-copy-cmd');

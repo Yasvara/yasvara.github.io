@@ -34,3 +34,24 @@ test('reducedMotion snaps spring immediately to target', () => {
   assert.equal(s.velocity, 0);
   assert.equal(s.step(0.016, true), false);
 });
+
+test('rubber and expressiveSpatial springs exhibit crisp elastic overshoot and settle cleanly', () => {
+  for (const [name, cfg] of [
+    ['rubber', SPRING_PRESETS.rubber],
+    ['expressiveSpatial', SPRING_PRESETS.expressiveSpatial],
+    ['liquidNav', SPRING_PRESETS.liquidNav],
+  ] as const) {
+    const s = new Spring(0, cfg);
+    s.setTarget(1);
+    let peak = 0;
+    let active = true;
+    for (let i = 0; i < 180; i++) {
+      active = s.step(1 / 60);
+      if (s.value > peak) peak = s.value;
+      if (!active) break;
+    }
+    assert.ok(peak > 1.08 && peak < 1.35, `${name} should exhibit elastic rubber overshoot, got peak=${peak}`);
+    assert.equal(active, false, `${name} should settle cleanly within 3s`);
+    assert.equal(s.value, 1);
+  }
+});

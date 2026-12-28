@@ -1034,26 +1034,26 @@ vec3 evaluateKacaGlass(
   float tintMix = clamp(uKacaColor.w * mix(0.42, 0.94, fillCol.a) * (1.0 - 0.82 * bevelCurve), 0.015, 0.34);
   rgb = mix(rgb, fillCol.rgb, tintMix);
 
-  // Analytical 3D Fresnel Studio Softbox Reflection (bright ceiling + crisp horizon contrast on curved bevels!)
+  // Analytical 3D Fresnel Studio Softbox Reflection (subtle directional studio sheen on curved bevels)
   vec3 envCol = sampleStudioEnv(R, lightDir, isDark);
   float envStrength = clamp(
-    fresnel * (0.28 + 0.58 * uKacaOptical.w) * (0.08 + 0.92 * bevelCurve) * glassStrength,
+    fresnel * (0.20 + 0.42 * uKacaOptical.w) * (0.06 + 0.94 * bevelCurve) * glassStrength,
     0.0,
-    isDark > 0.5 ? 0.62 : 0.54
+    isDark > 0.5 ? 0.44 : 0.42
   );
   rgb = mix(rgb, clamp(envCol, 0.0, 1.0), envStrength);
 
-  // Subtle internal refraction thickness crease right behind the front specular lip (creates unmistakable 3D glass thickness!)
+  // Subtle internal refraction thickness crease right behind the front specular lip
   float df = max(0.0, dot(normal, -lightDir));
   float db = max(0.0, dot(normal,  lightDir));
   float wallSuppress = 1.0 - cursorRimProx * 0.88;
-  float wallChannel = (1.0 - smoothstep(0.0, 1.85, abs(distFromEdge - 2.25))) * (0.16 + 0.48 * db) * wallSuppress;
-  float innerBevelShade = (1.0 - smoothstep(0.0, 3.6, abs(distFromEdge - 4.8))) * (0.08 + 0.28 * fresnel) * wallSuppress;
-  vec3 edgeDepthTint = isDark > 0.5 ? vec3(0.70, 0.80, 0.88) : vec3(0.87, 0.91, 0.94);
+  float wallChannel = (1.0 - smoothstep(0.0, 1.55, abs(distFromEdge - 2.0))) * (0.12 + 0.36 * db) * wallSuppress;
+  float innerBevelShade = (1.0 - smoothstep(0.0, 3.0, abs(distFromEdge - 4.2))) * (0.06 + 0.20 * fresnel) * wallSuppress;
+  vec3 edgeDepthTint = isDark > 0.5 ? vec3(0.76, 0.84, 0.90) : vec3(0.89, 0.92, 0.95);
   float edgeDepthAmt = clamp(
-    (wallChannel * (isDark > 0.5 ? 0.26 : 0.085) + innerBevelShade * (isDark > 0.5 ? 0.14 : 0.045)) * glassStrength,
+    (wallChannel * (isDark > 0.5 ? 0.18 : 0.065) + innerBevelShade * (isDark > 0.5 ? 0.10 : 0.035)) * glassStrength,
     0.0,
-    0.34
+    0.24
   );
   rgb *= mix(vec3(1.0), edgeDepthTint, edgeDepthAmt);
 
@@ -1065,52 +1065,52 @@ vec3 evaluateKacaGlass(
   vec3 H2 = normalize(L2 + V);
   vec3 Hcur = normalize(Lcur + V);
 
-  float ggxKey = clamp(ggxSpec(N, H1, 0.11) * 0.095 + ggxSpec(N, H2, 0.20) * 0.055, 0.0, 0.78);
-  float ggxCurBevel = clamp(ggxSpec(N, Hcur, 0.14) * 0.18, 0.0, 0.76) * cursorRimProx * bevelCurve;
-  float curFaceReflect = (cursorFaceSpot * 0.20 + cursorFaceWide * 0.075) * (isDark > 0.5 ? 1.55 : 0.95);
-  float curTightGlint  = uKacaPointer.z * exp(-pow(cursorDist / 42.0, 2.0)) * (0.26 + 0.74 * bevelCurve);
+  float ggxKey = clamp(ggxSpec(N, H1, 0.12) * 0.065 + ggxSpec(N, H2, 0.22) * 0.030, 0.0, 0.52);
+  float ggxCurBevel = clamp(ggxSpec(N, Hcur, 0.14) * 0.16, 0.0, 0.68) * cursorRimProx * bevelCurve;
+  float curFaceReflect = (cursorFaceSpot * 0.16 + cursorFaceWide * 0.055) * (isDark > 0.5 ? 1.30 : 0.82);
+  float curTightGlint  = uKacaPointer.z * exp(-pow(cursorDist / 42.0, 2.0)) * (0.24 + 0.76 * bevelCurve);
 
-  // Signature iOS 26 wet-glass upper crown specular band (soft overhead reflection across upper meniscus)
-  float topCrown = smoothstep(0.25, -0.92, normLocal.y) * smoothstep(0.0, 0.55, bevelCurve) * (0.45 + 0.55 * df);
-  float domeSheen = smoothstep(0.55, -0.90, dot(normLocal, lightDir)) * (isDark > 0.5 ? 0.018 : 0.042);
+  // Delicate overhead crown sheen across upper meniscus
+  float topCrown = smoothstep(0.28, -0.94, normLocal.y) * smoothstep(0.0, 0.55, bevelCurve) * (0.35 + 0.65 * df);
+  float domeSheen = smoothstep(0.55, -0.90, dot(normLocal, lightDir)) * (isDark > 0.5 ? 0.012 : 0.032);
 
   vec3 specTint = isDark > 0.5 ? vec3(0.92, 0.965, 1.0) : vec3(1.0);
-  rgb += specTint * (ggxKey + ggxCurBevel * 1.40 + curTightGlint * 0.14 + topCrown * (isDark > 0.5 ? 0.072 : 0.14) + domeSheen)
-    * uKacaOptical.w * glassStrength * (isDark > 0.5 ? 0.72 : 0.94);
-  rgb = mix(rgb, specTint, clamp(curFaceReflect * glassStrength, 0.0, isDark > 0.5 ? 0.24 : 0.30));
+  rgb += specTint * (ggxKey + ggxCurBevel * 1.25 + curTightGlint * 0.12 + topCrown * (isDark > 0.5 ? 0.044 : 0.095) + domeSheen)
+    * uKacaOptical.w * glassStrength * (isDark > 0.5 ? 0.64 : 0.84);
+  rgb = mix(rgb, specTint, clamp(curFaceReflect * glassStrength, 0.0, isDark > 0.5 ? 0.18 : 0.24));
 
-  // iOS 26 RAZOR-SHARP DUAL-LOBE SPECULAR RIM + INTERNAL TIR SECONDARY DOUBLE-EDGE + CURSOR CATCHLIGHT
+  // Precision Thin Directional Optical Rim + Subtle TIR Secondary Line + Cursor Catchlight
   float df2 = df * df;
   float db2 = db * db;
-  float lobeFront = (df2 * df2) * sqrt(df);
-  float lobeBack  = (db2 * db2) * sqrt(db);
-  float curRimGlow = cursorRimProx * (0.55 + 0.45 * bevelCurve);
+  float lobeFront = (df2 * df2) * df;
+  float lobeBack  = (db2 * db2) * db;
+  float curRimGlow = cursorRimProx * (0.50 + 0.50 * bevelCurve);
 
-  // Knife-sharp 1.0px gleaming outer specular rim (precision sapphire edge!)
-  float outerRim = 1.0 - smoothstep(0.0, 1.08, abs(distFromEdge - 0.62));
-  // Crisp opposing Total Internal Reflection (TIR) secondary line ~3.8..6.8px inside the bevel
-  float tirDist = clamp(bevelW * 0.24, 3.8, 6.8);
-  float innerTirArc = (1.0 - smoothstep(0.0, 2.35, abs(distFromEdge - tirDist)))
-    * (0.14 + 0.86 * (lobeBack * 1.24 + lobeFront * 0.32 + curRimGlow * 1.05));
-  // Soft inner bevel gleam hugging the outer specular lip
-  float innerLip = pow(clamp(1.0 - distFromEdge * 0.17, 0.0, 1.0), 2.1);
+  // Ultra-crisp 0.85px precision hairline specular edge
+  float outerRim = 1.0 - smoothstep(0.0, 0.88, abs(distFromEdge - 0.52));
+  // Subtle opposing Total Internal Reflection (TIR) hint inside the bevel
+  float tirDist = clamp(bevelW * 0.24, 3.6, 6.2);
+  float innerTirArc = (1.0 - smoothstep(0.0, 2.05, abs(distFromEdge - tirDist)))
+    * (0.08 + 0.92 * (lobeBack * 0.85 + lobeFront * 0.22 + curRimGlow * 0.85));
+  // Tight inner bevel gleam strictly near the front-lit edge
+  float innerLip = pow(clamp(1.0 - distFromEdge * 0.22, 0.0, 1.0), 2.5);
 
   float rimLight = (
-    (lobeFront * 1.48 + lobeBack * 0.96 + curRimGlow * 1.55) * outerRim
-    + 0.34 * innerTirArc
-    + 0.20 * (lobeFront + curRimGlow * 0.78) * innerLip
+    (lobeFront * 1.05 + lobeBack * 0.44 + curRimGlow * 1.28) * outerRim
+    + 0.16 * innerTirArc
+    + 0.09 * (lobeFront + curRimGlow * 0.68) * innerLip
   ) * uKacaOptical.w * glassStrength;
 
   if (isDark > 0.5) {
-    // Refined obsidian-platinum dark-mode glass perimeter (crisp directional catchlights without white washout)
-    float darkWrap = outerRim * (0.12 + 0.24 * df + 0.14 * db + 0.44 * curRimGlow) * (0.35 + 0.65 * glassStrength);
-    rgb += (vec3(0.94, 0.975, 1.0) - rgb) * clamp(rimLight * 0.68 + darkWrap + fresnel * 0.10 * uKacaOptical.w, 0.0, 0.82);
+    // Architectural obsidian-glass hairline: quiet perimeter with crisp top-left directional catchlight
+    float darkWrap = outerRim * (0.055 + 0.15 * df + 0.055 * db + 0.36 * curRimGlow) * (0.35 + 0.65 * glassStrength);
+    rgb += (vec3(0.92, 0.96, 1.0) - rgb) * clamp(rimLight * 0.44 + darkWrap + fresnel * 0.055 * uKacaOptical.w, 0.0, 0.58);
   } else {
-    // Luminous pearl-white iOS 26 light-mode specular rim + ultra-delicate cool-silver hairline separation (never muddy!)
-    float lightWrap = outerRim * (0.30 + 0.48 * df + 0.28 * db + 0.60 * curRimGlow);
-    rgb = mix(rgb, vec3(1.0), clamp(rimLight * 0.96 + lightWrap, 0.0, 0.98));
-    float outerSilhouette = (1.0 - smoothstep(0.0, 0.82, distFromEdge)) * (0.14 + 0.34 * db) * (1.0 - curRimGlow * 0.92);
-    rgb *= mix(vec3(1.0), vec3(0.84, 0.89, 0.93), outerSilhouette * 0.24 * glassStrength);
+    // Refined pearl-white light-mode hairline specular rim + whisper-thin separation
+    float lightWrap = outerRim * (0.20 + 0.36 * df + 0.16 * db + 0.50 * curRimGlow);
+    rgb = mix(rgb, vec3(1.0), clamp(rimLight * 0.72 + lightWrap, 0.0, 0.88));
+    float outerSilhouette = (1.0 - smoothstep(0.0, 0.78, distFromEdge)) * (0.12 + 0.28 * db) * (1.0 - curRimGlow * 0.92);
+    rgb *= mix(vec3(1.0), vec3(0.84, 0.89, 0.93), outerSilhouette * 0.22 * glassStrength);
   }
 
   // PRISMATIC CROWN ONLY (uKacaOptical.y > 0.22): authentic grazing corner jewel-prism fire
@@ -1250,43 +1250,43 @@ vec3 evaluateThickCrystalGlass(
     rgb = mix(deepCore, transmitted, 0.38 + 0.38 * bevelCurve);
 
     // Rich inner jewel absorption wall right behind the outer specular chamfer
-    float cutWall = (1.0 - smoothstep(0.0, 2.3, abs(distFromEdge - 2.15))) * (0.24 + 0.56 * db) * (1.0 - cursorRimProx * 0.82);
-    rgb *= 1.0 - cutWall * 0.36 * glassStrength;
+    float cutWall = (1.0 - smoothstep(0.0, 2.0, abs(distFromEdge - 2.0))) * (0.18 + 0.44 * db) * (1.0 - cursorRimProx * 0.82);
+    rgb *= 1.0 - cutWall * 0.24 * glassStrength;
 
-    // Luminous internal caustic focus along bottom light-exit bevel
-    float causticDist = clamp(bevelW * 0.40, 4.0, 7.8);
-    float innerEdgeMask = smoothstep(0.6, 3.0, distFromEdge);
-    float innerCausticBand = (1.0 - smoothstep(0.0, causticDist * 0.92, abs(distFromEdge - causticDist)))
-      * innerEdgeMask * (0.18 + 0.82 * pow(db, 1.5));
-    float bottomPool = smoothstep(0.10, 0.95, normLocal.y) * innerEdgeMask * (0.32 + 0.68 * bevelCurve);
-    vec3 jewelCausticCol = clamp(fillCol.rgb * 2.15 + vec3(0.05, 0.13, 0.09), 0.0, 1.0);
-    rgb += jewelCausticCol * (innerCausticBand * 0.50 + bottomPool * 0.14) * (1.0 + cursorRimProx * 0.45) * glassStrength;
-
-    // Sculpted upper watch-crystal meniscus reflection (keeps vertical center dark for >7:1 white text legibility!)
-    float topCrownBand = smoothstep(-0.18, -0.96, normLocal.y) * smoothstep(0.0, 0.82, 1.0 - abs(normLocal.x) * 0.35);
-    rgb += mix(vec3(0.90, 0.98, 1.0), vec3(1.0), 0.72) * topCrownBand * 0.135 * glassStrength;
-  } else {
-    // ---- ILLUMINATED THICK JADE / ACCENT CRYSTAL (Dark Mode light-pastel primary with dark ink) ----
-    vec3 brightCore = fillCol.rgb * 0.85;
-    vec3 transmitted = refracted * 0.28 + fillCol.rgb * 0.74;
-    rgb = mix(brightCore, transmitted, 0.24 + 0.28 * bevelCurve);
-
-    float cutWall = (1.0 - smoothstep(0.0, 2.8, abs(distFromEdge - 2.6))) * (0.26 + 0.56 * db) * (1.0 - cursorRimProx * 0.80);
-    rgb *= mix(vec3(1.0), fillCol.rgb * 0.44, cutWall * 0.46 * glassStrength);
-
-    float causticDist = clamp(bevelW * 0.36, 3.6, 7.2);
+    // Subtle internal caustic focus along bottom light-exit bevel
+    float causticDist = clamp(bevelW * 0.38, 3.8, 7.2);
     float innerEdgeMask = smoothstep(0.6, 2.8, distFromEdge);
-    float innerCausticBand = (1.0 - smoothstep(0.0, causticDist * 0.90, abs(distFromEdge - causticDist)))
-      * innerEdgeMask * (0.18 + 0.82 * pow(db, 1.45));
-    rgb += mix(fillCol.rgb, vec3(1.0), 0.48) * innerCausticBand * 0.28 * glassStrength;
+    float innerCausticBand = (1.0 - smoothstep(0.0, causticDist * 0.88, abs(distFromEdge - causticDist)))
+      * innerEdgeMask * (0.14 + 0.86 * pow(db, 1.65));
+    float bottomPool = smoothstep(0.14, 0.95, normLocal.y) * innerEdgeMask * (0.28 + 0.72 * bevelCurve);
+    vec3 jewelCausticCol = clamp(fillCol.rgb * 1.95 + vec3(0.04, 0.10, 0.08), 0.0, 1.0);
+    rgb += jewelCausticCol * (innerCausticBand * 0.32 + bottomPool * 0.10) * (1.0 + cursorRimProx * 0.40) * glassStrength;
+
+    // Clean upper watch-crystal sheen (keeps vertical center deep for >7:1 white text legibility)
+    float topCrownBand = smoothstep(-0.22, -0.96, normLocal.y) * smoothstep(0.0, 0.82, 1.0 - abs(normLocal.x) * 0.35);
+    rgb += mix(vec3(0.92, 0.98, 1.0), vec3(1.0), 0.72) * topCrownBand * 0.085 * glassStrength;
+  } else {
+    // ---- REFINED SATIN-OPTICAL ACCENT CRYSTAL (Dark Mode pastel primary with dark ink) ----
+    vec3 brightCore = fillCol.rgb * 0.94;
+    vec3 transmitted = refracted * 0.18 + fillCol.rgb * 0.84;
+    rgb = mix(brightCore, transmitted, 0.18 + 0.22 * bevelCurve);
+
+    float cutWall = (1.0 - smoothstep(0.0, 2.2, abs(distFromEdge - 2.2))) * (0.16 + 0.38 * db) * (1.0 - cursorRimProx * 0.80);
+    rgb *= mix(vec3(1.0), fillCol.rgb * 0.62, cutWall * 0.24 * glassStrength);
+
+    float causticDist = clamp(bevelW * 0.34, 3.4, 6.4);
+    float innerEdgeMask = smoothstep(0.6, 2.6, distFromEdge);
+    float innerCausticBand = (1.0 - smoothstep(0.0, causticDist * 0.86, abs(distFromEdge - causticDist)))
+      * innerEdgeMask * (0.14 + 0.86 * pow(db, 1.65));
+    rgb += mix(fillCol.rgb, vec3(1.0), 0.36) * innerCausticBand * 0.14 * glassStrength;
   }
 
-  // Analytical 3D Fresnel Studio Softbox Reflection
+  // Analytical 3D Fresnel Studio Softbox Reflection (subtle directional sheen)
   vec3 envCol = sampleStudioEnv(R, lightDir, isDark);
   float envStrength = clamp(
-    fresnel * (fillY < 0.48 ? 0.66 : 0.42) * (0.12 + 0.88 * bevelCurve) * glassStrength,
+    fresnel * (fillY < 0.48 ? 0.44 : 0.24) * (0.10 + 0.90 * bevelCurve) * glassStrength,
     0.0,
-    fillY < 0.48 ? 0.56 : 0.36
+    fillY < 0.48 ? 0.38 : 0.20
   );
   rgb = mix(rgb, clamp(envCol, 0.0, 1.0), envStrength);
 
@@ -1298,32 +1298,32 @@ vec3 evaluateThickCrystalGlass(
   vec3 H2 = normalize(L2 + V);
   vec3 Hcur = normalize(Lcur + V);
 
-  float ggxKey = clamp(ggxSpec(N, H1, 0.11) * 0.12 + ggxSpec(N, H2, 0.20) * 0.055, 0.0, 0.82);
-  float ggxCurBevel = clamp(ggxSpec(N, Hcur, 0.13) * 0.26, 0.0, 0.85) * cursorRimProx * bevelCurve;
-  float curCrystalSheen = (cursorFaceSpot * 0.22 + cursorFaceWide * 0.09) * (fillY < 0.48 ? 1.10 : 0.62);
-  rgb += vec3(0.98, 1.0, 1.0) * (ggxKey + ggxCurBevel) * (fillY < 0.48 ? 0.94 : 0.64) * glassStrength;
-  rgb = mix(rgb, vec3(0.95, 1.0, 0.99), clamp(curCrystalSheen * glassStrength, 0.0, 0.28));
+  float ggxKey = clamp(ggxSpec(N, H1, 0.12) * 0.08 + ggxSpec(N, H2, 0.22) * 0.032, 0.0, 0.58);
+  float ggxCurBevel = clamp(ggxSpec(N, Hcur, 0.14) * 0.20, 0.0, 0.72) * cursorRimProx * bevelCurve;
+  float curCrystalSheen = (cursorFaceSpot * 0.16 + cursorFaceWide * 0.06) * (fillY < 0.48 ? 0.88 : 0.44);
+  rgb += vec3(0.98, 1.0, 1.0) * (ggxKey + ggxCurBevel) * (fillY < 0.48 ? 0.72 : 0.40) * glassStrength;
+  rgb = mix(rgb, vec3(0.95, 1.0, 0.99), clamp(curCrystalSheen * glassStrength, 0.0, 0.20));
 
-  // Knife-Sharp iOS 26 Dual-Lobe Crystal Specular Rim + Continuous Cursor Catchlight
+  // Precision Thin Directional Crystal Specular Rim (replaces thick uniform bevel halo)
   float df2 = df * df;
   float db2 = db * db;
-  float lobeFront = (df2 * df2) * sqrt(df);
-  float lobeBack  = (db2 * db2) * sqrt(db);
-  float curRimGlow = cursorRimProx * (0.55 + 0.45 * bevelCurve);
+  float lobeFront = (df2 * df2) * df;
+  float lobeBack  = (db2 * db2) * db;
+  float curRimGlow = cursorRimProx * (0.50 + 0.50 * bevelCurve);
 
-  float outerRim = 1.0 - smoothstep(0.0, 1.06, abs(distFromEdge - 0.64));
-  float innerRim = 1.0 - smoothstep(0.0, 2.00, abs(distFromEdge - 2.15));
+  float outerRim = 1.0 - smoothstep(0.0, 0.86, abs(distFromEdge - 0.54));
+  float innerRim = 1.0 - smoothstep(0.0, 1.45, abs(distFromEdge - 1.75));
 
   vec3 topRimCol = vec3(0.98, 1.0, 1.0);
-  vec3 botRimCol = clamp(fillCol.rgb * 2.05 + vec3(0.22, 0.34, 0.30), 0.0, 1.0);
-  float topRimAmt = clamp(((0.28 + 0.96 * lobeFront + 1.30 * curRimGlow) * outerRim + 0.22 * (lobeFront + curRimGlow * 0.72) * innerRim) * glassStrength, 0.0, 0.96);
-  float botRimAmt = clamp(((0.16 + 0.68 * lobeBack) * outerRim + 0.18 * lobeBack * innerRim) * glassStrength, 0.0, 0.56);
-  rgb = mix(rgb, topRimCol, topRimAmt * (fillY < 0.48 ? 0.92 : 0.76));
-  rgb = mix(rgb, botRimCol, botRimAmt * (fillY < 0.48 ? 0.46 : 0.28));
+  vec3 botRimCol = clamp(fillCol.rgb * 1.55 + vec3(0.14, 0.22, 0.20), 0.0, 1.0);
+  float topRimAmt = clamp(((0.09 + 0.68 * lobeFront + 1.05 * curRimGlow) * outerRim + 0.08 * (lobeFront + curRimGlow * 0.62) * innerRim) * glassStrength, 0.0, 0.76);
+  float botRimAmt = clamp(((0.05 + 0.42 * lobeBack) * outerRim + 0.06 * lobeBack * innerRim) * glassStrength, 0.0, 0.34);
+  rgb = mix(rgb, topRimCol, topRimAmt * (fillY < 0.48 ? 0.68 : 0.46));
+  rgb = mix(rgb, botRimCol, botRimAmt * (fillY < 0.48 ? 0.28 : 0.14));
 
   // Crisp optical silhouette edge right at the outer pixel
-  float edgeHair = (1.0 - smoothstep(0.0, 0.85, distFromEdge)) * (0.14 + 0.40 * db) * (1.0 - curRimGlow * 0.90);
-  rgb *= mix(vec3(1.0), fillCol.rgb * 0.42, edgeHair * 0.34 * glassStrength);
+  float edgeHair = (1.0 - smoothstep(0.0, 0.78, distFromEdge)) * (0.10 + 0.32 * db) * (1.0 - curRimGlow * 0.90);
+  rgb *= mix(vec3(1.0), fillCol.rgb * 0.52, edgeHair * 0.26 * glassStrength);
 
   // Prismatic Crown only subtle grazing fire (standard LiquidRegular/Clear stays 100% pure optical crystal!)
   if (bevelPrismZone > 0.01 && uKacaOptical.y > 0.22) {

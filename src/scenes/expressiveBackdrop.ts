@@ -712,31 +712,34 @@ vec3 renderRaymarchedGlass(
   vec3 H = normalize(keyLight - rd);
   float specPin = pow(max(dot(N, H), 0.0), isD > 0.5 ? 128.0 : 88.0);
 
-  vec3 col = mix(interiorCol, reflCol, clamp(fresnel * (isD > 0.5 ? 0.92 : 0.88), 0.0, 0.96));
-  col += vec3(0.95, 0.97, 1.0) * specPin * (isD > 0.5 ? 0.52 : 0.90);
-  col += mix(vec3(0.85, 0.94, 1.0), uPrimary.rgb + vec3(0.45), 0.35) * craftBeam * (isD > 0.5 ? 0.34 : 0.34) * (0.35 + 0.65 * fresnel);
+  vec3 col = mix(interiorCol, reflCol, clamp(fresnel * (isD > 0.5 ? 0.88 : 0.88), 0.0, 0.94));
+  col += vec3(0.94, 0.97, 1.0) * specPin * (isD > 0.5 ? 0.34 : 0.84);
+  col += mix(vec3(0.85, 0.94, 1.0), uPrimary.rgb + vec3(0.45), 0.35) * craftBeam * (isD > 0.5 ? 0.28 : 0.34) * (0.35 + 0.65 * fresnel);
 
   if (isD > 0.5) {
-    // Smoked obsidian filmic tone-mapping: preserves rich 3D sculptural folds, chromatic bevel dispersion,
-    // and metallic Fresnel edges while capping broad-surface glare strictly under ~0.34 luma for crisp text
-    col = (col / (vec3(1.0) + col * 1.65)) * 0.56;
-    col = mix(uSurface.rgb * 0.24, col, 0.94);
+    // Smoked obsidian filmic tone-mapping: preserves rich 3D sculptural folds & chromatic refraction
+    // while keeping broad specular glare calm under ~0.24 luma so typography sits effortlessly above it
+    col = (col / (vec3(1.0) + col * 1.85)) * 0.44;
+    col = mix(uSurface.rgb * 0.22, col, 0.90);
   } else {
     col = col / (vec3(1.0) + max(col - vec3(0.88), vec3(0.0)) * 0.72);
     col = mix(col, wallCol, 0.12);
   }
 
   float farSoft = smoothstep(3.9, 5.15, dist);
-  col = mix(col, wallCol, farSoft * (isD > 0.5 ? 0.34 : 0.42));
+  col = mix(col, wallCol, farSoft * (isD > 0.5 ? 0.38 : 0.42));
 
   // Analytical sub-pixel silhouette anti-aliasing (eliminates stair-stepping along curved 3D glass rims)
   float silAA = smoothstep(0.0, 0.11, ndotv);
   col = mix(wallCol, col, 0.28 + 0.72 * silAA);
 
-  // Subtle top/editorial smoked scrim in Dark Mode so hero headlines & nav labels always sit on high-contrast obsidian
+  // Subtle top/editorial smoked scrim & gentle radial vignette in Dark Mode so hero headlines & cards stay crisp
   if (isD > 0.5) {
-    float topCalm = smoothstep(0.15, 0.52, uv.y);
-    col = mix(col, wallCol * 0.86, topCalm * 0.30);
+    float topCalm = smoothstep(0.08, 0.50, uv.y);
+    float centerRead = smoothstep(0.95, 0.18, length(uv * vec2(0.75, 1.15)));
+    col = mix(col, wallCol * 0.82, clamp(topCalm * 0.36 + centerRead * 0.14, 0.0, 0.46));
+    float vig = smoothstep(1.38, 0.38, length(uv * vec2(0.76, 1.05)));
+    col *= mix(0.78, 1.0, vig);
   }
   return col;
 }

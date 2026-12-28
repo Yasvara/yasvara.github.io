@@ -133,7 +133,7 @@ function mountBuildsPortal(root: HTMLElement, options: PortalHydrateOptions): vo
   <td>
     <button type="button" class="yv-build-select-btn" data-select-build="${escapeHtml(b.id)}" aria-pressed="${isSelected ? 'true' : 'false'}">
       <span class="yv-build-date notranslate" translate="no">${escapeHtml(b.buildDate)}</span>
-      <span class="yv-build-sub notranslate" translate="no">${escapeHtml(b.channel)} · ${escapeHtml(b.variant)}</span>
+      <span class="yv-build-sub notranslate" translate="no">${escapeHtml(b.channel)} / ${escapeHtml(b.variant)}</span>
     </button>
   </td>
   <td class="notranslate" translate="no">
@@ -144,9 +144,9 @@ function mountBuildsPortal(root: HTMLElement, options: PortalHydrateOptions): vo
   <td class="notranslate" translate="no">${escapeHtml(b.sizeLabel)}</td>
   <td class="yv-build-actions-cell">
     <a class="yv-inline-action" href="${escapeHtml(b.downloadUrl)}" target="_blank" rel="noopener noreferrer">ZIP ↗</a>
-    <span class="yv-sep" aria-hidden="true">·</span>
+    <span class="yv-sep" aria-hidden="true">/</span>
     <a class="yv-inline-action" href="${escapeHtml(b.recoveryUrl)}" target="_blank" rel="noopener noreferrer">Recovery ↗</a>
-    <span class="yv-sep" aria-hidden="true">·</span>
+    <span class="yv-sep" aria-hidden="true">/</span>
     <button type="button" class="yv-inline-action-btn" data-copy-sha="${escapeHtml(b.sha256)}">SHA-256</button>
   </td>
 </tr>`;
@@ -229,7 +229,7 @@ function mountBuildsPortal(root: HTMLElement, options: PortalHydrateOptions): vo
         <div class="yv-inspector-panel" aria-label="Selected release details">
           <div class="yv-inspector-head">
             <div>
-              <div class="yv-inspector-kicker notranslate" translate="no">${escapeHtml(activeBuild.deviceName)} (${escapeHtml(activeBuild.deviceCodename)}) · ${escapeHtml(activeBuild.channel)} · ${escapeHtml(activeBuild.variant)}</div>
+              <div class="yv-inspector-kicker notranslate" translate="no">${escapeHtml(activeBuild.deviceName)} (${escapeHtml(activeBuild.deviceCodename)}) / ${escapeHtml(activeBuild.channel)} ${escapeHtml(activeBuild.variant)}</div>
               <h3 class="yv-inspector-title notranslate" translate="no">${escapeHtml(activeBuild.version)}</h3>
             </div>
             <div class="yv-inspector-actions">
@@ -575,7 +575,7 @@ function mountChangelogsPortal(root: HTMLElement, options: PortalHydrateOptions)
         `<option value="ALL">${orgFilter === 'ALL' ? `All repositories (${visibleRepos.length})` : `All ${orgFilter} repositories (${visibleRepos.length})`}</option>`,
         ...visibleRepos.map((repo) => {
           const age = formatRelativeGitTime(repo.pushedAt, nowMs);
-          const label = `${repo.fullName} (@${repo.activeBranch}) · ${age}`;
+          const label = `${repo.fullName} (@${repo.activeBranch}) — ${age}`;
           return `<option value="${escapeHtml(repo.fullName)}"${repoFilter === repo.fullName ? ' selected' : ''}>${escapeHtml(label)}</option>`;
         }),
       ].join('');
@@ -657,7 +657,7 @@ function mountChangelogsPortal(root: HTMLElement, options: PortalHydrateOptions)
             ? `${orgFilter} org`
             : 'Yasvara + Yasvara-Devices';
       countEl.innerHTML = `
-        <span>${items.length} commits shown · ${escapeHtml(scopeLabel)}${repoLoadingName ? ` · Loading ${escapeHtml(repoLoadingName)}…` : ''}</span>
+        <span>${items.length} commits shown (${escapeHtml(scopeLabel)})${repoLoadingName ? ` — Loading ${escapeHtml(repoLoadingName)}…` : ''}</span>
         ${repoFilter !== 'ALL' ? `<button type="button" class="yv-inline-action-btn" data-clear-repo="1">Show all repositories</button>` : ''}
       `;
     }
@@ -684,21 +684,21 @@ function mountChangelogsPortal(root: HTMLElement, options: PortalHydrateOptions)
         return `<article class="yv-changelog-row">
   <div class="yv-changelog-meta">
     <button type="button" class="yv-commit-hash notranslate" translate="no" data-copy-commit="${escapeHtml(entry.sha)}" aria-label="Copy commit hash ${escapeHtml(entry.shortSha)}">${escapeHtml(entry.shortSha)}</button>
-    <span class="yv-sep" aria-hidden="true">·</span>
+    <span class="yv-sep" aria-hidden="true">/</span>
     <time class="yv-changelog-time notranslate" translate="no" datetime="${escapeHtml(entry.timestampIso)}">${escapeHtml(exactTime)}</time>
     <span class="yv-changelog-age notranslate" translate="no">(${escapeHtml(relTime)})</span>
-    <span class="yv-sep" aria-hidden="true">·</span>
+    <span class="yv-sep" aria-hidden="true">/</span>
     <a class="yv-changelog-repo notranslate" translate="no" href="${escapeHtml(entry.repoUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(entry.repoFullName)}</a>
     <span class="yv-changelog-branch notranslate" translate="no">@${escapeHtml(entry.branch)}</span>
-    ${entry.verified ? `<span class="yv-sep" aria-hidden="true">·</span><span class="yv-changelog-verified" title="GPG commit signature verified by GitHub">Signed</span>` : ''}
+    ${entry.verified ? `<span class="yv-sep" aria-hidden="true">/</span><span class="yv-changelog-verified" title="GPG commit signature verified by GitHub">Signed</span>` : ''}
   </div>
   <h3 class="yv-changelog-title"><a href="${escapeHtml(entry.commitUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(entry.title)}</a></h3>
   ${entry.detail ? `<p class="yv-changelog-detail">${escapeHtml(entry.detail)}</p>` : ''}
   <div class="yv-changelog-foot">
     <span class="yv-changelog-subsys">${escapeHtml(entry.subsystemLabel)}</span>
-    <span class="yv-sep" aria-hidden="true">·</span>
+    <span class="yv-sep" aria-hidden="true">/</span>
     <span class="notranslate" translate="no">${escapeHtml(entry.authorLogin ? `@${entry.authorLogin}` : entry.author)}</span>
-    <span class="yv-sep" aria-hidden="true">·</span>
+    <span class="yv-sep" aria-hidden="true">/</span>
     <a class="yv-inline-action" href="${escapeHtml(entry.commitUrl)}" target="_blank" rel="noopener noreferrer">View Diff ↗</a>
   </div>
 </article>`;

@@ -59,16 +59,19 @@ test('computeLiquidCapsule stretches across lead/trail gap and conserves volume'
   assert.ok(moving.stretchRatio > 0);
 });
 
-test('computeTactileTransform compresses scale and tightens corner radius on press', () => {
+test('computeTactileTransform compresses scale with anisotropic rubber squash and pops on release rebound', () => {
   const rect = { x: 40, y: 80, w: 160, h: 48 };
   const rest = computeTactileTransform(rect, 0, 0, 24);
   const hovered = computeTactileTransform(rect, 1, 0, 24);
   const pressed = computeTactileTransform(rect, 1, 1, 24);
+  const rebound = computeTactileTransform(rect, 1, -0.22, 24);
 
   assert.equal(rest.scale, 1);
   assert.ok(hovered.rect.y < rest.rect.y, 'Hover should apply subtle upward lift');
   assert.ok(pressed.scale < 0.98, 'Press should compress scale tactilely');
+  assert.ok(pressed.scaleX > pressed.scaleY, 'Press should squash wider-than-tall like soft rubber');
   assert.ok(pressed.radius < rest.radius, 'Press should morph corners subtly tighter');
+  assert.ok(rebound.scaleY > 1.01, 'Negative release spring overshoot should pop taller before settling');
 });
 
 test('evaluateRippleCurve expands with ease-out deceleration and fades smoothly', () => {

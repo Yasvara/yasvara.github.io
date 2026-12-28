@@ -701,7 +701,7 @@ export function mountWebUsbFlasherPortal(
     const progressVisible = progress !== null;
     const progressPct = progress ? Math.max(2, Math.min(100, progress.percent)) : 0;
     const progressLabel = progress
-      ? `${progress.partition} · ${
+      ? `${progress.partition}: ${
           progress.phase === 'simd-sparse'
             ? 'Wasm SIMD128 sparse pass'
             : progress.phase === 'transfer'
@@ -712,7 +712,7 @@ export function mountWebUsbFlasherPortal(
         } (chunk ${progress.chunkIndex}/${progress.chunkTotal})`
       : 'Idle';
     const progressStat = progress
-      ? `${progress.throughputMBs > 0 ? `${progress.throughputMBs.toFixed(1)} MB/s · ` : ''}${progress.percent}%`
+      ? `${progress.throughputMBs > 0 ? `${progress.throughputMBs.toFixed(1)} MB/s, ` : ''}${progress.percent}%`
       : '0%';
 
     root.innerHTML = `<div class="yv-portal-root">
@@ -738,11 +738,11 @@ export function mountWebUsbFlasherPortal(
   <section class="yv-inspector-panel" aria-label="USB device connection and bootloader controls">
     <div class="yv-inspector-head">
       <div>
-        <div class="yv-inspector-kicker">W3C WebUSB Fastboot v1 · 0xFF / 0x42 / 0x03</div>
+        <div class="yv-inspector-kicker">WebUSB Fastboot v1 (Interface 0xFF / 0x42 / 0x03)</div>
         <h3 class="yv-inspector-title">${
           info
-            ? `${escapeHtml(info.product)} · ${escapeHtml(info.usbProductName)} (${escapeHtml(info.serialno)})`
-            : 'Connect Android Bootloader or Launch Dry-Run Simulator'
+            ? `${escapeHtml(info.product)} — ${escapeHtml(info.usbProductName)} (${escapeHtml(info.serialno)})`
+            : 'Connect Android Bootloader or Launch Simulator'
         }</h3>
       </div>
       <div class="yv-inspector-actions">
@@ -802,8 +802,8 @@ export function mountWebUsbFlasherPortal(
   <section class="yv-verifier-panel" aria-label="Partition image queue and SIMD128 sparse flasher">
     <div class="yv-verifier-head">
       <div>
-        <div class="yv-inspector-kicker">Partition Image Queue &amp; Binary Header Inspector</div>
-        <h3 class="yv-inspector-title">Drop Fastboot Images (boot, init_boot, vendor_boot, dtbo, vbmeta, super)</h3>
+        <div class="yv-inspector-kicker">Partition Image Queue &amp; Header Inspector</div>
+        <h3 class="yv-inspector-title">Drop Fastboot Images</h3>
       </div>
       <div class="yv-inspector-actions">
         <button type="button" class="yv-btn-secondary yv-btn-compact" data-fb-load-pack="1" ${busyOp ? 'disabled' : ''}>Load Synthetic Clean-Flash Pack (POCO F7)</button>

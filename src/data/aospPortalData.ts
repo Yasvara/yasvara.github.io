@@ -61,11 +61,11 @@ export interface RomComparisonRow {
 }
 
 export const SIGNING_KEY_INFO = {
-  algorithm: 'AVB 2.0 RSA-4096 · Ed25519 OTA Manifest',
+  algorithm: 'AVB 2.0 RSA-4096 & Ed25519 OTA Manifest',
   fingerprint: '4E:91:7B:2D:C0:8A:5F:13:E6:44:9B:02:7C:A8:31:D5:89:F0:6E:1A',
   securityBulletin: '2026-12-05',
-  qssiBaseline: 'LA.QSSI.17.0.r1-12300-qssi.0 (cp2a · 17.2 Canary)',
-  otaProtocol: 'Pasang Virtual A/B CoW · HTTP Range Partition Dump',
+  qssiBaseline: 'LA.QSSI.17.0.r1-12300-qssi.0 (cp2a / 17.2 Canary)',
+  otaProtocol: 'Pasang Virtual A/B CoW & HTTP Range Dump',
 } as const;
 
 export const AOSP_BUILDS: readonly AospBuildArtifact[] = [
@@ -80,7 +80,7 @@ export const AOSP_BUILDS: readonly AospBuildArtifact[] = [
     androidVersion: 'Android 17 (17.2 Canary)',
     qssiTag: 'LA.QSSI.17.0.r1-12300-qssi.0',
     securityPatch: '2026-12-05',
-    kernelVersion: 'GKI 2.0 · Linux 6.6.64-yasvara',
+    kernelVersion: 'GKI 2.0 (Linux 6.6.64-yasvara)',
     filename: 'Yasvara-1.0-20261224-OFFICIAL-GMS-onyx.zip',
     sizeLabel: '4.81 GB',
     sha256: 'f97a5c3aa0c531bc9e65156173b32cfb9cd4d88017025823eff5ea18cab00160',
@@ -365,14 +365,14 @@ export const AOSP_CHANGELOGS: readonly AospChangelogEntry[] = [
 export const POCO_F7_HARDWARE_SPECS: readonly DeviceHardwareSpecRow[] = [
   { label: 'Device Name', value: 'POCO F7' },
   { label: 'Codename', value: 'onyx' },
-  { label: 'Release Branch', value: 'yasvara-17.0 (Android 17 · QSSI 17.0 cp2a)' },
-  { label: 'System-on-Chip', value: 'Qualcomm Snapdragon 8s Gen 4 (SM8735 · 4 nm)' },
-  { label: 'Graphics & API', value: 'Adreno 825 · Vulkan 1.3 · AFME · framefx native' },
-  { label: 'Display Panel', value: '6.83" 1.5K AMOLED · 120 Hz LTPS · 10-bit HDR' },
+  { label: 'Release Branch', value: 'yasvara-17.2 Canary (Android 17 / QSSI 17.0 cp2a)' },
+  { label: 'System-on-Chip', value: 'Qualcomm Snapdragon 8s Gen 4 (SM8735, 4 nm)' },
+  { label: 'Graphics & API', value: 'Adreno 825, Vulkan 1.3, AFME, native framefx' },
+  { label: 'Display Panel', value: '6.83" 1.5K AMOLED, 120 Hz LTPS, 10-bit HDR' },
   { label: 'Kernel Baseline', value: 'GKI 2.0 Linux 6.6 LTS (Clang LTO + AutoFDO)' },
-  { label: 'Partition Layout', value: 'Dynamic A/B · Virtual A/B CoW (super + init_boot)' },
-  { label: 'Verified Boot', value: 'AVB 2.0 Signed · Pulih Recovery · Pasang CoW OTA' },
-  { label: 'Build Variants', value: 'VANILLA (AOSP minimal / microG ready) · GMS' },
+  { label: 'Partition Layout', value: 'Dynamic A/B, Virtual A/B CoW (super + init_boot)' },
+  { label: 'Verified Boot', value: 'AVB 2.0 Signed, Pulih Recovery, Pasang CoW OTA' },
+  { label: 'Build Variants', value: 'VANILLA (AOSP minimal / microG ready) and GMS' },
   { label: 'Official Maintainer', value: 'Mohammad Farid Hendianto (@IRedDragonICY)' },
 ] as const;
 
@@ -380,9 +380,9 @@ export const POCO_F7_FEATURE_MATRIX: readonly DeviceFeatureSupportRow[] = [
   { component: '5G SA/NSA, VoLTE & VoNR', status: 'Verified', notes: 'Dual-SIM QTI IMS stack with BBRv2 & BPF DSCP EF gaming QoS.' },
   { component: 'Wi-Fi 7 & Bluetooth LE Audio', status: 'Verified', notes: 'Full 6 GHz channels, LDAC/aptX Adaptive, and Saring DoT inside netd.' },
   { component: 'Display 120 Hz & HDR', status: 'Hardware Accelerated', notes: 'Pijar color calibration, DC-like dimming, and Kaca Dual-Kawase RenderEngine.' },
-  { component: 'framefx (Lapis · Luwes · Kelir · Lepas)', status: 'Hardware Accelerated', notes: 'In-process Vulkan frame generation and 120 FPS unlocking on Adreno 825.' },
+  { component: 'framefx (Lapis, Luwes, Kelir, Lepas)', status: 'Hardware Accelerated', notes: 'In-process Vulkan frame generation and 120 FPS unlocking on Adreno 825.' },
   { component: 'Optical UDFPS & Sensors', status: 'Verified', notes: 'Native Rust xiaomi-sensors-stack, als-stack, and usprox-stack.' },
-  { component: 'Audio & Haptics (Nada · Hentak)', status: 'Hardware Accelerated', notes: 'Inline FastMixer Rust DSP plus Hexagon CDSP directional game haptics.' },
+  { component: 'Audio & Haptics (Nada, Hentak)', status: 'Hardware Accelerated', notes: 'Inline FastMixer Rust DSP plus Hexagon CDSP directional game haptics.' },
   { component: 'Thermal & JEITA Charging', status: 'Verified', notes: 'Open-source Rust MiThermalEngine with Pentas bypass charging support.' },
   { component: 'NFC & Tempel Suite', status: 'Verified', notes: 'NCI 2.0, HCE Type-4A, Observe Mode Shield, and Indonesian e-Money reader.' },
   { component: 'Akar Root, Kait & Integrity SSOT', status: 'Opt-in', notes: 'Zero-cost Rule 0 disabled by default; Ed25519 signed grants when enabled.' },

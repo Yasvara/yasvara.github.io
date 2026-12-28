@@ -60,6 +60,7 @@ export interface DeviceRelease {
   readonly buildDate: string;
   readonly size: string;
   readonly installPath: string;
+  readonly manifestCmd?: string;
   readonly sha256: string;
   readonly downloadUrl: string;
   readonly zipArtifact: DeviceZipArtifact;
@@ -127,8 +128,8 @@ export const TEAM_DONATE_LINKS: readonly DonateLinkSpec[] = [
     name: 'Saweria',
     iconKey: 'saweria',
     region: 'Indonesia',
-    methods: 'QRIS · E-Wallet',
-    shortTag: 'QRIS · ID',
+    methods: 'QRIS & E-Wallet',
+    shortTag: 'QRIS (ID)',
     handle: 'saweria.co/IRedDragonICY',
     url: 'https://saweria.co/IRedDragonICY',
   },
@@ -137,7 +138,7 @@ export const TEAM_DONATE_LINKS: readonly DonateLinkSpec[] = [
     name: 'GitHub Sponsors',
     iconKey: 'github-sponsors',
     region: 'Global',
-    methods: 'Monthly · One-time',
+    methods: 'Monthly or One-time',
     shortTag: 'Monthly',
     handle: 'github.com/sponsors/IRedDragonICY',
     url: 'https://github.com/sponsors/IRedDragonICY',
@@ -147,7 +148,7 @@ export const TEAM_DONATE_LINKS: readonly DonateLinkSpec[] = [
     name: 'Ko-fi',
     iconKey: 'kofi',
     region: 'Global',
-    methods: 'Tip · Monthly',
+    methods: 'One-time or Monthly',
     shortTag: 'Coffee',
     handle: 'ko-fi.com/ireddragonicy',
     url: 'https://ko-fi.com/ireddragonicy',
@@ -188,7 +189,7 @@ export const TEAM_CREDIT_GROUPS: readonly CreditGroupSpec[] = [
   {
     id: 'upstream',
     title: 'Upstream',
-    subtitle: 'Android 17 · CLO QSSI',
+    subtitle: 'Android 17 & CLO QSSI',
     items: [
       {
         id: 'aosp',
@@ -225,14 +226,14 @@ export const TEAM_CREDIT_GROUPS: readonly CreditGroupSpec[] = [
   {
     id: 'root-hooking',
     title: 'Root & Hooking',
-    subtitle: 'Akar · Zygisk · Kait',
+    subtitle: 'Akar, Zygisk, and Kait',
     items: [
       {
         id: 'kernelsu',
         group: 'root-hooking',
         iconKey: 'kernelsu',
         name: 'KernelSU',
-        role: 'Root · Akar',
+        role: 'Root / Akar',
         summary: 'Kernel root architecture.',
         handle: 'tiann/KernelSU',
         url: 'https://github.com/tiann/KernelSU',
@@ -272,7 +273,7 @@ export const TEAM_CREDIT_GROUPS: readonly CreditGroupSpec[] = [
   {
     id: 'integrity',
     title: 'Integrity & Hardening',
-    subtitle: 'Attestation · sw_tee · RKP',
+    subtitle: 'Attestation, sw_tee, and RKP',
     items: [
       {
         id: 'trickystore',
@@ -299,7 +300,7 @@ export const TEAM_CREDIT_GROUPS: readonly CreditGroupSpec[] = [
         group: 'integrity',
         iconKey: 'duck',
         name: 'Duck-ToolBox',
-        role: 'RKP · Keybox',
+        role: 'RKP & Keybox',
         summary: 'RKP provisioning reference.',
         handle: 'eltavine/Duck-ToolBox',
         url: 'https://github.com/eltavine/Duck-ToolBox',
@@ -443,10 +444,10 @@ export const ARCH_CHAPTERS: readonly ChapterSpec[] = [
     tab: 'Lapis',
     title: 'Lapis Render Graph',
     summary: 'Learns each game’s Vulkan pass graph at runtime, isolating 3D world geometry cleanly before HUD composition.',
-    demoHint: 'Interactive · Drag to probe pass split',
+    demoHint: 'Drag to inspect pass split',
     tableRows: [
       { key: 'Library', value: 'libframefx.so' },
-      { key: 'Buffers', value: 'Scene · Depth · Velocity' },
+      { key: 'Buffers', value: 'Scene, Depth, Velocity' },
       { key: 'Split', value: 'World passes before UI' },
     ],
   },
@@ -454,9 +455,9 @@ export const ARCH_CHAPTERS: readonly ChapterSpec[] = [
     tab: 'Luwes',
     title: 'Luwes Frame Gen',
     summary: 'Synthesizes HUD-less intermediate frames via Qualcomm AFME or optical flow, compositing crisp native UI on top.',
-    demoHint: 'Interactive · Click to pulse cadence',
+    demoHint: 'Click to test cadence',
     tableRows: [
-      { key: 'Pipeline', value: 'Qualcomm AFME · Optical Flow' },
+      { key: 'Pipeline', value: 'Qualcomm AFME & Optical Flow' },
       { key: 'Upscaler', value: 'Snapdragon GSR 1 & 2' },
       { key: 'Output', value: 'HUD-clean ANativeWindow' },
     ],
@@ -465,9 +466,9 @@ export const ARCH_CHAPTERS: readonly ChapterSpec[] = [
     tab: 'Kelir',
     title: 'Kelir Depth Passes',
     summary: 'Applies 3D LUTs and depth-aware post-processing strictly beneath the interface so text stays razor sharp.',
-    demoHint: 'Interactive · Click to sweep depth pass',
+    demoHint: 'Click to sweep depth pass',
     tableRows: [
-      { key: 'Stage A', value: 'CAS · GTAO · DoF · ACES LUT' },
+      { key: 'Stage A', value: 'CAS, GTAO, DoF, ACES LUT' },
       { key: 'Stage B', value: 'Native UI composite' },
       { key: 'Module', value: 'framefx/kelir' },
     ],
@@ -475,12 +476,12 @@ export const ARCH_CHAPTERS: readonly ChapterSpec[] = [
   {
     tab: 'Lepas',
     title: 'Lepas 120 FPS',
-    summary: 'Engine-agnostic refresh unlocking via structural heap fingerprinting — full game matrix in Docs.',
-    demoHint: 'Interactive · 60 Hz -> 120 Hz cadence',
+    summary: 'Engine-agnostic refresh unlocking via structural heap fingerprinting. Full game matrix available in Docs.',
+    demoHint: '60 Hz to 120 Hz cadence',
     tableRows: [
       { key: 'Daemon', value: 'lepasd (Rust)' },
       { key: 'Method', value: 'Structural heap fingerprint' },
-      { key: 'Stealth', value: 'process_vm_readv · TracerPid = 0' },
+      { key: 'Stealth', value: 'process_vm_readv (TracerPid = 0)' },
     ],
   },
 ] as const;
@@ -536,10 +537,10 @@ export const PRIVACY_CHAPTERS: readonly ChapterSpec[] = [
     tab: 'Akar',
     title: 'Akar & Kait',
     summary: 'no_std Rust capability broker with Ed25519 verification, mount isolation, and native Zygote ART routing.',
-    demoHint: 'Interactive · Click to test boundary',
+    demoHint: 'Click to test boundary',
     tableRows: [
       { key: 'Broker', value: 'yasvara-rootd (no_std)' },
-      { key: 'Signing', value: 'Ed25519 · Mount NS' },
+      { key: 'Signing', value: 'Ed25519 & Mount NS' },
       { key: 'Runtime', value: 'libkait_art' },
     ],
   },
@@ -547,10 +548,10 @@ export const PRIVACY_CHAPTERS: readonly ChapterSpec[] = [
     tab: 'Saring',
     title: 'Saring & Padat',
     summary: 'Lock-free Rust DNS sinkhole inside netd paired with BBRv2 gaming QoS and adaptive F2FS ZSTD storage.',
-    demoHint: 'Interactive · Click to probe filter',
+    demoHint: 'Click to test filter',
     tableRows: [
-      { key: 'Lookup', value: 'mphf-mmap · XOR-8' },
-      { key: 'Network', value: 'BBRv2 · BPF DSCP EF' },
+      { key: 'Lookup', value: 'mphf-mmap (XOR-8)' },
+      { key: 'Network', value: 'BBRv2 & BPF DSCP EF' },
       { key: 'Storage', value: 'Adaptive F2FS ZSTD' },
     ],
   },
@@ -558,11 +559,11 @@ export const PRIVACY_CHAPTERS: readonly ChapterSpec[] = [
     tab: 'Laras',
     title: 'Laras & Tabir',
     summary: 'Material 3 Expressive OKLab studio with build-stripped location permissions, Tabir identity spoof, and sensor shield.',
-    demoHint: 'Interactive · Drag pin to test shield',
+    demoHint: 'Drag pin to test shield',
     tableRows: [
       { key: 'Package', value: 'org.yasvara.laras' },
       { key: 'Manifest', value: 'Location stripped' },
-      { key: 'Shield', value: 'Tabir spoof · Sensors' },
+      { key: 'Shield', value: 'Tabir spoof & Sensors' },
     ],
   },
 ] as const;
@@ -575,7 +576,7 @@ export const BENTO_SUBSYSTEMS: readonly BentoSubsystemSpec[] = [
     shortSpec: 'Inline FastMixer Rust audio DSP.',
     detailSummary: 'Multi-band biquad EQ, Haas crossfeed, and brick-wall limiter inline inside FastMixer with zero added buffer delay.',
     service: 'libyasvara_dsp',
-    permission: 'Inline FastMixer · Zero idle cost',
+    permission: 'Inline FastMixer (zero idle cost)',
   },
   {
     id: 'hentak',
@@ -623,17 +624,17 @@ export const SECURITY_ROWS: readonly SecurityRowSpec[] = [
   },
   {
     domain: 'Capabilities',
-    enforcement: 'Ed25519 · Mount NS',
+    enforcement: 'Ed25519 & Mount NS',
     detail: 'Signature-verified root brokering; privileged permissions cannot be granted via pm grant.',
   },
   {
     domain: 'Optimization',
-    enforcement: 'AutoFDO ETM · Full R8',
+    enforcement: 'AutoFDO ETM & Full R8',
     detail: 'CoreSight ETM profiles accelerate libart, libhwui, and surfaceflinger alongside full R8.',
   },
   {
     domain: 'Tooling',
-    enforcement: 'yv · kawal (Rust CLI)',
+    enforcement: 'yv & kawal (Rust CLI)',
     detail: 'CoW super flashing with ELF guards plus automated kernel KABI and rawdump audits.',
   },
 ] as const;
@@ -643,13 +644,14 @@ export const FALLBACK_DEVICES: readonly DeviceRelease[] = [
     id: 'poco-f7',
     name: 'POCO F7',
     codename: 'onyx',
-    branch: 'yasvara-17.2 (canary)',
-    androidVersion: 'QSSI 17.0 (cp2a · 17.2 Canary)',
-    securityPatch: '2026-12-05 · LA.QSSI.17.0.r1',
-    buildType: 'user · signed · GMS',
+    branch: 'yasvara-17.2 (Canary)',
+    androidVersion: 'QSSI 17.0 (cp2a)',
+    securityPatch: '2026-12-05 (LA.QSSI.17.0.r1)',
+    buildType: 'User, Signed, GMS',
     buildDate: '2026-12-24',
-    size: '4.81 GB · A/B CoW',
-    installPath: 'Pulih Recovery · WebUSB Range Dump',
+    size: '4.81 GB (A/B CoW)',
+    installPath: 'Pulih Recovery & Direct Range Dump',
+    manifestCmd: 'repo init -u https://github.com/Yasvara/android -b yasvara-17.0 --git-lfs',
     sha256: 'f97a5c3aa0c531bc9e65156173b32cfb9cd4d88017025823eff5ea18cab00160',
     downloadUrl: 'https://sourceforge.net/projects/yasvara/files/devices/onyx/17.2/canary/',
     zipArtifact: {
@@ -764,7 +766,7 @@ export const FALLBACK_REPOS: readonly RepoEntry[] = [
   {
     name: 'framefx',
     branch: 'yasvara-17.0',
-    role: 'Lapis · Luwes · Kelir · Lepas',
+    role: 'Lapis, Luwes, Kelir, Lepas',
     detail: '',
     url: 'https://github.com/Yasvara/android_frameworks_libs_framefx',
   },
@@ -785,7 +787,7 @@ export const FALLBACK_REPOS: readonly RepoEntry[] = [
   {
     name: 'vendor_yasvara',
     branch: 'yasvara-17.0',
-    role: 'Rust core · AutoFDO · R8',
+    role: 'Rust core, AutoFDO & R8',
     detail: '',
     url: 'https://github.com/Yasvara/android_vendor_yasvara',
   },

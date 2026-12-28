@@ -83,11 +83,11 @@ export function renderPageHeader(ctx: YasvaraRenderContext): void {
     },
     devices: {
       title: 'Devices',
-      subtitle: 'Signed yasvara-17.0 builds, partition images, and source manifest.',
+      subtitle: 'Signed Yasvara 17.2 Canary builds, partition images, and source manifest.',
     },
     wallpapers: {
       title: 'Wallpapers',
-      subtitle: 'Procedural WebGL2 wallpapers — browse live or customize any seed in Studio.',
+      subtitle: 'Procedural WebGL2 wallpapers. Browse live or customize any seed in Studio.',
     },
     team: {
       title: 'Team',
@@ -151,7 +151,7 @@ export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRe
     ctx.text.drawText('Source Manifest', ctx.layout.contentX + manFly.dx, relTopScreen + manFly.dy, FONT_CARD_TITLE, withAlpha(p.onSurface, ma));
     if (bp !== 'mobile') {
       ctx.text.drawText(
-        `${dev.branch} · ${dev.androidVersion}`,
+        `${dev.branch}  /  ${dev.androidVersion}`,
         ctx.layout.contentX + ctx.layout.contentW + manFly.dx,
         relTopScreen + 4 + manFly.dy,
         FONT_MONO_SM,
@@ -171,7 +171,7 @@ export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRe
         radius: 24 * manFly.scale,
         borderWidth: 1.0,
         fill: withAlpha(rcFill, rcFill[3] * ma),
-        stroke: withAlpha(p.outlineVariant, 0.55 * ma),
+        stroke: withAlpha(p.outlineVariant, 0.42 * ma),
         glass: 1.0 * ma,
       });
 
@@ -179,22 +179,22 @@ export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRe
       const codeWellY = rcy + 20;
       const codeWellH = bp === 'mobile' ? 68 : 44;
       const fWell = transformChildWithFlyAway({ x: rc.x + pad, y: codeWellY, w: rc.w - pad * 2, h: codeWellH }, manOrigRect, manFly);
-      const wellFill = p.mode === 'light' ? withAlpha(p.surfaceContainerLow, 0.92) : withAlpha(p.surfaceContainerLow, 0.96);
-      const wellStroke = withAlpha(p.outlineVariant, (p.mode === 'light' ? 0.42 : 0.28) * ma);
+      const wellFill = p.mode === 'light' ? withAlpha(p.surfaceContainerLow, 0.84) : withAlpha(p.surfaceContainerLowest, 0.72);
       ctx.sdf.push({
         x: fWell.x,
         y: fWell.y,
         w: fWell.w,
         h: fWell.h,
-        radius: 14 * manFly.scale,
-        borderWidth: 1.0,
+        radius: 12 * manFly.scale,
+        borderWidth: 0,
         fill: withAlpha(wellFill, wellFill[3] * ma),
-        stroke: wellStroke,
         glass: 0,
       });
+      const manifestCmd =
+        dev.manifestCmd ?? 'repo init -u https://github.com/Yasvara/android -b yasvara-17.0 --git-lfs';
       if (bp === 'mobile') {
         ctx.text.drawWrappedText(
-          dev.sha256,
+          manifestCmd,
           fWell.x + 14 * manFly.scale,
           fWell.y + 12 * manFly.scale,
           Math.max(80, fWell.w - 28 * manFly.scale),
@@ -205,7 +205,7 @@ export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRe
         );
       } else {
         ctx.text.drawText(
-          dev.sha256,
+          manifestCmd,
           fWell.x + 16 * manFly.scale,
           fWell.y + 15 * manFly.scale,
           FONT_MONO_SM,
@@ -295,7 +295,7 @@ export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRe
     ctx.text.drawText('Supported Devices', ctx.layout.contentX + devHdrFly.dx, devHdrY + devHdrFly.dy, FONT_CARD_TITLE, withAlpha(p.onSurface, devHdrFly.alpha));
     if (bp !== 'mobile') {
       ctx.text.drawText(
-        'Official roster · Open for maintainers',
+        'Official roster, open for maintainers',
         ctx.layout.contentX + ctx.layout.contentW + devHdrFly.dx,
         devHdrY + 4 + devHdrFly.dy,
         FONT_BODY_SM,
@@ -319,22 +319,31 @@ export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRe
       radius: 26,
       borderWidth: 1.0,
       fill: p.mode === 'light' ? withAlpha(p.surfaceContainerLowest, 0.94) : p.surfaceContainer,
-      stroke: withAlpha(p.outlineVariant, 0.55),
+      stroke: withAlpha(p.outlineVariant, 0.42),
       glass: 1.0,
     });
 
     const dm = ctx.layout.releases.deviceMockupRect;
     const dmy = dm.y - sy + devRev1.translateY;
+    // Recessed studio niche (borderless single-elevation depth + subtle pedestal ambient shadow)
     ctx.sdf.push({
       x: dm.x,
       y: dmy,
       w: dm.w,
       h: dm.h,
-      radius: 18,
-      borderWidth: 1.0,
-      fill: p.mode === 'light' ? withAlpha(p.surfaceContainerLow, 0.92) : withAlpha(p.surfaceContainerLowest, 0.88),
-      stroke: withAlpha(p.outlineVariant, p.mode === 'light' ? 0.36 : 0.24),
+      radius: 16,
+      borderWidth: 0,
+      fill: p.mode === 'light' ? withAlpha(p.surfaceContainerLow, 0.82) : withAlpha(p.surfaceContainerLowest, 0.68),
       glass: 0,
+    });
+    const pedW = dm.w * 0.56;
+    ctx.sdf.push({
+      x: dm.x + (dm.w - pedW) * 0.5,
+      y: dmy + dm.h - 22,
+      w: pedW,
+      h: 10,
+      radius: 5,
+      fill: withAlpha(p.mode === 'light' ? p.scrim : ([0, 0, 0, 1] as const), p.mode === 'light' ? 0.08 : 0.42),
     });
     deviceMockupScreenRect = { x: dm.x + 6, y: dmy + 6, w: dm.w - 12, h: dm.h - 12 };
 
@@ -348,9 +357,9 @@ export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRe
 
     const deviceSpecs: readonly [string, string][] = [
       ['Base', dev.androidVersion],
-      ['Security', 'ASB 2026-12-05 · Signed'],
-      ['Variants', 'VANILLA · GMS'],
-      ['Install', 'Pulih · Pasang CoW'],
+      ['Security', 'Dec 2026 (Signed)'],
+      ['Variants', 'Vanilla & GMS'],
+      ['Install', 'Pulih / Pasang CoW'],
     ];
     let specY = infoY + 60;
     for (let i = 0; i < deviceSpecs.length; i++) {
@@ -394,7 +403,7 @@ export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRe
       radius: 26 * ccFly.scale,
       borderWidth: 1.0,
       fill: withAlpha(ccFill, ccFill[3] * ca),
-      stroke: withAlpha(p.outlineVariant, 0.52 * ca),
+      stroke: withAlpha(p.outlineVariant, 0.40 * ca),
       glass: 1.0 * ca,
     });
 
@@ -406,10 +415,9 @@ export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRe
       y: fCm.y,
       w: fCm.w,
       h: fCm.h,
-      radius: 18 * ccFly.scale,
-      borderWidth: 1.0,
-      fill: withAlpha(p.surfaceContainerLowest, (p.mode === 'light' ? 0.84 : 0.86) * ca),
-      stroke: withAlpha(p.outlineVariant, (p.mode === 'light' ? 0.34 : 0.22) * ca),
+      radius: 16 * ccFly.scale,
+      borderWidth: 0,
+      fill: withAlpha(p.surfaceContainerLowest, (p.mode === 'light' ? 0.78 : 0.64) * ca),
       glass: 0,
     });
     ctx.pushAnimatedIcon(SdfIconId.PhoneOutline, fCm.x + fCm.w * 0.5, fCm.y + fCm.h * 0.5, (bp === 'mobile' ? 40 : 62) * ccFly.scale, withAlpha(p.onSurfaceVariant, ca), 'device-submit');
@@ -434,8 +442,8 @@ export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRe
     const cRowsY = bp === 'mobile' ? fCm.y + fCm.h + 18 * ccFly.scale : cInfoY + 60 * ccFly.scale;
     const openSpecs: readonly [string, string][] = [
       ['Base', 'CodeLinaro QSSI 17.0'],
-      ['Charter', 'AVB 2.0 · Enforcing'],
-      ['Graphics', 'Vulkan 1.3 · framefx'],
+      ['Security', 'AVB 2.0 Enforcing'],
+      ['Graphics', 'Vulkan 1.3 (framefx)'],
       ['Status', 'Accepting maintainers'],
     ];
     const rowStep = (bp === 'mobile' ? 25 : 30) * ccFly.scale;
@@ -620,7 +628,7 @@ export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRe
           ctx.text.drawText(commit.shortSha, rx, fRow.y + 33 * rcFly.scale, shaStyle, withAlpha(p.primary, la), 'left');
           const shaW = ctx.text.measureWidth(commit.shortSha, shaStyle);
           ctx.text.drawText(
-            ` · ${commit.repoName} · ${commit.branch}`,
+            `  ${commit.repoName} (${commit.branch})`,
             rx + shaW,
             fRow.y + 33 * rcFly.scale,
             { family: 'mono', weight: 400, size: 11 },
@@ -629,7 +637,7 @@ export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRe
             Math.max(80, rw - shaW),
           );
 
-          const subLine = `${commit.org} · ${commit.subsystemLabel} · ${commit.dateLabel}${commit.verified ? ' · Signed' : ''}`;
+          const subLine = `${commit.org}, ${commit.subsystemLabel}, ${commit.dateLabel}${commit.verified ? ' (Signed)' : ''}`;
           ctx.text.drawText(
             subLine,
             rx,
@@ -644,7 +652,7 @@ export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRe
           const repoColX = innerX + innerW * (bp === 'desktop' ? 0.50 : 0.54);
           const repoColW = innerW * (bp === 'desktop' ? 0.26 : 0.30);
 
-          // Col 1: Commit title + shortSha · author · Signed
+          // Col 1: Commit title + shortSha author
           ctx.text.drawText(
             commit.title,
             innerX,
@@ -657,7 +665,7 @@ export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRe
           const shaStyle: TextStyle = { family: 'mono', weight: 700, size: 11 };
           ctx.text.drawText(commit.shortSha, innerX, fRow.y + 33 * rcFly.scale, shaStyle, withAlpha(p.primary, la), 'left');
           const shaW = ctx.text.measureWidth(commit.shortSha, shaStyle);
-          const authorMeta = ` · ${commit.author}${commit.verified ? ' · Signed' : ''}`;
+          const authorMeta = `  ${commit.author}${commit.verified ? ' (Signed)' : ''}`;
           ctx.text.drawText(
             authorMeta,
             innerX + shaW,
@@ -668,7 +676,7 @@ export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRe
             Math.max(80, commitMaxW - shaW),
           );
 
-          // Col 2: Repository name + org · branch
+          // Col 2: Repository name + org/branch
           ctx.text.drawText(
             commit.repoName,
             repoColX,
@@ -679,7 +687,7 @@ export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRe
             repoColW,
           );
           ctx.text.drawText(
-            `${commit.org} · ${commit.branch}`,
+            `${commit.org} / ${commit.branch}`,
             repoColX,
             fRow.y + 33 * rcFly.scale,
             { family: 'mono', weight: 400, size: 10.5 },
@@ -775,7 +783,7 @@ export function renderDevicesSection(ctx: YasvaraRenderContext, state: DevicesRe
     } else {
       const summaryLeft =
         state.gitRepoTotal > 0
-          ? `${state.gitCommitTotal} recent commits indexed across ${state.gitRepoTotal} repositories · Yasvara & Yasvara-Devices`
+          ? `${state.gitCommitTotal} recent commits across ${state.gitRepoTotal} repositories (Yasvara & Yasvara-Devices)`
           : 'Live commit feed across Yasvara & Yasvara-Devices repositories';
       ctx.text.drawText(
         summaryLeft,
@@ -882,7 +890,7 @@ export function renderTeamSection(ctx: YasvaraRenderContext, state: TeamRenderSt
       const textX = avScreen.x + avScreen.w + 22;
       const textW = tBtn.x - 20 - textX;
       ctx.text.drawText(state.maintainer.name, textX, teamCardY + 22, FONT_CARD_TITLE, p.onSurface, 'left', textW);
-      ctx.text.drawText(`@${state.maintainer.login}  ·  ${state.maintainer.role}`, textX, teamCardY + 49, FONT_MONO_SM, p.primary, 'left', textW);
+      ctx.text.drawText(`@${state.maintainer.login}  (${state.maintainer.role})`, textX, teamCardY + 49, FONT_MONO_SM, p.primary, 'left', textW);
       ctx.text.drawText(state.maintainer.summary, textX, teamCardY + 74, FONT_BODY_SM, p.onSurfaceVariant, 'left', textW);
     }
 
@@ -907,7 +915,7 @@ export function renderTeamSection(ctx: YasvaraRenderContext, state: TeamRenderSt
     ctx.text.drawText('Support Development', ctx.layout.contentX, donateHdrY, FONT_CARD_TITLE, p.onSurface);
     if (bp !== 'mobile') {
       ctx.text.drawText(
-        'Optional · Build infrastructure & hardware',
+        'Optional support for build infrastructure & hardware',
         ctx.layout.contentX + ctx.layout.contentW,
         donateHdrY + 4,
         FONT_BODY_SM,
@@ -1164,7 +1172,7 @@ export function renderFooterSection(ctx: YasvaraRenderContext, modalFocusT: numb
 
   if (tab === 'home') {
     ctx.sdf.push({ x: ctx.layout.contentX, y: ctx.layout.footer.dividerY - sy, w: ctx.layout.contentW, h: 1, fill: withAlpha(p.outlineVariant, 0.38) });
-    ctx.drawYasvaraWordmark(ctx.layout.contentX, footY, FONT_BODY_SM, 'asvara AOSP  ·  Apache-2.0', p.primary, p.onSurfaceVariant);
+    ctx.drawYasvaraWordmark(ctx.layout.contentX, footY, FONT_BODY_SM, 'asvara AOSP  (Apache-2.0)', p.primary, p.onSurfaceVariant);
 
     const crBtn = ctx.layout.footer.creditsBtn;
     const crHover = ctx.getHover('footer-credits');
@@ -1180,7 +1188,7 @@ export function renderFooterSection(ctx: YasvaraRenderContext, modalFocusT: numb
     ctx.text.drawText(ghText, ghRight, ghBtn.y - sy + (ghBtn.h - 12) * 0.5, FONT_MONO_SM, ghCol, 'right');
   } else {
     ctx.sdf.push({ x: ctx.layout.contentX, y: ctx.layout.footer.dividerY - sy, w: ctx.layout.contentW, h: 1, fill: withAlpha(p.outlineVariant, 0.55) });
-    ctx.drawYasvaraWordmark(ctx.layout.contentX, footY, FONT_BODY_SM, 'asvara AOSP  ·  Apache-2.0', p.primary, p.onSurface, ctx.layout.contentW);
+    ctx.drawYasvaraWordmark(ctx.layout.contentX, footY, FONT_BODY_SM, 'asvara AOSP  (Apache-2.0)', p.primary, p.onSurface, ctx.layout.contentW);
 
     const ghBtn = ctx.layout.footer.githubBtn;
     const ghHover = ctx.getHover('footer-github');
@@ -1191,11 +1199,11 @@ export function renderFooterSection(ctx: YasvaraRenderContext, modalFocusT: numb
 
     const crBtn = ctx.layout.footer.creditsBtn;
     const crHover = ctx.getHover('footer-credits');
-    ctx.text.drawText('·  Credits', crBtn.x, crBtn.y - sy + (bp === 'mobile' ? 10 : 4), FONT_MONO_SM, lerpRgba(p.onSurfaceVariant, p.primary, crHover), 'left');
+    ctx.text.drawText('Credits', crBtn.x + 12, crBtn.y - sy + (bp === 'mobile' ? 10 : 4), FONT_MONO_SM, lerpRgba(p.onSurfaceVariant, p.primary, crHover), 'left');
 
     const tp = ctx.layout.footer.telemetryPill;
     ctx.text.drawText(
-      'yasvara-17.0 · QSSI 17.0',
+      'Yasvara 17.2 Canary / QSSI 17.0',
       bp === 'mobile' ? tp.x : tp.x + tp.w,
       tp.y - sy + (tp.h - 12) * 0.5,
       FONT_MONO_SM,

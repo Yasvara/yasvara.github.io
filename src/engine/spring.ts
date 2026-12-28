@@ -7,18 +7,20 @@ export interface SpringConfig {
 }
 
 export const SPRING_PRESETS = {
-  /** M3 Expressive spatial spring: responsive with subtle overshoot */
-  expressiveSpatial: { stiffness: 320, damping: 26, mass: 1.0 },
-  /** M3 Expressive effects spring: critically damped, zero bounce */
+  /** M3 Expressive spatial spring: lively underdamped elastic bounce (~15% overshoot, settles fast) */
+  expressiveSpatial: { stiffness: 360, damping: 19.5, mass: 1.0 },
+  /** M3 Expressive effects spring: critically damped, zero flicker for pure alpha fades */
   expressiveEffects: { stiffness: 440, damping: 42, mass: 1.0 },
-  /** Fast interactive pill/button hover morph */
-  snappy: { stiffness: 520, damping: 36, mass: 0.9 },
-  /** Liquid metaball nav indicator */
-  liquidNav: { stiffness: 290, damping: 25, mass: 1.0 },
+  /** Crisp springy interactive pill/button hover morph (~12.5% elastic pop) */
+  snappy: { stiffness: 540, damping: 23.5, mass: 0.85 },
+  /** Tactile rubber/gel spring for press recoil, popovers, icon/brand bounces & pill width pop (~22% elastic rebound) */
+  rubber: { stiffness: 470, damping: 17.2, mass: 0.86 },
+  /** Liquid metaball nav indicator with juicy stretch-and-rebound (~17% overshoot) */
+  liquidNav: { stiffness: 265, damping: 16.0, mass: 1.0 },
   /** Radial Material You color-wave expansion */
   colorWave: { stiffness: 120, damping: 22, mass: 1.0 },
-  /** Shared-element card expand/collapse */
-  sharedElement: { stiffness: 280, damping: 27, mass: 1.0 },
+  /** Shared-element card expand/collapse with elastic rubber bloom (~15% overshoot) */
+  sharedElement: { stiffness: 310, damping: 18.0, mass: 1.0 },
 } as const satisfies Record<string, SpringConfig>;
 
 export function clamp(v: number, min: number, max: number): number {

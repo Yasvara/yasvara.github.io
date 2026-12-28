@@ -83,17 +83,25 @@ export const WAYANG_MYTHIC_ICONS: readonly WallpaperStyleModule[] = [
 
   // Authentic oxidized GWK copper-verdigris patina contrasted with gleaming 24K gold leaf
   float patinaTex = fbm2(q * 13.0 + uSeedB.xy);
-  vec3 verdigris = mix(vec3(0.08, 0.54, 0.49), priCol, 0.24);
-  vec3 bronzeDeep = vec3(0.16, 0.11, 0.06);
-  vec3 copperCol = mix(bronzeDeep, verdigris, smoothstep(0.28, 0.76, patinaTex) * 0.78);
-  vec3 gold24 = mix(vec3(0.84, 0.58, 0.16), vec3(1.0, 0.90, 0.50), clamp(0.35 + 0.65 * armorEngrave, 0.0, 1.0));
+  vec3 verdigris = mix(vec3(0.06, 0.56, 0.50), priCol, 0.24);
+  vec3 bronzeDeep = vec3(0.11, 0.075, 0.045);
+  vec3 copperCol = mix(bronzeDeep, verdigris, smoothstep(0.28, 0.76, patinaTex) * 0.80);
+  float keyLight = clamp(0.62 - q.x * 0.48 + q.y * 0.42, 0.28, 1.22);
+  float garudaRelief = smoothstep(0.0, 0.055, -dGaruda);
+  vec3 gold24 = mix(vec3(0.76, 0.50, 0.14), vec3(1.0, 0.92, 0.56), clamp(0.32 + 0.68 * armorEngrave * keyLight, 0.0, 1.0));
 
-  col = mix(col, copperCol * (0.62 + 0.62 * wingShade), wingFill);
-  col = mix(col, gold24, clamp(wingGold * 0.88 + wingRib * 0.68, 0.0, 1.0));
-  col = mix(col, mix(copperCol * 0.85, gold24, 0.42 + 0.28 * armorEngrave), mGaruda);
-  col = mix(col, vec3(1.0, 0.96, 0.78), mGarudaRim * 0.95);
-  col = mix(col, mix(vec3(0.92, 0.16, 0.24), vec3(1.0, 0.68, 0.32), smoothstep(0.05, 0.0, length(q - vec2(0.0, 0.045)))), mJewel);
-  col += vec3(1.0, 0.95, 0.78) * starSpike(q - vec2(0.0, 0.045), 0.015) * (0.58 + 0.35 * depth);
+  // Soft cast drop shadow beneath wings & central sculpture for crisp figure-ground depth
+  float dropShadow = smoothstep(0.065, 0.0, dGaruda) * (1.0 - mGaruda);
+  col = mix(col, copperCol * (0.48 + 0.74 * wingShade * keyLight), wingFill);
+  col = mix(col, gold24, clamp(wingGold * 0.90 + wingRib * 0.66, 0.0, 1.0));
+  col *= 1.0 - dropShadow * 0.46;
+  vec3 bodyLit = mix(copperCol * (0.58 + 0.52 * garudaRelief), gold24, (0.36 + 0.34 * armorEngrave) * keyLight);
+  col = mix(col, bodyLit, mGaruda);
+  col = mix(col, vec3(1.0, 0.97, 0.82), mGarudaRim * (0.72 + 0.28 * keyLight));
+  col = mix(col, mix(vec3(0.90, 0.14, 0.22), vec3(1.0, 0.72, 0.34), smoothstep(0.05, 0.0, length(q - vec2(0.0, 0.045)))), mJewel);
+  col += vec3(1.0, 0.95, 0.78) * starSpike(q - vec2(0.0, 0.045), 0.015) * (0.62 + 0.35 * depth);
+  float vig = smoothstep(0.95, 0.22, length(q * vec2(0.92, 1.0)));
+  col *= mix(0.64, 1.04, vig);
   return clamp(col, 0.0, 1.0);
 `,
   },

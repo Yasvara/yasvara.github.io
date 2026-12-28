@@ -43,17 +43,21 @@ export const HERITAGE_BATIK_STYLES: readonly WallpaperStyleModule[] = [
   float crack = batikCrackle(q * 11.0 + uSeedB.xy * 3.0);
   float isen = batikIsenDots(uv, 4.0, 0.16, aa);
 
-  vec3 baseCol = isD > 0.5 ? mix(surf, surfLow, 0.55) : mix(surf, priCont, 0.30);
-  vec3 waxCol = isD > 0.5 ? mix(priCont, terCol, 0.45) : mix(priCol, surf, 0.18);
-  vec3 goldCol = isD > 0.5 ? mix(terCol, vec3(0.98, 0.92, 0.78), 0.38) : mix(terCol, priCol, 0.35);
+  vec3 baseCol = isD > 0.5 ? mix(surf * 0.65, surfLow * 0.55, 0.65) : mix(surf, priCont, 0.30);
+  vec3 waxCol = isD > 0.5 ? mix(priCont, terCol, 0.48) : mix(priCol, surf, 0.14);
+  vec3 goldCol = isD > 0.5 ? mix(terCol, vec3(1.0, 0.93, 0.76), 0.48) : mix(terCol, priCol, 0.30);
 
+  float silkLight = clamp(0.76 + (0.28 * p.y - 0.32 * p.x) + 0.14 * sin(p.x * 3.8 + p.y * 2.4), 0.52, 1.24);
+  float bladeEdge = smoothstep(0.18, 0.09, blade) * (1.0 - smoothstep(0.09, 0.02, blade));
   vec3 col = baseCol;
-  col = mix(col, waxCol, mBlade * 0.86);
-  col = mix(col, goldCol, mRib * 0.78);
-  col = mix(col, isD > 0.5 ? priCol : mix(priCol, vec3(0.12, 0.07, 0.04), 0.45), mDiamond * 0.92);
-  col = mix(col, goldCol, isen * (1.0 - mBlade) * 0.32 * depth);
-  col = mix(col, mix(col, goldCol, 0.35), crack * 0.25 * depth);
-  col *= 0.92 + 0.14 * grain;
+  col = mix(col, waxCol * (0.86 + 0.24 * silkLight), mBlade * 0.90);
+  col = mix(col, goldCol * (0.94 + 0.28 * silkLight), clamp(mRib * 0.84 + bladeEdge * 0.24, 0.0, 1.0));
+  col = mix(col, isD > 0.5 ? priCol * 1.12 : mix(priCol, vec3(0.12, 0.07, 0.04), 0.45), mDiamond * 0.94);
+  col = mix(col, goldCol, isen * (1.0 - mBlade) * 0.36 * depth);
+  col = mix(col, mix(col, goldCol, 0.38), crack * 0.26 * depth);
+  col *= (0.88 + 0.18 * grain) * silkLight;
+  float vig = smoothstep(0.98, 0.20, length(p));
+  col *= mix(0.68, 1.04, vig);
   return clamp(col, 0.0, 1.0);
 `,
   },
@@ -104,18 +108,22 @@ export const HERITAGE_BATIK_STYLES: readonly WallpaperStyleModule[] = [
 
   float grain = batikWaxGrain(q, 42.0);
   float crack = batikCrackle(q * 9.0);
-  vec3 bg = isD > 0.5 ? mix(surf, surfLow, 0.6) : mix(surf, priCont, 0.26);
-  vec3 petalFill = isD > 0.5 ? mix(priCont, priCol, 0.45) : mix(priCont, surf, 0.15);
-  vec3 rimInk = isD > 0.5 ? mix(terCol, vec3(0.98, 0.93, 0.82), 0.35) : mix(priCol, vec3(0.14, 0.08, 0.04), 0.45);
+  vec3 bg = isD > 0.5 ? mix(surf * 0.62, surfLow * 0.52, 0.65) : mix(surf, priCont, 0.26);
+  vec3 petalFill = isD > 0.5 ? mix(priCont, priCol, 0.50) : mix(priCont, surf, 0.12);
+  vec3 rimInk = isD > 0.5 ? mix(terCol, vec3(1.0, 0.94, 0.80), 0.44) : mix(priCol, vec3(0.14, 0.08, 0.04), 0.45);
 
+  float silkLight = clamp(0.78 + (0.28 * p.y - 0.30 * p.x) + 0.12 * cos(p.x * 3.2 - p.y * 2.8), 0.54, 1.24);
+  float petalRelief = smoothstep(0.0, 0.12, -petals);
   vec3 col = bg;
-  col = mix(col, petalFill, mPetal * 0.90);
-  col = mix(col, rimInk, mPetalRim * 0.72);
-  col = mix(col, terCol, mCore * 0.94);
-  col = mix(col, priCol, mOuter * 0.85);
-  col = mix(col, rimInk, mRing * 0.35 * depth);
-  col = mix(col, mix(col, terCol, 0.3), crack * 0.22 * depth);
-  col *= 0.93 + 0.12 * grain;
+  col = mix(col, petalFill * (0.76 + 0.36 * petalRelief), mPetal * 0.92);
+  col = mix(col, rimInk * silkLight, mPetalRim * 0.80);
+  col = mix(col, terCol * (0.95 + 0.24 * silkLight), mCore * 0.96);
+  col = mix(col, priCol * 1.08, mOuter * 0.88);
+  col = mix(col, rimInk, mRing * 0.38 * depth);
+  col = mix(col, mix(col, terCol, 0.34), crack * 0.24 * depth);
+  col *= (0.90 + 0.15 * grain) * silkLight;
+  float vig = smoothstep(0.98, 0.20, length(p));
+  col *= mix(0.68, 1.04, vig);
   return clamp(col, 0.0, 1.0);
 `,
   },

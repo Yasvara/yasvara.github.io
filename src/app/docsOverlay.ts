@@ -119,8 +119,8 @@ export class DocsOverlayController {
             </div>
             <div class="yv-toc-footer">
               <div class="yv-toc-subhead">Source &amp; Project</div>
-              <a class="yv-toc-ext-link notranslate" translate="no" data-toc-source="1" href="https://github.com/Yasvara" target="_blank" rel="noopener noreferrer">View source on GitHub ↗</a>
-              <a class="yv-toc-ext-link" href="https://saweria.co/IRedDragonICY" target="_blank" rel="noopener noreferrer">Support @IRedDragonICY ↗</a>
+              <a class="yv-toc-ext-link notranslate" translate="no" data-toc-source="1" href="https://github.com/Yasvara" target="_blank" rel="noopener noreferrer">View source on GitHub&nbsp;↗</a>
+              <a class="yv-toc-ext-link" href="https://saweria.co/IRedDragonICY" target="_blank" rel="noopener noreferrer">Support @IRedDragonICY&nbsp;↗</a>
             </div>
           </div>
         </aside>
@@ -315,7 +315,7 @@ export class DocsOverlayController {
       .join('');
     this.activeSectionId = page.sections[0]?.id ?? '';
     this.tocSourceLink.href = page.sourceRepo.url;
-    this.tocSourceLink.textContent = `${page.sourceRepo.label} ↗`;
+    this.tocSourceLink.textContent = `${page.sourceRepo.label}\u00A0↗`;
     this.progressBarEl.style.transform = 'scaleX(0)';
   }
 

@@ -56,7 +56,7 @@ export function computeSharedElementFrame(
       w,
       h,
     },
-    radius: Math.max(8, lerp(srcRadius, dstRadius, tClamped)),
+    radius: Math.max(8, lerp(srcRadius, dstRadius, clamp(springValue, 0, 1.18))),
     arcLiftPx,
     contentAlpha: smoothstep(0.28, 0.78, tClamped),
     sourceFadeAlpha: 1 - smoothstep(0.0, 0.34, tClamped),

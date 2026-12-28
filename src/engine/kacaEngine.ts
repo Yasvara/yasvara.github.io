@@ -350,15 +350,16 @@ export function evaluateStaggerReveal(
   rowIndex: number,
 ): { alpha: number; scale: number; translateY: number } {
   const raw = Math.max(0, Math.min(1, progress));
+  const overshoot = Math.max(0, Math.min(0.24, progress - 1));
   const delay = Math.min(0.28, rowIndex * 0.055);
   const local = Math.max(0, Math.min(1, (raw - delay) / Math.max(0.22, 1 - delay)));
   const inv = 1 - local;
   const eased = 1 - inv * inv * inv;
-  const shiftY = Math.min(28, 12 + rowIndex * 4);
+  const shiftY = Math.min(30, 14 + rowIndex * 4.5);
   return {
     alpha: eased,
-    scale: 0.94 + 0.06 * eased,
-    translateY: (1 - eased) * shiftY,
+    scale: 0.94 + 0.06 * eased + overshoot * 0.032,
+    translateY: (1 - eased) * shiftY - overshoot * 11,
   };
 }
 

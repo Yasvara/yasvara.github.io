@@ -110,14 +110,14 @@ export function pushWallpaperStudioUI(
   const previewFrame = computePreviewFrameRect(stageRect, exp.width, exp.height, previewPad);
 
   const metaY = wp.metaRowY + offY;
-  const motionTag = cfg.motionMode === 'loop' ? ` · ${cfg.loopDuration}s Loop` : '';
+  const motionTag = cfg.motionMode === 'loop' ? `, ${cfg.loopDuration}s Loop` : '';
   const dnaTag = isRuntimeDnaStyle(cfg.engine, cfg.variant)
-    ? ` · ${decodeDnaChromosome(cfg.seed, cfg.variant).dnaSignatureLabel}`
+    ? `, ${decodeDnaChromosome(cfg.seed, cfg.variant).dnaSignatureLabel}`
     : '';
   const metaText =
     bp === 'mobile'
-      ? `${exp.width}×${exp.height} · ${seedCode}${dnaTag}${motionTag}`
-      : `${exp.width} × ${exp.height} · ${ratioStr} · ${seedCode}${dnaTag}${motionTag}`;
+      ? `${exp.width}×${exp.height} (${seedCode}${dnaTag}${motionTag})`
+      : `${exp.width} × ${exp.height} (${ratioStr})  —  ${seedCode}${dnaTag}${motionTag}`;
   const metaRightLimit =
     bp === 'mobile'
       ? stageRect.x + stageRect.w - 4
@@ -828,7 +828,7 @@ export function pushWallpaperStudioUI(
     const szHdrY = wp.sizeHeaderY + offY;
     ctx.text.drawText('OUTPUT SIZE', wp.widthInput.x + 2, szHdrY + 2, secLabelStyle, p.onSurfaceVariant);
     ctx.text.drawText(
-      `${ratioStr} · ${orientLabel}`,
+      `${ratioStr} (${orientLabel})`,
       wp.swapBtn.x + wp.swapBtn.w,
       szHdrY + 2,
       { family: 'mono', weight: 500, size: 11 },
@@ -1025,7 +1025,7 @@ export function pushWallpaperStudioUI(
       0.86,
     );
     const loopBtnLabel = isRecording
-      ? `Recording Seamless Loop · ${Math.round((state.loopExportProgress ?? 0) * 100)}%`
+      ? `Recording Loop (${Math.round((state.loopExportProgress ?? 0) * 100)}%)`
       : cfg.motionMode === 'loop'
         ? `Download Static PNG Still (${exp.width}×${exp.height})`
         : `Export Seamless Live Loop (${cfg.loopDuration}s WebM)`;
@@ -1228,8 +1228,8 @@ export function renderWallpaperFrameOverlay(
     const padX = Math.max(14, Math.min(22, frame.w * 0.07));
     ctx.text.drawText('13:42', frame.x + padX, frame.y + 11, statusStyle, shadow);
     ctx.text.drawText('13:42', frame.x + padX, frame.y + 10, statusStyle, fgMuted);
-    ctx.text.drawText('5G · 94%', frame.x + frame.w - padX, frame.y + 11, statusStyle, shadow, 'right');
-    ctx.text.drawText('5G · 94%', frame.x + frame.w - padX, frame.y + 10, statusStyle, fgMuted, 'right');
+    ctx.text.drawText('5G  94%', frame.x + frame.w - padX, frame.y + 11, statusStyle, shadow, 'right');
+    ctx.text.drawText('5G  94%', frame.x + frame.w - padX, frame.y + 10, statusStyle, fgMuted, 'right');
 
     if (overlayMode === 'lockscreen') {
       if (frame.h >= 220 && isPortrait) {
@@ -1245,15 +1245,15 @@ export function renderWallpaperFrameOverlay(
       ctx.text.drawText('13:42', cx, clockY, clockStyle, fg, 'center');
       const dateStyle: TextStyle = { family: 'sans', weight: 500, size: Math.max(11, Math.min(14, Math.round(clockSize * 0.25))) };
       const dateY = clockY + clockSize + 6;
-      ctx.text.drawText('Thu, Dec 12 · Yasvara 17', cx, dateY + 1, dateStyle, shadow, 'center');
-      ctx.text.drawText('Thu, Dec 12 · Yasvara 17', cx, dateY, dateStyle, fgMuted, 'center');
+      ctx.text.drawText('Thu, Dec 12  |  Yasvara 17', cx, dateY + 1, dateStyle, shadow, 'center');
+      ctx.text.drawText('Thu, Dec 12  |  Yasvara 17', cx, dateY, dateStyle, fgMuted, 'center');
     } else {
       const innerX = frame.x + padX;
       const innerW = frame.w - padX * 2;
       const glanceY = frame.y + Math.max(34, Math.round(frame.h * 0.085));
       const glanceStyle: TextStyle = { family: 'sans', weight: 600, size: Math.max(10.5, Math.min(13.5, Math.round(frame.w * 0.044))) };
-      ctx.text.drawText('Thu, Dec 12 · 26°C', innerX, glanceY + 1, glanceStyle, shadow);
-      ctx.text.drawText('Thu, Dec 12 · 26°C', innerX, glanceY, glanceStyle, fg);
+      ctx.text.drawText('Thu, Dec 12, 26°C', innerX, glanceY + 1, glanceStyle, shadow);
+      ctx.text.drawText('Thu, Dec 12, 26°C', innerX, glanceY, glanceStyle, fg);
 
       const wGap = Math.max(8, Math.round(innerW * 0.045));
       const wW = Math.min(126, Math.floor((innerW - wGap) * 0.5));

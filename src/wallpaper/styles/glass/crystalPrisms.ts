@@ -21,7 +21,9 @@ export const CRYSTAL_PRISM_STYLES: readonly WallpaperStyleModule[] = [
     glslBody: `
   float comp = uControls.x;
   float refr = uControls.y;
-  vec3 col = mix(isD > 0.5 ? surf : priCont, isD > 0.5 ? priCont : surf, smoothstep(-0.55, 0.55, p.y + p.x * 0.35));
+  vec3 col = mix(isD > 0.5 ? surf * 0.46 : priCont, isD > 0.5 ? priCont * 0.74 : surf, smoothstep(-0.55, 0.55, p.y + p.x * 0.35));
+  float bgVig = smoothstep(1.0, 0.20, length(p));
+  col *= mix(0.66, 1.05, bgVig);
 
   for (int i = 0; i < 6; i++) {
     float fi = float(i);
@@ -36,12 +38,14 @@ export const CRYSTAL_PRISM_STYLES: readonly WallpaperStyleModule[] = [
       vec3 rd = normalize(vec3(p, -1.6));
       float fr = fresnelSchlick(max(dot(-rd, n), 0.0), 0.07);
       vec3 env = studioEnv(reflect(rd, n), surf, priCol, terCol, isD);
-      vec3 specTint = spectralTint(fr * 1.3 + fi * 0.17) * 0.25 * refr;
-      vec3 orb = mix(mix(col, priCol, 0.25), env + specTint, 0.45 + 0.5 * fr);
-      orb += vec3(1.0) * pow(max(dot(n, normalize(vec3(0.4, 0.7, 0.65))), 0.0), 32.0) * 0.85;
-      col = mix(col, orb, smoothstep(rad, rad - 0.008, r));
+      vec3 specTint = spectralTint(fr * 1.3 + fi * 0.17) * 0.30 * refr;
+      float innerCaustic = pow(max(dot(n, normalize(vec3(-0.38, -0.68, 0.55))), 0.0), 3.2);
+      vec3 orbCore = mix(col * 0.74, priCol, 0.28) + mix(priCol, terCol, 0.45) * innerCaustic * (0.48 + 0.35 * refr);
+      vec3 orb = mix(orbCore, env + specTint, 0.42 + 0.54 * fr);
+      orb += vec3(0.96, 0.99, 1.0) * pow(max(dot(n, normalize(vec3(0.42, 0.74, 0.62))), 0.0), 48.0) * 0.95;
+      col = mix(col, orb, smoothstep(rad, rad - 0.006, r));
     } else {
-      col = mix(col, col * (isD > 0.5 ? 0.58 : 0.84), exp(-(r - rad) * 24.0) * 0.4 * refr);
+      col = mix(col, col * (isD > 0.5 ? 0.44 : 0.78), exp(-(r - rad) * 20.0) * 0.52 * refr);
     }
   }
   return clamp(col, 0.0, 1.0);
@@ -77,10 +81,13 @@ export const CRYSTAL_PRISM_STYLES: readonly WallpaperStyleModule[] = [
   vec3 col = mix(isD > 0.5 ? surf : priCont, isD > 0.5 ? priCol : terCol, g);
   col = mix(col, terCol, exp(-length(rp - vec2(0.1, 0.0) - loopOrbit(0.12, 0.0)) * 3.0) * 0.65);
 
-  float bevel = smoothstep(0.0, 0.12, cell) * (1.0 - smoothstep(0.88, 1.0, cell));
-  float sheen = pow(1.0 - cell, 3.0) * 0.25 * refr;
-  col = col * (0.84 + 0.16 * bevel) + vec3(1.0) * sheen;
-  col *= 0.96 + 0.06 * vnoise(p * 120.0);
+  float bevel = smoothstep(0.0, 0.14, cell) * (1.0 - smoothstep(0.86, 1.0, cell));
+  float edgeCrest = pow(max(1.0 - abs(cell - 0.08) * 11.0, 0.0), 2.5) * 0.34 * refr;
+  float sheen = pow(1.0 - cell, 3.2) * 0.24 * refr;
+  col = col * (0.74 + 0.28 * bevel) + vec3(0.95, 0.99, 1.0) * (sheen + edgeCrest);
+  col *= 0.95 + 0.06 * vnoise(p * 120.0);
+  float vig = smoothstep(1.02, 0.22, length(p));
+  col *= mix(0.68, 1.06, vig);
   return clamp(col, 0.0, 1.0);
 `,
   },
@@ -146,10 +153,14 @@ export const CRYSTAL_PRISM_STYLES: readonly WallpaperStyleModule[] = [
   float fr = fresnelSchlick(max(dot(-rd, n), 0.0), 0.12);
 
   vec3 env = studioEnv(ref, surf, priCol, terCol, isD);
-  vec3 base = isD > 0.5 ? surf * 0.65 : mix(surf, priCont, 0.35);
-  vec3 col = mix(base, env, 0.35 + 0.6 * fr);
-  float spec = pow(max(dot(ref, normalize(vec3(0.45, 0.72, 0.55))), 0.0), 42.0);
-  col += vec3(0.96, 0.98, 1.0) * spec * (0.75 + 0.35 * refr);
+  vec3 base = isD > 0.5 ? surf * 0.38 : mix(surf, priCont, 0.35);
+  vec3 col = mix(base, env, 0.30 + 0.66 * fr);
+  float spec = pow(max(dot(ref, normalize(vec3(0.45, 0.72, 0.55))), 0.0), 54.0);
+  float rim = pow(max(dot(ref, normalize(vec3(-0.62, -0.35, 0.50))), 0.0), 24.0);
+  col += vec3(0.96, 0.98, 1.0) * spec * (0.86 + 0.38 * refr);
+  col += mix(priCol, vec3(0.75, 0.88, 1.0), 0.5) * rim * 0.24 * refr;
+  float vig = smoothstep(1.02, 0.22, length(p));
+  col *= mix(0.66, 1.06, vig);
   return clamp(col, 0.0, 1.0);
 `,
   },
