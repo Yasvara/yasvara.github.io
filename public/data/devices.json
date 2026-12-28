@@ -4,99 +4,99 @@
       "id": "poco-f7",
       "name": "POCO F7",
       "codename": "onyx",
-      "branch": "yasvara-17.0",
-      "androidVersion": "QSSI 17.0 (cp2a)",
-      "securityPatch": "LA.QSSI.17.0.r1",
-      "buildType": "user",
-      "buildDate": "2026-12-06",
-      "size": "A/B CoW · user",
-      "installPath": "yv CoW super flash / Clean Flash",
-      "sha256": "repo init -u https://github.com/Yasvara/android -b yasvara-17.0 --git-lfs",
-      "downloadUrl": "https://github.com/Yasvara/android/releases/tag/yasvara-17.0-onyx-20261206",
+      "branch": "yasvara-17.2 (canary)",
+      "androidVersion": "QSSI 17.0 (cp2a · 17.2 Canary)",
+      "securityPatch": "2026-12-05 · LA.QSSI.17.0.r1",
+      "buildType": "user · signed · GMS",
+      "buildDate": "2026-12-24",
+      "size": "4.81 GB · A/B CoW",
+      "installPath": "Pulih Recovery · SourceForge Range Dump",
+      "sha256": "f97a5c3aa0c531bc9e65156173b32cfb9cd4d88017025823eff5ea18cab00160",
+      "downloadUrl": "https://sourceforge.net/projects/yasvara/files/devices/onyx/17.2/canary/",
       "zipArtifact": {
-        "filename": "yasvara-17.0-20261206-OFFICIAL-onyx.zip",
-        "sizeLabel": "2.18 GB",
-        "sizeBytes": 2340757176,
-        "sha256": "7c4e8a1b93f20d6e4c1a7f98d2b53e04a8c1f6e29b4d70a3e5c82f1b49d6a30e",
-        "sideloadCmd": "adb sideload yasvara-17.0-20261206-OFFICIAL-onyx.zip",
-        "downloadUrl": "https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261206/yasvara-17.0-20261206-OFFICIAL-onyx.zip"
+        "filename": "Yasvara-1.0-20261224-OFFICIAL-GMS-onyx.zip",
+        "sizeLabel": "4.81 GB",
+        "sizeBytes": 5160683727,
+        "sha256": "f97a5c3aa0c531bc9e65156173b32cfb9cd4d88017025823eff5ea18cab00160",
+        "sideloadCmd": "adb sideload Yasvara-1.0-20261224-OFFICIAL-GMS-onyx.zip",
+        "downloadUrl": "https://sourceforge.net/projects/yasvara/files/devices/onyx/17.2/canary/Yasvara-1.0-20261224-OFFICIAL-GMS-onyx.zip/download"
       },
       "partitionImages": [
         {
           "id": "boot",
           "filename": "boot.img",
           "partition": "boot",
-          "role": "GKI 2.0 kernel",
-          "sizeLabel": "64 MB",
-          "sizeBytes": 67108864,
+          "role": "GKI 2.0 kernel (14.0 MiB Range dump)",
+          "sizeLabel": "96 MB",
+          "sizeBytes": 100663296,
           "fastbootCmd": "fastboot flash boot boot.img",
-          "downloadUrl": "https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261206/boot.img",
+          "downloadUrl": "/docs/webusb-flasher/?dump=boot#remote-sf-dumper",
           "cleanFlashDefault": true
         },
         {
           "id": "init_boot",
           "filename": "init_boot.img",
           "partition": "init_boot",
-          "role": "Generic ramdisk init",
+          "role": "Generic ramdisk init (2.21 MiB Range dump)",
           "sizeLabel": "8 MB",
           "sizeBytes": 8388608,
           "fastbootCmd": "fastboot flash init_boot init_boot.img",
-          "downloadUrl": "https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261206/init_boot.img",
+          "downloadUrl": "/docs/webusb-flasher/?dump=init_boot#remote-sf-dumper",
           "cleanFlashDefault": true
         },
         {
           "id": "vendor_boot",
           "filename": "vendor_boot.img",
           "partition": "vendor_boot",
-          "role": "Vendor ramdisk & DTB",
+          "role": "Vendor ramdisk & DTB (8.31 MiB Range dump)",
           "sizeLabel": "96 MB",
           "sizeBytes": 100663296,
           "fastbootCmd": "fastboot flash vendor_boot vendor_boot.img",
-          "downloadUrl": "https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261206/vendor_boot.img",
+          "downloadUrl": "/docs/webusb-flasher/?dump=vendor_boot#remote-sf-dumper",
           "cleanFlashDefault": true
         },
         {
           "id": "dtbo",
           "filename": "dtbo.img",
           "partition": "dtbo",
-          "role": "Device tree overlay",
+          "role": "Device tree overlay (49.4 KiB Range dump)",
           "sizeLabel": "24 MB",
           "sizeBytes": 25165824,
           "fastbootCmd": "fastboot flash dtbo dtbo.img",
-          "downloadUrl": "https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261206/dtbo.img",
+          "downloadUrl": "/docs/webusb-flasher/?dump=dtbo#remote-sf-dumper",
           "cleanFlashDefault": true
         },
         {
           "id": "recovery",
           "filename": "recovery.img",
           "partition": "recovery",
-          "role": "Yasvara AOSP recovery",
-          "sizeLabel": "96 MB",
-          "sizeBytes": 100663296,
+          "role": "Pulih AOSP recovery (19.3 MiB Range dump)",
+          "sizeLabel": "100 MB",
+          "sizeBytes": 104857600,
           "fastbootCmd": "fastboot flash recovery recovery.img",
-          "downloadUrl": "https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261206/recovery.img",
+          "downloadUrl": "/docs/webusb-flasher/?dump=recovery#remote-sf-dumper",
           "cleanFlashDefault": false
         },
         {
           "id": "vbmeta",
           "filename": "vbmeta.img",
           "partition": "vbmeta",
-          "role": "AVB root descriptor",
+          "role": "AVB root descriptor (1.6 KiB Range dump)",
           "sizeLabel": "8 KB",
           "sizeBytes": 8192,
           "fastbootCmd": "fastboot flash --disable-verity --disable-verification vbmeta vbmeta.img",
-          "downloadUrl": "https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261206/vbmeta.img",
+          "downloadUrl": "/docs/webusb-flasher/?dump=vbmeta#remote-sf-dumper",
           "cleanFlashDefault": false
         },
         {
           "id": "vbmeta_system",
           "filename": "vbmeta_system.img",
           "partition": "vbmeta_system",
-          "role": "System AVB chain",
+          "role": "System AVB chain (1.3 KiB Range dump)",
           "sizeLabel": "4 KB",
           "sizeBytes": 4096,
           "fastbootCmd": "fastboot flash vbmeta_system vbmeta_system.img",
-          "downloadUrl": "https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261206/vbmeta_system.img",
+          "downloadUrl": "/docs/webusb-flasher/?dump=vbmeta_system#remote-sf-dumper",
           "cleanFlashDefault": false
         },
         {
@@ -107,11 +107,15 @@
           "sizeLabel": "12 KB",
           "sizeBytes": 12288,
           "fastbootCmd": "fastboot wipe-super super_empty.img",
-          "downloadUrl": "https://github.com/Yasvara/android/releases/download/yasvara-17.0-onyx-20261206/super_empty.img",
+          "downloadUrl": "/docs/webusb-flasher/#remote-sf-dumper",
           "cleanFlashDefault": false
         }
       ],
-      "changelog": []
+      "changelog": [
+        "Published Yasvara 17.2 Canary (2026-12-24 OFFICIAL GMS) for POCO F7 (onyx) on SourceForge with live HTTP Range partition dumping.",
+        "Merged December 2026 Android Security Bulletin (2026-12-05) and CodeLinaro LA.QSSI.17.0.r1-12300-qssi.0.",
+        "Upgraded Lapis Vulkan render graph HUD split classifier and MiThermalEngine 90W PPS charging curves."
+      ]
     }
   ]
 }

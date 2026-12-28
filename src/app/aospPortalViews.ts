@@ -29,6 +29,7 @@ import {
   mergeAndSortGitCommits,
   YasvaraGitOrg,
 } from '../data/liveGitFeed';
+import { mountRemotePayloadDumper } from './remoteDumperView';
 import { mountWebUsbFlasherPortal } from './webusbFlasherView';
 
 export interface PortalHydrateOptions {
@@ -74,6 +75,12 @@ function mountBuildsPortal(root: HTMLElement, options: PortalHydrateOptions): vo
   let sourceOs: FlashSourceOs = 'hyperos-stock';
   let flashMethod: FlashMethod = 'recovery-sideload';
 
+  const remoteDumperHost = document.createElement('div');
+  const remoteDumperCtrl = mountRemotePayloadDumper(remoteDumperHost, {
+    initialSfPath: AOSP_BUILDS[0].sfPath,
+    onCopyText: options.onCopyText,
+  });
+
   const copyWithFeedback = (btn: HTMLButtonElement, text: string, defaultLabel: string): void => {
     options.onCopyText(text);
     btn.dataset.copied = '1';
@@ -109,7 +116,7 @@ function mountBuildsPortal(root: HTMLElement, options: PortalHydrateOptions): vo
       )
       .join('');
 
-    const channelBtns = (['ALL', 'OFFICIAL', 'NIGHTLY', 'SNAPSHOT'] as const)
+    const channelBtns = (['ALL', 'CANARY', 'OFFICIAL', 'NIGHTLY', 'SNAPSHOT'] as const)
       .map(
         (ch) =>
           `<button type="button" class="yv-seg-btn" data-channel="${ch}" aria-pressed="${channelFilter === ch ? 'true' : 'false'}">${ch === 'ALL' ? 'All Channels' : ch[0] + ch.slice(1).toLowerCase()}</button>`,
@@ -246,6 +253,9 @@ function mountBuildsPortal(root: HTMLElement, options: PortalHydrateOptions): vo
           </div>
         </div>
 
+        <!-- Remote SourceForge Partition Dumper -->
+        <div data-sf-dumper-slot="1"></div>
+
         <!-- Cryptographic SHA-256 Verifier -->
         <div class="yv-verifier-panel" aria-label="SHA-256 build checksum verifier">
           <div class="yv-verifier-head">
@@ -338,6 +348,11 @@ function mountBuildsPortal(root: HTMLElement, options: PortalHydrateOptions): vo
       </div>
     `;
 
+    const dumperSlot = root.querySelector('[data-sf-dumper-slot="1"]');
+    if (dumperSlot instanceof HTMLElement) {
+      dumperSlot.replaceWith(remoteDumperHost);
+    }
+
     const shaInputEl = root.querySelector('#yv-sha-input');
     if (shaInputEl instanceof HTMLInputElement) {
       shaInputEl.addEventListener('input', () => {
@@ -410,6 +425,10 @@ function mountBuildsPortal(root: HTMLElement, options: PortalHydrateOptions): vo
       const id = selRow.dataset.selectBuild;
       if (id && id !== selectedBuildId) {
         selectedBuildId = id;
+        const picked = getAospBuildById(id);
+        if (picked.sfPath) {
+          remoteDumperCtrl.setSourceForgePath(picked.sfPath);
+        }
         render();
       }
       return;

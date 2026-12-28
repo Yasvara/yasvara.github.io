@@ -193,9 +193,231 @@ function yasvaraCompressedDataPlugin(): Plugin {
   };
 }
 
+function isAllowedSourceForgeHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return (
+    lower === 'sourceforge.net' ||
+    lower === 'downloads.sourceforge.net' ||
+    lower.endsWith('.dl.sourceforge.net')
+  );
+}
+
+function validateDevSfPath(raw: string | null): string | null {
+  if (!raw) return null;
+  let cleaned = raw.trim();
+  if (cleaned.startsWith('https://sourceforge.net/projects/yasvara/files/')) {
+    cleaned = cleaned.slice('https://sourceforge.net/projects/yasvara/files'.length);
+    if (cleaned.endsWith('/download')) {
+      cleaned = cleaned.slice(0, -'/download'.length);
+    }
+  }
+  if (!cleaned.startsWith('/')) cleaned = `/${cleaned}`;
+  if (
+    cleaned.length > 260 ||
+    cleaned.includes('..') ||
+    cleaned.includes('//') ||
+    cleaned.includes('\\')
+  ) {
+    return null;
+  }
+  if (!/^\/devices\/[a-zA-Z0-9._/-]+\.zip$/.test(cleaned)) {
+    return null;
+  }
+  return cleaned;
+}
+
+const MAX_DEV_RANGE_BYTES = 32 * 1024 * 1024;
+
+function validateDevRangeHeader(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const m = /^bytes=(\d+)-(\d+)$/.exec(raw.trim());
+  if (!m) return null;
+  const start = Number(m[1]);
+  const end = Number(m[2]);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start) {
+    return null;
+  }
+  if (end - start + 1 > MAX_DEV_RANGE_BYTES) {
+    return null;
+  }
+  return `bytes=${start}-${end}`;
+}
+
+async function fetchSourceForgeRedirectSafe(
+  startUrl: string,
+  headers: Record<string, string>,
+  method: 'GET' | 'HEAD' = 'GET',
+): Promise<Response> {
+  let currentUrl = startUrl;
+  for (let hop = 0; hop < 6; hop++) {
+    const parsed = new URL(currentUrl);
+    if (parsed.protocol !== 'https:' || !isAllowedSourceForgeHost(parsed.hostname)) {
+      throw new Error(`Blocked non-SourceForge redirect host: ${parsed.hostname}`);
+    }
+    const resp = await fetch(currentUrl, {
+      method,
+      headers,
+      redirect: 'manual',
+    });
+    if (resp.status >= 300 && resp.status < 400) {
+      const loc = resp.headers.get('location');
+      if (!loc) return resp;
+      currentUrl = new URL(loc, currentUrl).toString();
+      continue;
+    }
+    return resp;
+  }
+  throw new Error('Too many SourceForge redirects');
+}
+
+function yasvaraSourceForgeDevProxy(): Plugin {
+  return {
+    name: 'yasvara-sourceforge-dev-proxy',
+    configureServer(server) {
+      server.middlewares.use(async (req, res, next) => {
+        if (!req.url || !req.url.startsWith('/api/sf-range')) {
+          next();
+          return;
+        }
+
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type');
+        res.setHeader(
+          'Access-Control-Expose-Headers',
+          'Accept-Ranges, Content-Length, Content-Range, ETag, Last-Modified, X-Yasvara-SF-Path',
+        );
+
+        if (req.method === 'OPTIONS') {
+          res.statusCode = 204;
+          res.end();
+          return;
+        }
+
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          res.statusCode = 405;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ error: 'Method not allowed' }));
+          return;
+        }
+
+        const parsedUrl = new URL(req.url, 'http://localhost:3000');
+        const subPath = parsedUrl.pathname.replace(/^\/api\/sf-range\/?/, '');
+
+        try {
+          if (subPath === '' || subPath === 'health') {
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(
+              JSON.stringify({
+                ok: true,
+                service: 'yasvara-sf-dev-proxy',
+                project: 'yasvara',
+                maxRangeBytes: MAX_DEV_RANGE_BYTES,
+              }),
+            );
+            return;
+          }
+
+          if (subPath === 'meta') {
+            const upstream = await fetchSourceForgeRedirectSafe(
+              'https://sourceforge.net/projects/yasvara/best_release.json',
+              { 'User-Agent': 'Wget/1.21', Accept: 'application/json' },
+              'GET',
+            );
+            const bodyText = await upstream.text();
+            res.statusCode = upstream.status;
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.setHeader('Cache-Control', 'public, max-age=120');
+            res.end(bodyText);
+            return;
+          }
+
+          if (subPath === 'range') {
+            const sfPath = validateDevSfPath(parsedUrl.searchParams.get('path'));
+            if (!sfPath) {
+              res.statusCode = 400;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(
+                JSON.stringify({
+                  error: 'Invalid path. Must match /devices/<device>/<...>.zip inside Yasvara SourceForge.',
+                }),
+              );
+              return;
+            }
+
+            const rangeHeader = validateDevRangeHeader(
+              typeof req.headers.range === 'string' ? req.headers.range : undefined,
+            );
+            if (req.method === 'GET' && !rangeHeader) {
+              res.statusCode = 416;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(
+                JSON.stringify({
+                  error: `A valid HTTP Range header (bytes=start-end, <= ${MAX_DEV_RANGE_BYTES} bytes) is required.`,
+                }),
+              );
+              return;
+            }
+
+            const upstreamHeaders: Record<string, string> = {
+              'User-Agent': 'Wget/1.21',
+            };
+            if (rangeHeader) {
+              upstreamHeaders.Range = rangeHeader;
+            }
+
+            const upstreamUrl = `https://sourceforge.net/projects/yasvara/files${sfPath}/download`;
+            const upstream = await fetchSourceForgeRedirectSafe(
+              upstreamUrl,
+              upstreamHeaders,
+              req.method === 'HEAD' ? 'HEAD' : 'GET',
+            );
+
+            res.statusCode = upstream.status;
+            res.setHeader('X-Yasvara-SF-Path', sfPath);
+            for (const hdr of [
+              'content-type',
+              'content-length',
+              'content-range',
+              'accept-ranges',
+              'etag',
+              'last-modified',
+            ]) {
+              const val = upstream.headers.get(hdr);
+              if (val) res.setHeader(hdr, val);
+            }
+
+            if (req.method === 'HEAD') {
+              res.end();
+              return;
+            }
+
+            const buf = Buffer.from(await upstream.arrayBuffer());
+            res.end(buf);
+            return;
+          }
+
+          res.statusCode = 404;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ error: 'Unknown /api/sf-range endpoint' }));
+        } catch (err) {
+          res.statusCode = 502;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(
+            JSON.stringify({
+              error: err instanceof Error ? err.message : 'Upstream SourceForge error',
+            }),
+          );
+        }
+      });
+    },
+  };
+}
+
 export default defineConfig({
   base: '/',
-  plugins: [yasvaraStaticRoutes(), yasvaraCompressedDataPlugin()],
+  plugins: [yasvaraSourceForgeDevProxy(), yasvaraStaticRoutes(), yasvaraCompressedDataPlugin()],
   server: {
     port: 3000,
     host: '0.0.0.0',

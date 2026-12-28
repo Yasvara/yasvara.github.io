@@ -28,6 +28,8 @@ import {
   WebUsbFastbootTransport,
 } from '../engine/webusbFastboot';
 
+import { mountRemotePayloadDumper } from './remoteDumperView';
+
 export interface WebUsbFlasherMountOptions {
   readonly onCopyText: (text: string) => void;
 }
@@ -224,6 +226,18 @@ export function mountWebUsbFlasherPortal(
     if (logEl instanceof HTMLElement) {
       logEl.scrollTop = logEl.scrollHeight;
     }
+  };
+
+  const syncConsoleDom = (): void => {
+    const logEl = root.querySelector('[data-fb-console="1"]');
+    if (!(logEl instanceof HTMLElement)) return;
+    logEl.innerHTML = logs
+      .map(
+        (entry) =>
+          `<div class="yv-fb-log-line yv-fb-log-${escapeHtml(entry.level)}"><span class="yv-fb-log-ts">${escapeHtml(entry.timestamp)}</span><span class="yv-fb-log-lvl">${escapeHtml(entry.level.toUpperCase())}</span><span class="yv-fb-log-msg">${escapeHtml(entry.message)}</span></div>`,
+      )
+      .join('');
+    logEl.scrollTop = logEl.scrollHeight;
   };
 
   const copyWithFeedback = (btn: HTMLButtonElement, text: string, defaultLabel: string): void => {
@@ -783,6 +797,8 @@ export function mountWebUsbFlasherPortal(
     </div>
   </section>
 
+  <div data-sf-dumper-slot="1"></div>
+
   <section class="yv-verifier-panel" aria-label="Partition image queue and SIMD128 sparse flasher">
     <div class="yv-verifier-head">
       <div>
@@ -864,6 +880,11 @@ export function mountWebUsbFlasherPortal(
     <div class="yv-fb-console-body notranslate" translate="no" data-fb-console="1" role="log" aria-live="polite">${consoleLinesHtml}</div>
   </section>
 </div>`;
+
+    const dumperSlot = root.querySelector('[data-sf-dumper-slot="1"]');
+    if (dumperSlot instanceof HTMLElement) {
+      dumperSlot.replaceWith(remoteDumperHost);
+    }
 
     // Bind file picker and drag-and-drop listeners
     const fileInput = root.querySelector('[data-fb-file-input="1"]');
@@ -1111,6 +1132,18 @@ export function mountWebUsbFlasherPortal(
       ];
       render();
     }
+  });
+
+  const remoteDumperHost = document.createElement('div');
+  mountRemotePayloadDumper(remoteDumperHost, {
+    onCopyText: options.onCopyText,
+    onQueueImages: async (entries) => {
+      await ingestImageBuffers(entries);
+    },
+    onLog: (level, message) => {
+      pushLog(level, message);
+      syncConsoleDom();
+    },
   });
 
   render();

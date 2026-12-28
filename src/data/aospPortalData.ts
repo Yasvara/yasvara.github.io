@@ -1,5 +1,5 @@
 export type AospBuildVariant = 'VANILLA' | 'GMS';
-export type AospReleaseChannel = 'OFFICIAL' | 'NIGHTLY' | 'SNAPSHOT';
+export type AospReleaseChannel = 'CANARY' | 'OFFICIAL' | 'NIGHTLY' | 'SNAPSHOT';
 export type AospChangelogSubsystem =
   | 'all'
   | 'platform'
@@ -26,6 +26,7 @@ export interface AospBuildArtifact {
   readonly signingKeyFingerprint: string;
   readonly downloadUrl: string;
   readonly recoveryUrl: string;
+  readonly sfPath?: string;
   readonly highlights: readonly string[];
 }
 
@@ -63,11 +64,38 @@ export const SIGNING_KEY_INFO = {
   algorithm: 'AVB 2.0 RSA-4096 · Ed25519 OTA Manifest',
   fingerprint: '4E:91:7B:2D:C0:8A:5F:13:E6:44:9B:02:7C:A8:31:D5:89:F0:6E:1A',
   securityBulletin: '2026-12-05',
-  qssiBaseline: 'LA.QSSI.17.0.r1-12300-qssi.0 (cp2a)',
-  otaProtocol: 'Pasang Virtual A/B CoW (zero-merge)',
+  qssiBaseline: 'LA.QSSI.17.0.r1-12300-qssi.0 (cp2a · 17.2 Canary)',
+  otaProtocol: 'Pasang Virtual A/B CoW · HTTP Range Partition Dump',
 } as const;
 
 export const AOSP_BUILDS: readonly AospBuildArtifact[] = [
+  {
+    id: 'onyx-20261224-canary-gms',
+    version: '1.0-20261224-OFFICIAL-GMS-onyx (17.2 Canary)',
+    buildDate: '2026-12-24',
+    deviceCodename: 'onyx',
+    deviceName: 'POCO F7',
+    variant: 'GMS',
+    channel: 'CANARY',
+    androidVersion: 'Android 17 (17.2 Canary)',
+    qssiTag: 'LA.QSSI.17.0.r1-12300-qssi.0',
+    securityPatch: '2026-12-05',
+    kernelVersion: 'GKI 2.0 · Linux 6.6.64-yasvara',
+    filename: 'Yasvara-1.0-20261224-OFFICIAL-GMS-onyx.zip',
+    sizeLabel: '4.81 GB',
+    sha256: 'f97a5c3aa0c531bc9e65156173b32cfb9cd4d88017025823eff5ea18cab00160',
+    signingKeyFingerprint: SIGNING_KEY_INFO.fingerprint,
+    downloadUrl:
+      'https://sourceforge.net/projects/yasvara/files/devices/onyx/17.2/canary/Yasvara-1.0-20261224-OFFICIAL-GMS-onyx.zip/download',
+    recoveryUrl:
+      'https://sourceforge.net/projects/yasvara/files/devices/onyx/17.2/canary/',
+    sfPath: '/devices/onyx/17.2/canary/Yasvara-1.0-20261224-OFFICIAL-GMS-onyx.zip',
+    highlights: [
+      'Live SourceForge 17.2 Canary release (4.81 GiB CrAU v2 ZSTD payload.bin with 44 partitions).',
+      'Supports direct browser HTTP Range dumping of init_boot.img (2.21 MiB transfer), boot.img (14.00 MiB), vendor_boot.img (8.31 MiB), dtbo.img (49.4 KiB), and recovery.img (19.27 MiB) without downloading the full ZIP.',
+      'Ships curated GMS baseline with framefx 2.4, Pentas GameSpace, Laras Studio, and Pasang CoW OTA.',
+    ],
+  },
   {
     id: 'onyx-20261213-official-vanilla',
     version: '1.0-20261213-OFFICIAL-VANILLA-onyx',

@@ -2278,12 +2278,71 @@ export class YasvaraApp {
         if (summary.count === 0) {
           this.showToast('Select at least 1 partition image to download');
         } else {
+          const selectedImgs = dev.partitionImages.filter((img) =>
+            this.deviceDownloadState.selectedImageIds.includes(img.id),
+          );
           const preview =
             summary.filenames.length <= 3
               ? summary.filenames.join(', ')
               : `${summary.filenames.slice(0, 2).join(', ')} +${summary.filenames.length - 2} more`;
-          this.showToast(`Downloading ${summary.count} image${summary.count > 1 ? 's' : ''}: ${preview}`);
-          this.host.onOpenUrl(summary.count === 1 && summary.primaryUrl ? summary.primaryUrl : dev.downloadUrl);
+          this.showToast(`Dumping ${summary.count} image${summary.count > 1 ? 's' : ''} from SourceForge: ${preview}`);
+          void (async () => {
+            try {
+              const dumper = await import('../engine/remotePayloadDumper');
+              const envProxy =
+                typeof import.meta !== 'undefined' && import.meta.env
+                  ? (import.meta.env.VITE_SF_PROXY_URL as string | undefined)
+                  : undefined;
+              const proxyBase = dumper.resolveDefaultSfProxyBaseUrl(envProxy);
+              let sfPath = dumper.DEFAULT_CANARY_SF_PATH;
+              try {
+                sfPath = dumper.sanitizeSourceForgePath(dev.zipArtifact.downloadUrl);
+              } catch {
+                // fallback to default canary path
+              }
+              const reader = new dumper.SourceForgeProxyRangeReader(proxyBase, sfPath);
+              const info = await dumper.inspectPayloadFromReader(reader);
+              let dumpedCount = 0;
+              const missingNames: string[] = [];
+
+              for (const img of selectedImgs) {
+                const match = info.partitions.find(
+                  (p) => p.name === img.partition || p.name === img.id || p.filename === img.filename,
+                );
+                if (!match || !match.supportedInBrowser) {
+                  missingNames.push(img.filename);
+                  continue;
+                }
+                this.showToast(`Extracting ${match.filename} via HTTP Range…`);
+                const res = await dumper.dumpPartitionFromReader(reader, info, match);
+                const copy = new Uint8Array(res.bytes.byteLength);
+                copy.set(res.bytes);
+                const blob = new Blob([copy.buffer], { type: 'application/octet-stream' });
+                const blobUrl = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = blobUrl;
+                a.download = res.filename;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+                dumpedCount += 1;
+              }
+
+              if (dumpedCount > 0 && missingNames.length === 0) {
+                this.showToast(`Downloaded ${dumpedCount} SHA-256 verified .img from SourceForge`);
+              } else if (dumpedCount > 0) {
+                this.showToast(`Downloaded ${dumpedCount} .img (${missingNames.join(', ')} not in payload.bin)`);
+              } else {
+                this.showToast('Opening Remote SourceForge Dumper…');
+                this.host.onOpenUrl('/docs/webusb-flasher/#remote-sf-dumper');
+              }
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : 'Remote dump failed';
+              this.showToast(`Dump failed: ${msg.slice(0, 72)} — opening WebUSB Dumper`);
+              this.host.onOpenUrl('/docs/webusb-flasher/#remote-sf-dumper');
+            }
+          })();
         }
         break;
       }
